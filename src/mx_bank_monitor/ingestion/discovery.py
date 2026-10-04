@@ -185,6 +185,11 @@ class SourceLayoutDriftError(ArtifactContentError):
     default_summary = "The artifact structure differs from the frozen source layout."
 
 
+class SourceRowInvalidError(SourceLayoutDriftError):
+    code = "source_row_invalid"
+    default_summary = "The source row is invalid."
+
+
 class ArtifactDecompressedSizeError(ArtifactContentError):
     code = "artifact_decompressed_size_exceeded"
     default_summary = "The ZIP member decompressed size exceeds the limit."

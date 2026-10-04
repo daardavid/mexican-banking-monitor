@@ -1,3 +1,4 @@
+import ast
 import re
 from pathlib import Path
 
@@ -851,11 +852,16 @@ def test_pr20_design_is_frozen_and_implementation_in_progress() -> None:
         in current_state
     )
     assert "PR20 DESIGN FROZEN / IMPLEMENTATION IN PROGRESS" in current_state
-    assert "Phase 1 implements the bounded raw-DEFLATE member stream locally" in current_state
     assert (
-        "Historical CSV grammar, source periods, source numbers, historical rows, catalog "
-        "parsing, the selector, and the 72-row slice are not implemented."
-    ) in current_state
+        "Phase 1 is complete: it implements the bounded raw-DEFLATE member stream locally"
+        in current_state
+    )
+    assert "Phase 2 is implemented locally:" in current_state
+    assert "`SourcePeriod`, `SourceNumber`, and `HistoricalSeriesRow`." in current_state
+    assert "Catalog parsing is not implemented." in current_state
+    assert "The selector is not implemented." in current_state
+    assert "The 72-row use case is not implemented." in current_state
+    assert "The real-derived fixture is not implemented." in current_state
     assert "No push or pull request has been opened." in current_state
     zip_stream = (
         REPOSITORY_ROOT / "src" / "mx_bank_monitor" / "ingestion" / "zip_stream.py"
@@ -1068,3 +1074,78 @@ def test_pr20_design_is_frozen_and_implementation_in_progress() -> None:
             "saldo 133 is consolidated",
         ):
             assert scope_claim not in lowered
+
+
+def test_pr20_phase2_historical_parser_stays_inside_its_boundary() -> None:
+    path = (
+        REPOSITORY_ROOT
+        / "src"
+        / "mx_bank_monitor"
+        / "ingestion"
+        / "cnbv_historical_series.py"
+    )
+    source = path.read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    imported: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            imported.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module is not None:
+            imported.add(node.module)
+        elif (isinstance(node, ast.Name) and node.id == "float") or (
+            isinstance(node, ast.Attribute) and node.attr == "float"
+        ):
+            raise AssertionError("historical parser must not reference float")
+
+    for name in sorted(imported):
+        assert not name.startswith(
+            (
+                "httpx",
+                "socket",
+                "ssl",
+                "supabase",
+                "pandas",
+                "csv",
+                "mx_bank_monitor.persistence",
+                "mx_bank_monitor.ingestion.artifacts",
+                "mx_bank_monitor.ingestion.http",
+                "mx_bank_monitor.ingestion.cnbv_portfolio",
+                "mx_bank_monitor.cli",
+                "mx_bank_monitor.dashboard",
+            )
+        )
+    assert "mx_bank_monitor.ingestion.discovery" in imported
+    assert "mx_bank_monitor.ingestion.zip_stream" in imported
+    assert re.search(r"\bfloat\b", source) is None
+    assert "quantize(" not in source
+    assert "round(" not in source
+    assert "create_decimal(" not in source
+    assert "b''.join" not in source
+    assert 'b"".join' not in source
+    assert '"sector","idconcepto","entidad","periodo","saldo","valor"' in source
+    for literal in (
+        "040012",
+        "040072",
+        "040127",
+        "040058",
+        "40100185",
+        "40100085",
+        "40100013",
+        "202604",
+        "202605",
+        "202606",
+    ):
+        assert literal not in source
+    for later in (
+        "SourceRowIdentityAmbiguousError",
+        "CatalogJoinError",
+        "SourceSliceIncompleteError",
+        "SourceSliceError",
+        "reporting_scope",
+        "period_end",
+        "economic_date",
+        "institution_id",
+    ):
+        assert later not in source
+    assert "130" in source
+    assert "133" in source

@@ -207,7 +207,7 @@ not a changelog and does not make the roadmap executable.
 - Streamlit placeholder dashboard; it does not yet consume regulatory data.
 - A source-format spike document remains. Merged PR19 gives the repository CNBV source
   discovery, secure retrieval, and structural validation on `main`. It still has no full
-  CNBV parser, period parser, concept extraction or matching, institution extraction or
+  CNBV parser, concept extraction or matching, institution extraction or
   matching, fact ingestion, real evidence persistence, definitions publisher, real reported
   facts, metric engine, backfill, or public v1 dataset.
 
@@ -236,13 +236,16 @@ ADR 0011 is Accepted on the PR20 feature branch `feat/cnbv-three-period-parser` 
 frozen on `main`. ADR 0011 is the durable PR20 parsing contract. This summary does not replace
 it.
 
-- PR20 is DESIGN FROZEN / IMPLEMENTATION IN PROGRESS. Phase 1 implements the bounded
-  raw-DEFLATE member stream locally, including the authoritative runtime decompressed-byte
-  counter and the 1 GiB cap. Historical CSV grammar, source periods, source numbers,
-  historical rows, catalog parsing, the selector, and the 72-row slice are not implemented.
-  No push or pull request has been opened. ADR 0011 remains frozen on the feature branch
-  `feat/cnbv-three-period-parser` and is not yet frozen on `main`. The runtime gate is not
-  satisfied until the reviewed implementation and the complete PR20 test suite pass.
+- PR20 is DESIGN FROZEN / IMPLEMENTATION IN PROGRESS. Phase 1 is complete: it implements
+  the bounded raw-DEFLATE member stream locally, including the authoritative runtime
+  decompressed-byte counter and the 1 GiB cap. Phase 2 is implemented locally: bounded
+  physical-line reading, strict historical row syntax, `SourcePeriod`, `SourceNumber`,
+  and `HistoricalSeriesRow`. Catalog parsing is not implemented. The selector is not
+  implemented. The 72-row use case is not implemented. The real-derived fixture is not
+  implemented. No push or pull request has been opened. ADR 0011 remains frozen on the
+  feature branch `feat/cnbv-three-period-parser` and is not yet frozen on `main`. The
+  runtime gate is not satisfied until the reviewed implementation and the complete PR20
+  test suite pass.
 - The PR20 source spike reviewed the same snapshot as PR19 (release identity unchanged). The
   historical member has 13,964,445 data rows.
 - Source row identity is the five-field key `(sector, idconcepto, entidad, periodo.raw, saldo)`.
