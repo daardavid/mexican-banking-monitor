@@ -824,8 +824,6 @@ def test_pr19_is_recorded_as_merged_and_complete() -> None:
     assert "ZipInfo.file_size" in current_state
     assert 'roadmap phrase "June 2026 release"' in current_state
     assert "first observed cumulative snapshot containing Apr\u2013Jun 2026" in current_state
-    assert "PR20 has not started." in current_state
-    assert "`PR20 feat/cnbv-three-period-parser` — NOT STARTED." in current_state
     assert "Repository migrations: 10." in current_state
     assert "Production migrations: 10." in current_state
     assert "Pending production migrations: 0." in current_state
@@ -836,3 +834,217 @@ def test_pr19_is_recorded_as_merged_and_complete() -> None:
     assert "zero review decisions, and zero canonical observations." in current_state
     assert "PR19 does not discharge these semantic gates." in current_state
     assert "ADRs 0003\u20130009 remain unchanged." in current_state
+
+
+def _flattened(text: str) -> str:
+    return " ".join(text.split())
+
+
+def test_pr20_design_is_frozen_and_implementation_not_started() -> None:
+    current_state = _flattened(
+        (REPOSITORY_ROOT / "docs" / "context" / "current-state.md").read_text(encoding="utf-8")
+    )
+    adr = _flattened(_contract(11))
+
+    assert (
+        "`PR20 feat/cnbv-three-period-parser` — DESIGN FROZEN / IMPLEMENTATION NOT STARTED."
+        in current_state
+    )
+    assert "PR20 DESIGN FROZEN / IMPLEMENTATION NOT STARTED" in current_state
+    assert "PR20 implementation has not started." in current_state
+    assert (
+        "ADR 0011 is Accepted on the PR20 feature branch `feat/cnbv-three-period-parser` "
+        "and is not yet frozen on `main`."
+    ) in current_state
+    assert "ADR 0010 is Accepted and frozen on `main`." in current_state
+    assert "ADR 0010 remains unchanged." in current_state
+    for statement in (
+        "same snapshot as PR19",
+        "13,964,445 data rows",
+        "`(sector, idconcepto, entidad, periodo.raw, saldo)`",
+        "The four-field key without `saldo` is not unique.",
+        "`saldo` codes `130` and `133` are preserved as an opaque source dimension.",
+        "The meaning of `saldo` is unresolved.",
+        "PR20 asserts no reporting scope.",
+        "72 raw rows",
+        "PR20_FULL_ZIP_STREAM_CAP_DESIGN_RESOLVED",
+        "1 GiB (1,073,741,824-byte) cap",
+        "The runtime gate stays open until the PR20 implementation and its tests exist.",
+        "Reporting scope, source units, and `period_end` remain unresolved and are deferred to "
+        "PR21.",
+        "PR21 `saldo` gate",
+        "PR20 does not discharge them either.",
+        "PR21 package-consistency gate",
+        "PR21 must define and prove package consistency and publication eligibility.",
+        "PR20_FULL_ZIP_STREAM_CAP_REQUIRED",
+        "first observed cumulative snapshot containing Apr\u2013Jun 2026",
+    ):
+        assert statement in current_state
+
+    assert "# ADR 0011: CNBV historical series parsing contract" in adr
+    assert "- Status: Accepted" in adr
+    assert (
+        "accepted and frozen on the PR20 feature branch `feat/cnbv-three-period-parser`. "
+        "It is not yet frozen on `main`"
+    ) in adr
+    assert (
+        adr.index("## Context")
+        < adr.index("## Decision")
+        < adr.index("## Observed evidence")
+        < adr.index("## Unresolved semantics")
+        < adr.index("## Invariants")
+        < adr.index("## Consequences")
+        < adr.index("## Rejected alternatives")
+    )
+    for label in ("NORMATIVE CONTRACT", "OBSERVED EVIDENCE", "UNRESOLVED SEMANTICS"):
+        assert label in adr
+
+    normative = adr[adr.index("## Decision") : adr.index("## Observed evidence")]
+    for statement in (
+        "validated provenance: yes",
+        "validated source row identity: yes",
+        "validated source dimension code: yes",
+        "validated reporting scope: no",
+        "PR20 asserts no reporting scope.",
+        "The three-period use case accepts an `ObservedRelease`.",
+        "Each role parser accepts a `ValidatedArtifact` for its role.",
+        "PR20 adds no Storage or seekable-stream abstraction.",
+        "`zlib.decompressobj(-15)`",
+        "The decompressed-byte cap is 1,073,741,824 bytes (1 GiB).",
+        "The runtime decompressed-byte counter is authoritative.",
+        "`ZipInfo.file_size` (the advertised size) is only an early guard",
+        "A decompressed count equal to the cap passes.",
+        "no partial successful result escapes",
+        "`PR20_FULL_ZIP_STREAM_CAP_DESIGN_RESOLVED`",
+        "The runtime gate is not operationally satisfied until the implementation and its tests "
+        "exist.",
+        '`"sector","idconcepto","entidad","periodo","saldo","valor"`',
+        "A physical line, including its CRLF, is at most 256 bytes.",
+        "PR20 does not use a permissive generic CSV dialect parser.",
+        "`SourcePeriod(raw, year, month)`",
+        "[1-9][0-9]{3}(0[1-9]|1[0-2])",
+        "PR20 creates no `period_end`, `economic_date`, or `period_start`.",
+        "`source_period_min` and `source_period_max`",
+        "`SourceNumber(raw: str, value: Decimal)`",
+        "Parsing never uses `float`, never rounds, and never quantizes.",
+        'The quoted empty token `""` means `None`. It is not zero, and the row is not skipped.',
+        "Negative zero fails closed.",
+        r"-?(0|[1-9][0-9]*)\.(0|[0-9]*[1-9])",
+        r"-?[1-9](\.[0-9]*[1-9])?e-[0-9]{2}",
+        'The reviewed allowed set is `{"130", "133"}`.',
+        "Any other code fails closed as source layout drift",
+        "Both codes are preserved.",
+        "The semantic meaning of `saldo` is unresolved",
+        "`valor: SourceNumber | None`",
+        "Only `valor` can be absent.",
+        "`(sector, idconcepto, entidad, periodo.raw, saldo)`",
+        "The four-field key `(sector, idconcepto, entidad, periodo)` is explicitly not unique",
+        "`valor` is measurement data, not part of identity.",
+        "PR20 never deduplicates rows and never chooses a winner.",
+        "This is referential closure only.",
+        "Labels are never identity.",
+        "The low-level parser contains no target institutions, concepts, or periods.",
+        "The selector accepts explicit sets of exact source identities",
+        '`("40", "040012")`',
+        '`("40", "040072")`',
+        '`("40", "040127")`',
+        '`("40", "040058")`',
+        '`("40", "40100185")`',
+        '`("40", "40100085")`',
+        '`("40", "40100013")`',
+        "36 target combinations",
+        "The expected raw slice is therefore 72 rows",
+        "There is no partial public iterator",
+        "The parser and the selector preserve source order.",
+        "Any sorted projection must be explicit.",
+        "keeps `DiscoveryError` unchanged",
+        "parser fixture, not publication evidence",
+    ):
+        assert statement in normative
+
+    errors = (
+        (
+            "ArtifactDecompressedSizeError",
+            "ArtifactContentError",
+            "artifact_decompressed_size_exceeded",
+        ),
+        (
+            "ArtifactMemberIntegrityError",
+            "ArtifactContentError",
+            "artifact_member_integrity_failed",
+        ),
+        ("SourceLayoutDriftError", "ArtifactContentError", "source_layout_drift"),
+        ("SourceRowInvalidError", "SourceLayoutDriftError", "source_row_invalid"),
+        (
+            "SourceRowIdentityAmbiguousError",
+            "ArtifactContentError",
+            "source_row_identity_ambiguous",
+        ),
+        ("CatalogJoinError", "ArtifactContentError", "source_catalog_join_failed"),
+        ("SourceSliceError", "DiscoveryError", "source_slice_invalid"),
+        ("SourceSliceIncompleteError", "SourceSliceError", "source_slice_incomplete"),
+    )
+    for error_name, parent, code in errors:
+        assert re.search(rf"`{error_name}`[\s-]+Parent and code: `{parent}`, `{code}`", normative)
+        assert re.fullmatch(r"[a-z][a-z0-9_]{0,63}", code)
+    assert "never for catalog keys" in normative
+
+    unresolved = adr[adr.index("## Unresolved semantics") : adr.index("## Invariants")]
+    for deferral in (
+        "the meaning of `saldo` `130`;",
+        "the meaning of `saldo` `133`;",
+        "mapping either code to a reporting scope;",
+        "the `individual_legal_entity` scope for this source's rows;",
+        "`period_end`, `economic_date`, and registration-period behavior;",
+        "source units and currency interpretation;",
+        "formal YTD semantics",
+        "canonical concept mapping",
+        "institution and legal registration mapping;",
+        "package consistency and publication eligibility;",
+        "the definitions publisher;",
+        "reported facts, fact identity, and fact locators;",
+        "review decisions, canonical observations, and revisions;",
+        "the January 2022 comparability break;",
+        "Storage upload.",
+        "first observed cumulative snapshot containing Apr\u2013Jun 2026",
+        "It is not an official June 2026 release.",
+        "68,899,653",
+        "52,428,800",
+        "16,470,853",
+    ):
+        assert deferral in unresolved
+
+    for document in (current_state, adr):
+        for false_state in (
+            "PR20 MERGED",
+            "PR20 CLOSED",
+            "PR20 DEPLOYED",
+            "PR20 IMPLEMENTED",
+            "PR20 COMPLETE",
+            "PR20 is merged",
+            "PR20 is closed",
+            "PR20 is deployed",
+            "PR20 is implemented",
+            "PR20 is complete",
+            "PR20 has not started",
+            "PR20 NOT STARTED",
+            "`PR20 feat/cnbv-three-period-parser` — NOT STARTED",
+            "PR20 fact ingestion complete",
+            "PR20_FULL_ZIP_STREAM_CAP_REQUIRED SATISFIED",
+            "ADR 0011 is Accepted and frozen on `main`",
+            "Storage capacity fixed",
+            "PR21 started",
+        ):
+            assert false_state not in document
+        lowered = document.lower()
+        for scope_claim in (
+            "saldo 130 = individual",
+            "saldo 133 = consolidated",
+            "`130` = individual",
+            "`133` = consolidated",
+            "130 means individual",
+            "133 means consolidated",
+            "saldo 130 is individual",
+            "saldo 133 is consolidated",
+        ):
+            assert scope_claim not in lowered
