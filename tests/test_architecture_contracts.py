@@ -840,18 +840,36 @@ def _flattened(text: str) -> str:
     return " ".join(text.split())
 
 
-def test_pr20_design_is_frozen_and_implementation_not_started() -> None:
+def test_pr20_design_is_frozen_and_implementation_in_progress() -> None:
     current_state = _flattened(
         (REPOSITORY_ROOT / "docs" / "context" / "current-state.md").read_text(encoding="utf-8")
     )
     adr = _flattened(_contract(11))
 
     assert (
-        "`PR20 feat/cnbv-three-period-parser` — DESIGN FROZEN / IMPLEMENTATION NOT STARTED."
+        "`PR20 feat/cnbv-three-period-parser` — DESIGN FROZEN / IMPLEMENTATION IN PROGRESS."
         in current_state
     )
-    assert "PR20 DESIGN FROZEN / IMPLEMENTATION NOT STARTED" in current_state
-    assert "PR20 implementation has not started." in current_state
+    assert "PR20 DESIGN FROZEN / IMPLEMENTATION IN PROGRESS" in current_state
+    assert "Phase 1 implements the bounded raw-DEFLATE member stream locally" in current_state
+    assert (
+        "Historical CSV grammar, source periods, source numbers, historical rows, catalog "
+        "parsing, the selector, and the 72-row slice are not implemented."
+    ) in current_state
+    assert "No push or pull request has been opened." in current_state
+    zip_stream = (
+        REPOSITORY_ROOT / "src" / "mx_bank_monitor" / "ingestion" / "zip_stream.py"
+    ).read_text(encoding="utf-8")
+    assert "zlib.decompressobj(-15)" in zip_stream
+    assert "ZIP_MEMBER_MAX_UNCOMPRESSED_BYTES" in zip_stream
+    for absent in (
+        "HistoricalSeriesRow",
+        "SourcePeriod",
+        "SourceNumber",
+        "reporting_scope",
+        "class HistoricalSeriesRow",
+    ):
+        assert absent not in zip_stream
     assert (
         "ADR 0011 is Accepted on the PR20 feature branch `feat/cnbv-three-period-parser` "
         "and is not yet frozen on `main`."
@@ -869,7 +887,8 @@ def test_pr20_design_is_frozen_and_implementation_not_started() -> None:
         "72 raw rows",
         "PR20_FULL_ZIP_STREAM_CAP_DESIGN_RESOLVED",
         "1 GiB (1,073,741,824-byte) cap",
-        "The runtime gate stays open until the PR20 implementation and its tests exist.",
+        "The runtime gate is not satisfied until the reviewed implementation and the complete "
+        "PR20 test suite pass.",
         "Reporting scope, source units, and `period_end` remain unresolved and are deferred to "
         "PR21.",
         "PR21 `saldo` gate",
@@ -1031,6 +1050,7 @@ def test_pr20_design_is_frozen_and_implementation_not_started() -> None:
             "`PR20 feat/cnbv-three-period-parser` — NOT STARTED",
             "PR20 fact ingestion complete",
             "PR20_FULL_ZIP_STREAM_CAP_REQUIRED SATISFIED",
+            "IMPLEMENTATION NOT STARTED",
             "ADR 0011 is Accepted and frozen on `main`",
             "Storage capacity fixed",
             "PR21 started",

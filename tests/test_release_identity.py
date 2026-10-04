@@ -19,8 +19,10 @@ from mx_bank_monitor.ingestion.discovery import (
     ArtifactClassification,
     ArtifactContentEncodingError,
     ArtifactContentError,
+    ArtifactDecompressedSizeError,
     ArtifactHttpStatusError,
     ArtifactLengthMismatchError,
+    ArtifactMemberIntegrityError,
     ArtifactMetadata,
     ArtifactNotFoundHttpError,
     ArtifactObservationResult,
@@ -763,6 +765,8 @@ EXPECTED_ERROR_CODES: dict[type[DiscoveryError], str] = {
     UnexpectedMediaTypeError: "artifact_media_type_unexpected",
     ArtifactSignatureError: "artifact_signature_invalid",
     SourceLayoutDriftError: "source_layout_drift",
+    ArtifactDecompressedSizeError: "artifact_decompressed_size_exceeded",
+    ArtifactMemberIntegrityError: "artifact_member_integrity_failed",
 }
 
 
@@ -790,6 +794,8 @@ def test_error_taxonomy_is_exactly_the_frozen_hierarchy() -> None:
         UnexpectedMediaTypeError,
         ArtifactSignatureError,
         SourceLayoutDriftError,
+        ArtifactDecompressedSizeError,
+        ArtifactMemberIntegrityError,
     }
     branches = {DiscoveryError, ContractError, ArtifactRetrievalError, ArtifactContentError}
     for error in EXPECTED_ERROR_CODES:

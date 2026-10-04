@@ -185,6 +185,16 @@ class SourceLayoutDriftError(ArtifactContentError):
     default_summary = "The artifact structure differs from the frozen source layout."
 
 
+class ArtifactDecompressedSizeError(ArtifactContentError):
+    code = "artifact_decompressed_size_exceeded"
+    default_summary = "The ZIP member decompressed size exceeds the limit."
+
+
+class ArtifactMemberIntegrityError(ArtifactContentError):
+    code = "artifact_member_integrity_failed"
+    default_summary = "The ZIP member failed integrity validation."
+
+
 def _require(condition: bool, error: type[DiscoveryError], summary: str) -> None:
     if not condition:
         raise error(summary)
