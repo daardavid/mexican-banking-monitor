@@ -1,10 +1,10 @@
 """Strict historical-series row parser for the CNBV Banca Múltiple source.
 
 The physical line reader splits decompressed blocks on CRLF without joining the
-member. ``HistoricalSeriesReader`` yields provisional rows. Those rows are not a
-successful parse. ``scan_historical_series`` returns only after the ZIP member
-stream has been exhausted and ``ZipMemberStream.result`` is set. On any failure
-it raises and retains nothing.
+member. ``HistoricalSeriesReader`` parses caller-supplied blocks and does not
+represent ZIP success. ``_scan_historical_series`` is internal. Its consumer is
+provisional and must not commit or publish external state. A
+``HistoricalSeriesScan`` is returned only after ``ZipMemberStream.result`` is set.
 """
 
 from __future__ import annotations
@@ -366,15 +366,17 @@ class HistoricalSeriesScan:
             raise ValueError("data_row_count must be a non-negative integer")
 
 
-def scan_historical_series(
+def _scan_historical_series(
     stream: ZipMemberStream,
     on_row: Callable[[HistoricalSeriesRow], None],
 ) -> HistoricalSeriesScan:
-    """Parse one historical member from a bounded ZIP stream.
+    """Internal provisional scan of one historical ZIP member.
 
-    ``on_row`` may observe provisional rows before ZIP postconditions finish.
-    That delivery is not success. This function returns only when ``stream.result``
-    is set. If it raises, discard every row ``on_row`` observed.
+    ``on_row`` is an internal consumer. Every row it sees is provisional. It
+    must not commit or publish external authoritative state. Scratch state is
+    owned by the enclosing operation and must be discarded if this function
+    raises. A returned ``HistoricalSeriesScan`` exists only after
+    ``stream.result`` is set. This function does not retain rows.
     """
     if type(stream) is not ZipMemberStream:
         raise TypeError("stream must be a ZipMemberStream")

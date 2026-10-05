@@ -13,13 +13,14 @@ from pathlib import Path
 
 import pytest
 
+import mx_bank_monitor.ingestion as ingestion
 from mx_bank_monitor.ingestion import cnbv_historical_series as historical
 from mx_bank_monitor.ingestion.cnbv_historical_series import (
     HistoricalSeriesReader,
     HistoricalSeriesRow,
     SourceNumber,
     SourcePeriod,
-    scan_historical_series,
+    _scan_historical_series,
 )
 from mx_bank_monitor.ingestion.cnbv_portfolio import HISTORICAL_SERIES_HEADER
 from mx_bank_monitor.ingestion.discovery import (
@@ -496,7 +497,15 @@ def test_zero_valor_is_a_source_number() -> None:
     assert not row.valor.value.is_signed()
 
 
-def test_scan_returns_only_after_the_zip_stream_succeeds() -> None:
+def test_provisional_zip_scanner_is_internal() -> None:
+    assert not hasattr(historical, "scan_historical_series")
+    assert callable(historical._scan_historical_series)
+    assert not hasattr(ingestion, "scan_historical_series")
+    assert not hasattr(ingestion, "_scan_historical_series")
+
+
+def test_internal_scan_returns_only_after_the_zip_stream_succeeds() -> None:
+    """The internal consumer may see rows only as provisional scratch state."""
     payload = _document(_row(valor="1.01"), _row(saldo="133", valor='""'))
     observed: list[HistoricalSeriesRow] = []
     with open_zip_member_stream(_zip(payload), member_name=MEMBER) as stream:
@@ -505,7 +514,7 @@ def test_scan_returns_only_after_the_zip_stream_succeeds() -> None:
             assert stream.result is None
             observed.append(row)
 
-        scan = scan_historical_series(stream, on_row=observe)
+        scan = _scan_historical_series(stream, on_row=observe)
         result = stream.result
 
     assert result is not None
@@ -516,20 +525,25 @@ def test_scan_returns_only_after_the_zip_stream_succeeds() -> None:
     assert not hasattr(scan, "rows")
 
 
-def test_late_zip_integrity_failure_does_not_return_parsed_rows() -> None:
+def test_late_crc_reaches_internal_consumer_without_a_scan() -> None:
+    """Rows seen before a late CRC failure are provisional internal observations.
+
+    They are not an artifact result. The internal scanner returns no
+    ``HistoricalSeriesScan``, and ``stream.result`` stays ``None``.
+    """
     payload = _document(_row(valor="62516525208.00001"))
     archive = _patch_crcs(_zip(payload), (zlib.crc32(payload) + 1) & 0xFFFFFFFF)
-    observed: list[HistoricalSeriesRow] = []
+    provisional: list[HistoricalSeriesRow] = []
     returned = None
     with open_zip_member_stream(archive, member_name=MEMBER) as stream:
         with pytest.raises(ArtifactMemberIntegrityError) as raised:
-            returned = scan_historical_series(stream, on_row=observed.append)
+            returned = _scan_historical_series(stream, on_row=provisional.append)
         assert stream.result is None
 
     assert returned is None
-    assert len(observed) == 1
-    assert observed[0].valor is not None
-    assert observed[0].valor.raw == "62516525208.00001"
+    assert len(provisional) == 1
+    assert provisional[0].valor is not None
+    assert provisional[0].valor.raw == "62516525208.00001"
     assert "62516525208.00001" not in raised.value.safe_summary
     assert raised.value.code == "artifact_member_integrity_failed"
 
@@ -539,7 +553,7 @@ def test_missing_final_crlf_inside_a_valid_zip_does_not_return_a_scan() -> None:
     returned = None
     with open_zip_member_stream(_zip(payload), member_name=MEMBER) as stream:
         with pytest.raises(SourceRowInvalidError) as raised:
-            returned = scan_historical_series(stream, on_row=lambda _row: None)
+            returned = _scan_historical_series(stream, on_row=lambda _row: None)
         result = stream.result
 
     assert returned is None
@@ -551,10 +565,25 @@ def test_row_failure_inside_a_zip_does_not_return_a_scan() -> None:
     returned = None
     with open_zip_member_stream(_zip(_document(_row(saldo="999"))), member_name=MEMBER) as stream:
         with pytest.raises(SourceRowInvalidError):
-            returned = scan_historical_series(stream, on_row=lambda _row: None)
+            returned = _scan_historical_series(stream, on_row=lambda _row: None)
         assert stream.result is None
 
     assert returned is None
+
+
+def test_internal_consumer_exception_propagates_unchanged() -> None:
+    class ApplicationFailure(RuntimeError):
+        pass
+
+    def consume(_row: HistoricalSeriesRow) -> None:
+        raise ApplicationFailure("scratch failed")
+
+    with open_zip_member_stream(_zip(_document(_row())), member_name=MEMBER) as stream:
+        with pytest.raises(ApplicationFailure, match="scratch failed") as raised:
+            _scan_historical_series(stream, consume)
+        assert stream.result is None
+
+    assert type(raised.value) is ApplicationFailure
 
 
 def test_production_parser_does_not_accumulate_or_normalize() -> None:

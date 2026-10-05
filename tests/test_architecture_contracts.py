@@ -862,6 +862,11 @@ def test_pr20_design_is_frozen_and_implementation_in_progress() -> None:
     assert "The selector is not implemented." in current_state
     assert "The 72-row use case is not implemented." in current_state
     assert "The real-derived fixture is not implemented." in current_state
+    assert (
+        "Provisional ZIP-level row delivery is internal to the historical parser and is not a "
+        "public artifact API."
+    ) in current_state
+    assert "Phase 2 still awaits independent review of that correction." in current_state
     assert "No push or pull request has been opened." in current_state
     zip_stream = (
         REPOSITORY_ROOT / "src" / "mx_bank_monitor" / "ingestion" / "zip_stream.py"
@@ -1149,3 +1154,18 @@ def test_pr20_phase2_historical_parser_stays_inside_its_boundary() -> None:
         assert later not in source
     assert "130" in source
     assert "133" in source
+    module_functions = {
+        node.name
+        for node in tree.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
+    assigned = {
+        target.id
+        for node in tree.body
+        if isinstance(node, ast.Assign)
+        for target in node.targets
+        if isinstance(target, ast.Name)
+    }
+    assert "_scan_historical_series" in module_functions
+    assert "scan_historical_series" not in module_functions
+    assert "scan_historical_series" not in assigned
