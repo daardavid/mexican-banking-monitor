@@ -238,16 +238,17 @@ it.
 
 - PR20 is DESIGN FROZEN / IMPLEMENTATION IN PROGRESS. Phase 1 is complete: it implements
   the bounded raw-DEFLATE member stream locally, including the authoritative runtime
-  decompressed-byte counter and the 1 GiB cap. Phase 2 is implemented locally: bounded
-  physical-line reading, strict historical row syntax, `SourcePeriod`, `SourceNumber`,
-  and `HistoricalSeriesRow`. Provisional ZIP-level row delivery is internal to the
-  historical parser and is not a public artifact API. Phase 2 still awaits
-  independent review of that correction. Catalog parsing is not implemented. The selector is not
-  implemented. The 72-row use case is not implemented. The real-derived fixture is not
-  implemented. No push or pull request has been opened. ADR 0011 remains frozen on the
-  feature branch `feat/cnbv-three-period-parser` and is not yet frozen on `main`. The
-  runtime gate is not satisfied until the reviewed implementation and the complete PR20
-  test suite pass.
+  decompressed-byte counter and the 1 GiB cap. Phase 2 is complete, including its
+  corrective commit and independent review: bounded physical-line reading, strict
+  historical row syntax, `SourcePeriod`, `SourceNumber`, and `HistoricalSeriesRow`.
+  Provisional ZIP-level row delivery is internal to the historical parser and is not a
+  public artifact API. Phase 3 is implemented locally and pending independent review:
+  strict concept-catalog and institution-catalog parsing, exact catalog indexes, and
+  full historical referential closure. The selector is not implemented. The 72-row use
+  case is not implemented. The real-derived fixture is not implemented. No push or pull
+  request has been opened. ADR 0011 remains frozen on the feature branch
+  `feat/cnbv-three-period-parser` and is not yet frozen on `main`. The runtime gate is
+  not satisfied until the reviewed implementation and the complete PR20 test suite pass.
 - The PR20 source spike reviewed the same snapshot as PR19 (release identity unchanged). The
   historical member has 13,964,445 data rows.
 - Source row identity is the five-field key `(sector, idconcepto, entidad, periodo.raw, saldo)`.

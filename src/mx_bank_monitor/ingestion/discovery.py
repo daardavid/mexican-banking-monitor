@@ -200,6 +200,11 @@ class ArtifactMemberIntegrityError(ArtifactContentError):
     default_summary = "The ZIP member failed integrity validation."
 
 
+class CatalogJoinError(ArtifactContentError):
+    code = "source_catalog_join_failed"
+    default_summary = "The source catalog join failed."
+
+
 def _require(condition: bool, error: type[DiscoveryError], summary: str) -> None:
     if not condition:
         raise error(summary)

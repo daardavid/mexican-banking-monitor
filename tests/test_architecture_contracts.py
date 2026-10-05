@@ -856,9 +856,15 @@ def test_pr20_design_is_frozen_and_implementation_in_progress() -> None:
         "Phase 1 is complete: it implements the bounded raw-DEFLATE member stream locally"
         in current_state
     )
-    assert "Phase 2 is implemented locally:" in current_state
+    assert (
+        "Phase 2 is complete, including its corrective commit and independent review:"
+        in current_state
+    )
     assert "`SourcePeriod`, `SourceNumber`, and `HistoricalSeriesRow`." in current_state
-    assert "Catalog parsing is not implemented." in current_state
+    assert (
+        "Phase 3 is implemented locally and pending independent review:" in current_state
+    )
+    assert "full historical referential closure." in current_state
     assert "The selector is not implemented." in current_state
     assert "The 72-row use case is not implemented." in current_state
     assert "The real-derived fixture is not implemented." in current_state
@@ -866,7 +872,8 @@ def test_pr20_design_is_frozen_and_implementation_in_progress() -> None:
         "Provisional ZIP-level row delivery is internal to the historical parser and is not a "
         "public artifact API."
     ) in current_state
-    assert "Phase 2 still awaits independent review of that correction." in current_state
+    assert "Catalog parsing is not implemented." not in current_state
+    assert "Phase 2 still awaits independent review of that correction." not in current_state
     assert "No push or pull request has been opened." in current_state
     zip_stream = (
         REPOSITORY_ROOT / "src" / "mx_bank_monitor" / "ingestion" / "zip_stream.py"
@@ -1143,7 +1150,6 @@ def test_pr20_phase2_historical_parser_stays_inside_its_boundary() -> None:
         assert literal not in source
     for later in (
         "SourceRowIdentityAmbiguousError",
-        "CatalogJoinError",
         "SourceSliceIncompleteError",
         "SourceSliceError",
         "reporting_scope",
@@ -1169,3 +1175,58 @@ def test_pr20_phase2_historical_parser_stays_inside_its_boundary() -> None:
     assert "_scan_historical_series" in module_functions
     assert "scan_historical_series" not in module_functions
     assert "scan_historical_series" not in assigned
+    assert "CatalogJoinError" in source
+
+
+def test_pr20_phase3_catalog_closure_stays_inside_its_boundary() -> None:
+    path = (
+        REPOSITORY_ROOT
+        / "src"
+        / "mx_bank_monitor"
+        / "ingestion"
+        / "cnbv_historical_series.py"
+    )
+    source = path.read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    functions = {
+        node.name: node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef)
+    }
+    closure = functions["parse_historical_catalog_closure"]
+    assert [arg.arg for arg in closure.args.args] == ["release"]
+    assert closure.args.kwonlyargs == []
+    assert closure.args.vararg is None
+    assert "parse_concept_catalog" in functions
+    assert "parse_institution_catalog" in functions
+    assert [arg.arg for arg in functions["parse_concept_catalog"].args.args] == ["artifact"]
+    assert [arg.arg for arg in functions["parse_institution_catalog"].args.args] == ["artifact"]
+    assert "scan_historical_series" not in functions
+    assert "_scan_historical_series" in functions
+    assert "SourceRowIdentityAmbiguousError" not in source
+    assert "CatalogJoinError" in source
+    for literal in (
+        "040012",
+        "040072",
+        "040127",
+        "040058",
+        "40100185",
+        "40100085",
+        "40100013",
+        "202604",
+        "202605",
+        "202606",
+        "gross_loans",
+        "traditional_deposits",
+        "net_income",
+        "reporting_scope",
+        "period_end",
+        "institution_id",
+        "legal_entity_id",
+        "registration_code",
+        "pandas",
+        "httpx",
+        "supabase",
+        "psycopg",
+    ):
+        assert literal not in source

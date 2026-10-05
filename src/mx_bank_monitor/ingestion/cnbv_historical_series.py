@@ -1,26 +1,40 @@
-"""Strict historical-series row parser for the CNBV Banca Múltiple source.
+"""Strict historical-series and catalog parsing for the CNBV Banca Múltiple source.
 
 The physical line reader splits decompressed blocks on CRLF without joining the
 member. ``HistoricalSeriesReader`` parses caller-supplied blocks and does not
 represent ZIP success. ``_scan_historical_series`` is internal. Its consumer is
 provisional and must not commit or publish external state. A
 ``HistoricalSeriesScan`` is returned only after ``ZipMemberStream.result`` is set.
+``parse_historical_catalog_closure`` returns a public result only after catalog
+parsing, catalog key integrity, full historical referential closure, historical
+syntax, and ZIP integrity have all succeeded.
 """
 
 from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
+from types import MappingProxyType
 from typing import Final
 
+from mx_bank_monitor.config.models import SourceFormat
 from mx_bank_monitor.ingestion.discovery import (
     ArtifactMemberIntegrityError,
+    CatalogJoinError,
+    ObservedRelease,
+    SourceContractError,
     SourceLayoutDriftError,
     SourceRowInvalidError,
+    ValidatedArtifact,
+    ZipMemberStructure,
 )
-from mx_bank_monitor.ingestion.zip_stream import ZipMemberStream, ZipMemberStreamResult
+from mx_bank_monitor.ingestion.zip_stream import (
+    ZipMemberStream,
+    ZipMemberStreamResult,
+    open_zip_member_stream,
+)
 
 _MAX_PHYSICAL_LINE_BYTES: Final = 256
 _MAX_CONTENT_BYTES: Final = _MAX_PHYSICAL_LINE_BYTES - 2
@@ -41,6 +55,23 @@ _PERIOD_RE: Final = re.compile(rb"[1-9][0-9]{3}(?:0[1-9]|1[0-2])\Z")
 _SALDO_RE: Final = re.compile(rb"(?:130|133)\Z")
 _DEC_RE: Final = re.compile(rb"-?(?:0|[1-9][0-9]*)\.(?:0|[0-9]*[1-9])\Z")
 _SCI_RE: Final = re.compile(rb"-?[1-9](?:\.[0-9]*[1-9])?e-[0-9]{2}\Z")
+_DIGITS_RE: Final = re.compile(rb"[0-9]+\Z")
+_UTF8_BOM: Final = b"\xef\xbb\xbf"
+_CONCEPT_ROLE: Final = "concept_catalog"
+_INSTITUTION_ROLE: Final = "institution_catalog"
+_HISTORICAL_ROLE: Final = "historical_series_data"
+_CONCEPT_HEADER: Final = (
+    '"sector","idtema","idconcepto","descripcion","nivel","indicador","orden"'
+)
+_INSTITUTION_HEADER: Final = '"sector","entidad","nombre_entidad","grupo","nombre_grupo","orden"'
+_CATALOG_LABEL: Final = {
+    _CONCEPT_ROLE: "Concept catalog",
+    _INSTITUTION_ROLE: "Institution catalog",
+}
+_HEADER_ERROR: Final = {
+    _CONCEPT_ROLE: "The concept catalog header does not match the frozen source layout.",
+    _INSTITUTION_ROLE: "The institution catalog header does not match the frozen source layout.",
+}
 
 
 class _RejectedToken(Exception):
@@ -391,3 +422,426 @@ def _scan_historical_series(
     if result is None:
         raise ArtifactMemberIntegrityError("The ZIP member stream did not complete.")
     return HistoricalSeriesScan(stream_result=result, data_row_count=reader.data_row_count)
+
+
+def _catalog_invalid(
+    role: str, line_number: int, reason: str, field_name: str | None = None
+) -> SourceRowInvalidError:
+    label = _CATALOG_LABEL[role]
+    if field_name is None:
+        summary = f"{label} line {line_number} is invalid ({reason})."
+    else:
+        summary = f"{label} line {line_number} field {field_name} is invalid ({reason})."
+    return SourceRowInvalidError(summary)
+
+
+def _require_label(value: object, message: str) -> None:
+    if type(value) is not str or any(char in value for char in '"\r\n\x00'):
+        raise ValueError(message)
+
+
+def _decode_catalog(content: bytes, role: str) -> str:
+    if type(content) is not bytes:
+        raise TypeError("catalog content must be bytes")
+    if content.startswith(_UTF8_BOM):
+        raise _catalog_invalid(role, 1, "bom")
+    nul = content.find(b"\x00")
+    if nul >= 0:
+        raise _catalog_invalid(role, content.count(b"\n", 0, nul) + 1, "nul")
+    try:
+        return content.decode("utf-8")
+    except UnicodeError:
+        raise _catalog_invalid(role, 1, "utf8") from None
+
+
+def _catalog_records(content: bytes, role: str) -> tuple[tuple[int, str], ...]:
+    text = _decode_catalog(content, role)
+    records: list[tuple[int, str]] = []
+    line_number = 1
+    start = 0
+    index = 0
+    length = len(text)
+    while index < length:
+        char = text[index]
+        if char == "\n":
+            raise _catalog_invalid(role, line_number, "bare_lf")
+        if char == "\r":
+            if index + 1 >= length or text[index + 1] != "\n":
+                raise _catalog_invalid(role, line_number, "bare_cr")
+            record = text[start:index]
+            if record == "":
+                raise _catalog_invalid(role, line_number, "blank_line")
+            records.append((line_number, record))
+            index += 2
+            start = index
+            line_number += 1
+            continue
+        index += 1
+    if start != length:
+        raise _catalog_invalid(role, line_number, "missing_final_crlf")
+    if not records:
+        raise SourceLayoutDriftError(_HEADER_ERROR[role])
+    return tuple(records)
+
+
+def _take_unquoted_text(
+    data: str, line_number: int, role: str, field_name: str
+) -> tuple[str, str]:
+    comma = data.find(",")
+    if comma <= 0:
+        raise _catalog_invalid(role, line_number, "missing_column", field_name)
+    token = data[:comma]
+    if '"' in token:
+        raise _catalog_invalid(role, line_number, "quoting", field_name)
+    return token, data[comma + 1 :]
+
+
+def _take_quoted_text(
+    data: str, line_number: int, role: str, field_name: str
+) -> tuple[str, str]:
+    if not data.startswith('"'):
+        raise _catalog_invalid(role, line_number, "quoting", field_name)
+    close = data.find('"', 1)
+    if close < 0:
+        raise _catalog_invalid(role, line_number, "quoting", field_name)
+    if close + 1 >= len(data):
+        raise _catalog_invalid(role, line_number, "missing_column", field_name)
+    if data[close + 1] != ",":
+        raise _catalog_invalid(role, line_number, "quoting", field_name)
+    return data[1:close], data[close + 2 :]
+
+
+def _last_digits(data: str, line_number: int, role: str, field_name: str) -> str:
+    if data.endswith(","):
+        raise _catalog_invalid(role, line_number, "trailing_delimiter", field_name)
+    if "," in data:
+        raise _catalog_invalid(role, line_number, "extra_column", field_name)
+    if data == "":
+        raise _catalog_invalid(role, line_number, "missing_column", field_name)
+    if '"' in data:
+        raise _catalog_invalid(role, line_number, "quoting", field_name)
+    return data
+
+
+def _require_ascii(
+    value: str, pattern: re.Pattern[bytes], line_number: int, role: str, field_name: str
+) -> None:
+    try:
+        token = value.encode("ascii")
+    except UnicodeError:
+        token = b""
+    if pattern.fullmatch(token) is None:
+        raise _catalog_invalid(role, line_number, field_name, field_name)
+
+
+@dataclass(frozen=True, slots=True)
+class ConceptCatalogRow:
+    """One concept-catalog source row. Identity is ``(sector, idconcepto)``."""
+
+    line_number: int
+    sector: str
+    idtema: str
+    idconcepto: str
+    descripcion: str
+    nivel: str
+    indicador: str
+    orden: str
+
+    def __post_init__(self) -> None:
+        if type(self.line_number) is not int:
+            raise TypeError("line_number must be an int")
+        if self.line_number < 1:
+            raise ValueError("line_number must be positive")
+        _require_token(self.sector, _SECTOR_RE, "sector must be the source token 40")
+        _require_token(self.idtema, _DIGITS_RE, "idtema must be an ASCII digit token")
+        _require_token(self.idconcepto, _IDCONCEPTO_RE, "idconcepto must be 8 digits")
+        _require_label(self.descripcion, "descripcion must be verbatim source text")
+        _require_token(self.nivel, _DIGITS_RE, "nivel must be an ASCII digit token")
+        _require_token(self.indicador, _DIGITS_RE, "indicador must be an ASCII digit token")
+        _require_token(self.orden, _DIGITS_RE, "orden must be an ASCII digit token")
+
+    @property
+    def catalog_key(self) -> tuple[str, str]:
+        return (self.sector, self.idconcepto)
+
+
+@dataclass(frozen=True, slots=True)
+class InstitutionCatalogRow:
+    """One institution-catalog source row. Identity is ``(sector, entidad)``."""
+
+    line_number: int
+    sector: str
+    entidad: str
+    nombre_entidad: str
+    grupo: str
+    nombre_grupo: str
+    orden: str
+
+    def __post_init__(self) -> None:
+        if type(self.line_number) is not int:
+            raise TypeError("line_number must be an int")
+        if self.line_number < 1:
+            raise ValueError("line_number must be positive")
+        _require_token(self.sector, _SECTOR_RE, "sector must be the source token 40")
+        _require_token(self.entidad, _ENTIDAD_RE, "entidad must be 1 to 6 digits")
+        _require_label(self.nombre_entidad, "nombre_entidad must be verbatim source text")
+        _require_token(self.grupo, _DIGITS_RE, "grupo must be an ASCII digit token")
+        _require_label(self.nombre_grupo, "nombre_grupo must be verbatim source text")
+        _require_token(self.orden, _DIGITS_RE, "orden must be an ASCII digit token")
+
+    @property
+    def catalog_key(self) -> tuple[str, str]:
+        return (self.sector, self.entidad)
+
+
+@dataclass(frozen=True, slots=True)
+class ConceptCatalog:
+    """Materialized concept catalog and its exact key index."""
+
+    rows: tuple[ConceptCatalogRow, ...]
+    by_key: MappingProxyType[tuple[str, str], ConceptCatalogRow] = field(
+        init=False, repr=False, compare=False
+    )
+
+    def __post_init__(self) -> None:
+        if type(self.rows) is not tuple or any(
+            type(row) is not ConceptCatalogRow for row in self.rows
+        ):
+            raise TypeError("rows must be a tuple of ConceptCatalogRow")
+        index: dict[tuple[str, str], ConceptCatalogRow] = {}
+        for row in self.rows:
+            key = row.catalog_key
+            if key in index:
+                raise CatalogJoinError(
+                    f"Concept catalog line {row.line_number} repeats a catalog key."
+                )
+            index[key] = row
+        object.__setattr__(self, "by_key", MappingProxyType(index))
+
+
+@dataclass(frozen=True, slots=True)
+class InstitutionCatalog:
+    """Materialized institution catalog and its exact key index."""
+
+    rows: tuple[InstitutionCatalogRow, ...]
+    by_key: MappingProxyType[tuple[str, str], InstitutionCatalogRow] = field(
+        init=False, repr=False, compare=False
+    )
+
+    def __post_init__(self) -> None:
+        if type(self.rows) is not tuple or any(
+            type(row) is not InstitutionCatalogRow for row in self.rows
+        ):
+            raise TypeError("rows must be a tuple of InstitutionCatalogRow")
+        index: dict[tuple[str, str], InstitutionCatalogRow] = {}
+        for row in self.rows:
+            key = row.catalog_key
+            if key in index:
+                raise CatalogJoinError(
+                    f"Institution catalog line {row.line_number} repeats a catalog key."
+                )
+            index[key] = row
+        object.__setattr__(self, "by_key", MappingProxyType(index))
+
+
+def _require_catalog_header(
+    records: tuple[tuple[int, str], ...], header: str, role: str
+) -> None:
+    if not records or records[0][1] != header:
+        raise SourceLayoutDriftError(_HEADER_ERROR[role])
+
+
+def _concept_row(line_number: int, content: str) -> ConceptCatalogRow:
+    role = _CONCEPT_ROLE
+    sector, rest = _take_unquoted_text(content, line_number, role, "sector")
+    idtema, rest = _take_unquoted_text(rest, line_number, role, "idtema")
+    idconcepto, rest = _take_unquoted_text(rest, line_number, role, "idconcepto")
+    descripcion, rest = _take_quoted_text(rest, line_number, role, "descripcion")
+    nivel, rest = _take_unquoted_text(rest, line_number, role, "nivel")
+    indicador, rest = _take_unquoted_text(rest, line_number, role, "indicador")
+    orden = _last_digits(rest, line_number, role, "orden")
+    _require_ascii(sector, _SECTOR_RE, line_number, role, "sector")
+    _require_ascii(idtema, _DIGITS_RE, line_number, role, "idtema")
+    _require_ascii(idconcepto, _IDCONCEPTO_RE, line_number, role, "idconcepto")
+    _require_ascii(nivel, _DIGITS_RE, line_number, role, "nivel")
+    _require_ascii(indicador, _DIGITS_RE, line_number, role, "indicador")
+    _require_ascii(orden, _DIGITS_RE, line_number, role, "orden")
+    if any(char in descripcion for char in '"\r\n\x00'):
+        raise _catalog_invalid(role, line_number, "quoting", "descripcion")
+    return ConceptCatalogRow(
+        line_number=line_number,
+        sector=sector,
+        idtema=idtema,
+        idconcepto=idconcepto,
+        descripcion=descripcion,
+        nivel=nivel,
+        indicador=indicador,
+        orden=orden,
+    )
+
+
+def _institution_row(line_number: int, content: str) -> InstitutionCatalogRow:
+    role = _INSTITUTION_ROLE
+    sector, rest = _take_unquoted_text(content, line_number, role, "sector")
+    entidad, rest = _take_quoted_text(rest, line_number, role, "entidad")
+    nombre_entidad, rest = _take_quoted_text(rest, line_number, role, "nombre_entidad")
+    grupo, rest = _take_unquoted_text(rest, line_number, role, "grupo")
+    nombre_grupo, rest = _take_quoted_text(rest, line_number, role, "nombre_grupo")
+    orden = _last_digits(rest, line_number, role, "orden")
+    _require_ascii(sector, _SECTOR_RE, line_number, role, "sector")
+    _require_ascii(entidad, _ENTIDAD_RE, line_number, role, "entidad")
+    _require_ascii(grupo, _DIGITS_RE, line_number, role, "grupo")
+    _require_ascii(orden, _DIGITS_RE, line_number, role, "orden")
+    if any(char in nombre_entidad for char in '"\r\n\x00'):
+        raise _catalog_invalid(role, line_number, "quoting", "nombre_entidad")
+    if any(char in nombre_grupo for char in '"\r\n\x00'):
+        raise _catalog_invalid(role, line_number, "quoting", "nombre_grupo")
+    return InstitutionCatalogRow(
+        line_number=line_number,
+        sector=sector,
+        entidad=entidad,
+        nombre_entidad=nombre_entidad,
+        grupo=grupo,
+        nombre_grupo=nombre_grupo,
+        orden=orden,
+    )
+
+
+def _require_role_artifact(
+    artifact: ValidatedArtifact, role: str, artifact_format: SourceFormat
+) -> None:
+    if type(artifact) is not ValidatedArtifact:
+        raise TypeError("artifact must be a ValidatedArtifact")
+    if artifact.artifact_role != role or artifact.artifact_format is not artifact_format:
+        raise SourceContractError(
+            f"required artifact role {role} was not observed in its format"
+        )
+
+
+def parse_concept_catalog(artifact: ValidatedArtifact) -> ConceptCatalog:
+    """Parse one ``concept_catalog`` artifact into an exact concept index."""
+    _require_role_artifact(artifact, _CONCEPT_ROLE, SourceFormat.CSV)
+    records = _catalog_records(artifact.content, _CONCEPT_ROLE)
+    _require_catalog_header(records, _CONCEPT_HEADER, _CONCEPT_ROLE)
+    return ConceptCatalog(
+        tuple(_concept_row(line_number, content) for line_number, content in records[1:])
+    )
+
+
+def parse_institution_catalog(artifact: ValidatedArtifact) -> InstitutionCatalog:
+    """Parse one ``institution_catalog`` artifact into an exact institution index."""
+    _require_role_artifact(artifact, _INSTITUTION_ROLE, SourceFormat.CSV)
+    records = _catalog_records(artifact.content, _INSTITUTION_ROLE)
+    _require_catalog_header(records, _INSTITUTION_HEADER, _INSTITUTION_ROLE)
+    return InstitutionCatalog(
+        tuple(_institution_row(line_number, content) for line_number, content in records[1:])
+    )
+
+
+def _release_artifact(
+    release: ObservedRelease, role: str, artifact_format: SourceFormat
+) -> ValidatedArtifact:
+    found = tuple(item for item in release.artifacts if item.artifact_role == role)
+    if len(found) != 1 or found[0].artifact_format is not artifact_format:
+        raise SourceContractError(
+            f"required artifact role {role} was not observed in its format"
+        )
+    return found[0]
+
+
+class _ClosureScratch:
+    """Bounded catalog-key closure. It retains no historical rows."""
+
+    __slots__ = ("_concept_keys", "_concepts", "_institution_keys", "_institutions")
+
+    def __init__(self, concepts: ConceptCatalog, institutions: InstitutionCatalog) -> None:
+        self._concepts = concepts
+        self._institutions = institutions
+        self._concept_keys: set[tuple[str, str]] = set()
+        self._institution_keys: set[tuple[str, str]] = set()
+
+    def observe(self, row: HistoricalSeriesRow) -> None:
+        concept_key = (row.sector, row.idconcepto)
+        if concept_key not in self._concepts.by_key:
+            raise CatalogJoinError(
+                f"Historical series line {row.line_number} concept key has no catalog match."
+            )
+        institution_key = (row.sector, row.entidad)
+        if institution_key not in self._institutions.by_key:
+            raise CatalogJoinError(
+                f"Historical series line {row.line_number} institution key has no catalog match."
+            )
+        self._concept_keys.add(concept_key)
+        self._institution_keys.add(institution_key)
+
+    @property
+    def concept_count(self) -> int:
+        return len(self._concept_keys)
+
+    @property
+    def institution_count(self) -> int:
+        return len(self._institution_keys)
+
+
+@dataclass(frozen=True, slots=True)
+class HistoricalCatalogClosure:
+    """Successful catalog closure. Historical rows are not retained."""
+
+    concept_catalog: ConceptCatalog
+    institution_catalog: InstitutionCatalog
+    historical_scan: HistoricalSeriesScan
+    matched_concept_key_count: int
+    matched_institution_key_count: int
+
+    def __post_init__(self) -> None:
+        if type(self.concept_catalog) is not ConceptCatalog:
+            raise TypeError("concept_catalog must be a ConceptCatalog")
+        if type(self.institution_catalog) is not InstitutionCatalog:
+            raise TypeError("institution_catalog must be an InstitutionCatalog")
+        if type(self.historical_scan) is not HistoricalSeriesScan:
+            raise TypeError("historical_scan must be a HistoricalSeriesScan")
+        if type(self.matched_concept_key_count) is not int or not (
+            0 <= self.matched_concept_key_count <= len(self.concept_catalog.rows)
+        ):
+            raise ValueError("matched_concept_key_count is outside the catalog")
+        if type(self.matched_institution_key_count) is not int or not (
+            0 <= self.matched_institution_key_count <= len(self.institution_catalog.rows)
+        ):
+            raise ValueError("matched_institution_key_count is outside the catalog")
+        if self.matched_concept_key_count > self.historical_scan.data_row_count:
+            raise ValueError("matched_concept_key_count exceeds the historical scan")
+        if self.matched_institution_key_count > self.historical_scan.data_row_count:
+            raise ValueError("matched_institution_key_count exceeds the historical scan")
+
+
+def parse_historical_catalog_closure(release: ObservedRelease) -> HistoricalCatalogClosure:
+    """Close one observed release only after every historical row resolves.
+
+    The release supplies all three required artifacts from the same snapshot.
+    Catalog rows are materialized. Historical rows are streamed and discarded.
+    A returned result exists only after ZIP integrity and referential closure.
+    """
+    if type(release) is not ObservedRelease:
+        raise TypeError("release must be an ObservedRelease")
+    concept_catalog = parse_concept_catalog(
+        _release_artifact(release, _CONCEPT_ROLE, SourceFormat.CSV)
+    )
+    institution_catalog = parse_institution_catalog(
+        _release_artifact(release, _INSTITUTION_ROLE, SourceFormat.CSV)
+    )
+    historical = _release_artifact(release, _HISTORICAL_ROLE, SourceFormat.ZIP)
+    structure = historical.structure
+    if type(structure) is not ZipMemberStructure:
+        raise SourceContractError(
+            "required artifact role historical_series_data was not observed in its format"
+        )
+    scratch = _ClosureScratch(concept_catalog, institution_catalog)
+    with open_zip_member_stream(historical.content, member_name=structure.member_name) as stream:
+        scan = _scan_historical_series(stream, scratch.observe)
+    return HistoricalCatalogClosure(
+        concept_catalog=concept_catalog,
+        institution_catalog=institution_catalog,
+        historical_scan=scan,
+        matched_concept_key_count=scratch.concept_count,
+        matched_institution_key_count=scratch.institution_count,
+    )

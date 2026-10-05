@@ -33,6 +33,7 @@ from mx_bank_monitor.ingestion.discovery import (
     ArtifactTooLargeError,
     ArtifactTransportError,
     CatalogedRelease,
+    CatalogJoinError,
     ContractError,
     CsvTextStructure,
     DiscoveredArtifact,
@@ -769,6 +770,7 @@ EXPECTED_ERROR_CODES: dict[type[DiscoveryError], str] = {
     SourceRowInvalidError: "source_row_invalid",
     ArtifactDecompressedSizeError: "artifact_decompressed_size_exceeded",
     ArtifactMemberIntegrityError: "artifact_member_integrity_failed",
+    CatalogJoinError: "source_catalog_join_failed",
 }
 
 
@@ -799,6 +801,7 @@ def test_error_taxonomy_is_exactly_the_frozen_hierarchy() -> None:
         SourceRowInvalidError,
         ArtifactDecompressedSizeError,
         ArtifactMemberIntegrityError,
+        CatalogJoinError,
     }
     branches = {DiscoveryError, ContractError, ArtifactRetrievalError, ArtifactContentError}
     for error in EXPECTED_ERROR_CODES:
