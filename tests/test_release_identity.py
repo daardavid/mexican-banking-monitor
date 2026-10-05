@@ -50,7 +50,10 @@ from mx_bank_monitor.ingestion.discovery import (
     ReleaseMetadata,
     SourceContractError,
     SourceLayoutDriftError,
+    SourceRowIdentityAmbiguousError,
     SourceRowInvalidError,
+    SourceSliceError,
+    SourceSliceIncompleteError,
     UnexpectedMediaTypeError,
     UnofficialArtifactUrlError,
     ValidatedArtifact,
@@ -771,6 +774,9 @@ EXPECTED_ERROR_CODES: dict[type[DiscoveryError], str] = {
     ArtifactDecompressedSizeError: "artifact_decompressed_size_exceeded",
     ArtifactMemberIntegrityError: "artifact_member_integrity_failed",
     CatalogJoinError: "source_catalog_join_failed",
+    SourceRowIdentityAmbiguousError: "source_row_identity_ambiguous",
+    SourceSliceError: "source_slice_invalid",
+    SourceSliceIncompleteError: "source_slice_incomplete",
 }
 
 
@@ -802,7 +808,9 @@ def test_error_taxonomy_is_exactly_the_frozen_hierarchy() -> None:
         ArtifactDecompressedSizeError,
         ArtifactMemberIntegrityError,
         CatalogJoinError,
+        SourceRowIdentityAmbiguousError,
     }
+    source_slice = {SourceSliceError, SourceSliceIncompleteError}
     branches = {DiscoveryError, ContractError, ArtifactRetrievalError, ArtifactContentError}
     for error in EXPECTED_ERROR_CODES:
         assert not issubclass(error, InvalidArtifactError)
@@ -812,6 +820,11 @@ def test_error_taxonomy_is_exactly_the_frozen_hierarchy() -> None:
         elif error in content:
             assert issubclass(error, ArtifactContentError)
             assert not issubclass(error, (ContractError, ArtifactRetrievalError))
+        elif error in source_slice:
+            assert issubclass(error, SourceSliceError)
+            assert not issubclass(
+                error, (ContractError, ArtifactRetrievalError, ArtifactContentError)
+            )
         elif error not in branches:
             assert issubclass(error, ArtifactRetrievalError)
             assert not issubclass(error, (ContractError, ArtifactContentError))

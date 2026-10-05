@@ -861,13 +861,18 @@ def test_pr20_design_is_frozen_and_implementation_in_progress() -> None:
         in current_state
     )
     assert "`SourcePeriod`, `SourceNumber`, and `HistoricalSeriesRow`." in current_state
-    assert (
-        "Phase 3 is implemented locally and pending independent review:" in current_state
-    )
+    assert "Phase 3 is complete, including its independent review:" in current_state
     assert "full historical referential closure." in current_state
-    assert "The selector is not implemented." in current_state
-    assert "The 72-row use case is not implemented." in current_state
-    assert "The real-derived fixture is not implemented." in current_state
+    assert "Phase 4 is implemented locally and pending independent review:" in current_state
+    assert "tested only with synthetic offline data." in current_state
+    assert "The real-derived fixture (Phase 5) is not implemented." in current_state
+    assert "The final complete PR20 implementation review is pending." in current_state
+    for stale in (
+        "Phase 3 is implemented locally and pending independent review:",
+        "The selector is not implemented.",
+        "The 72-row use case is not implemented.",
+    ):
+        assert stale not in current_state
     assert (
         "Provisional ZIP-level row delivery is internal to the historical parser and is not a "
         "public artifact API."
@@ -1230,3 +1235,141 @@ def test_pr20_phase3_catalog_closure_stays_inside_its_boundary() -> None:
         "psycopg",
     ):
         assert literal not in source
+
+
+_PR20_TARGET_LITERALS = (
+    "040012",
+    "040072",
+    "040127",
+    "040058",
+    "40100185",
+    "40100085",
+    "40100013",
+    "202604",
+    "202605",
+    "202606",
+)
+
+
+def test_pr20_phase4_target_selection_lives_only_in_the_use_case_module() -> None:
+    source_root = REPOSITORY_ROOT / "src" / "mx_bank_monitor"
+    use_case = source_root / "ingestion" / "cnbv_three_period_slice.py"
+    use_case_source = use_case.read_text(encoding="utf-8")
+    for literal in _PR20_TARGET_LITERALS:
+        assert use_case_source.count(f'"{literal}"') == 1
+    for path in sorted(source_root.rglob("*.py")):
+        if path == use_case:
+            continue
+        text = path.read_text(encoding="utf-8")
+        for literal in _PR20_TARGET_LITERALS:
+            assert literal not in text, f"{literal} leaked into {path.name}"
+    for path in sorted((REPOSITORY_ROOT / "config").rglob("*")):
+        if path.is_file():
+            text = path.read_text(encoding="utf-8")
+            for literal in _PR20_TARGET_LITERALS[:7]:
+                assert literal not in text, f"{literal} leaked into {path.name}"
+
+
+def test_pr20_phase4_slice_stays_inside_its_boundary() -> None:
+    path = (
+        REPOSITORY_ROOT
+        / "src"
+        / "mx_bank_monitor"
+        / "ingestion"
+        / "cnbv_three_period_slice.py"
+    )
+    source = path.read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    imported: set[str] = set()
+    imported_names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            imported.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module is not None:
+            imported.add(node.module)
+            imported_names.update(alias.name for alias in node.names)
+        elif (isinstance(node, ast.Name) and node.id == "float") or (
+            isinstance(node, ast.Attribute) and node.attr == "float"
+        ):
+            raise AssertionError("three-period slice must not reference float")
+    assert imported == {
+        "__future__",
+        "re",
+        "collections.abc",
+        "dataclasses",
+        "itertools",
+        "typing",
+        "mx_bank_monitor.ingestion.cnbv_historical_series",
+        "mx_bank_monitor.ingestion.discovery",
+    }
+    assert "_historical_catalog_closure" in imported_names
+    assert "_scan_historical_series" not in imported_names
+    assert "parse_historical_catalog_closure" not in imported_names
+
+    functions = {
+        node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)
+    }
+    public = sorted(name for name in functions if not name.startswith("_"))
+    assert public == ["parse_three_period_slice"]
+    signature = functions["parse_three_period_slice"].args
+    assert [arg.arg for arg in signature.args] == ["release"]
+    assert signature.kwonlyargs == []
+    assert signature.vararg is None
+    assert signature.kwarg is None
+
+    lowered = source.lower()
+    for forbidden in (
+        "reporting_scope",
+        "individual",
+        "consolidat",
+        "currency",
+        "measurement_unit",
+        "unit_code",
+        "period_end",
+        "economic_date",
+        "covered_period",
+        "period_start",
+        "canonical_concept",
+        "institution_id",
+        "legal_entity",
+        "registration",
+        "gross_loans",
+        "traditional_deposits",
+        "net_income",
+        "publication_eligib",
+        "publishable",
+        "artifact_store",
+        "supabase",
+        "httpx",
+        "pandas",
+        "psycopg",
+        "sources.yml",
+        "append(",
+        "list(",
+    ):
+        assert forbidden not in lowered, forbidden
+
+    generic = (
+        REPOSITORY_ROOT
+        / "src"
+        / "mx_bank_monitor"
+        / "ingestion"
+        / "cnbv_historical_series.py"
+    ).read_text(encoding="utf-8")
+    discovery = (
+        REPOSITORY_ROOT / "src" / "mx_bank_monitor" / "ingestion" / "discovery.py"
+    ).read_text(encoding="utf-8")
+    for error in (
+        "SourceRowIdentityAmbiguousError",
+        "SourceSliceError",
+        "SourceSliceIncompleteError",
+    ):
+        assert f"class {error}(" in discovery
+        assert error not in generic
+    assert "class SourceRowIdentityAmbiguousError(ArtifactContentError):" in discovery
+    assert "class SourceSliceError(DiscoveryError):" in discovery
+    assert "class SourceSliceIncompleteError(SourceSliceError):" in discovery
+    assert "SourceRowIdentityAmbiguousError" in source
+    assert "SourceSliceIncompleteError" in source
+    assert "def _historical_catalog_closure(" in generic
+    assert "def historical_catalog_closure(" not in generic

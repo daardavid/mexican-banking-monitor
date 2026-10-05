@@ -205,6 +205,21 @@ class CatalogJoinError(ArtifactContentError):
     default_summary = "The source catalog join failed."
 
 
+class SourceRowIdentityAmbiguousError(ArtifactContentError):
+    code = "source_row_identity_ambiguous"
+    default_summary = "A source row identity occurs more than once."
+
+
+class SourceSliceError(DiscoveryError):
+    code = "source_slice_invalid"
+    default_summary = "The requested source slice is invalid."
+
+
+class SourceSliceIncompleteError(SourceSliceError):
+    code = "source_slice_incomplete"
+    default_summary = "The requested source slice is incomplete."
+
+
 def _require(condition: bool, error: type[DiscoveryError], summary: str) -> None:
     if not condition:
         raise error(summary)

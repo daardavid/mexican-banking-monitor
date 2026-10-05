@@ -242,13 +242,17 @@ it.
   corrective commit and independent review: bounded physical-line reading, strict
   historical row syntax, `SourcePeriod`, `SourceNumber`, and `HistoricalSeriesRow`.
   Provisional ZIP-level row delivery is internal to the historical parser and is not a
-  public artifact API. Phase 3 is implemented locally and pending independent review:
-  strict concept-catalog and institution-catalog parsing, exact catalog indexes, and
-  full historical referential closure. The selector is not implemented. The 72-row use
-  case is not implemented. The real-derived fixture is not implemented. No push or pull
-  request has been opened. ADR 0011 remains frozen on the feature branch
-  `feat/cnbv-three-period-parser` and is not yet frozen on `main`. The runtime gate is
-  not satisfied until the reviewed implementation and the complete PR20 test suite pass.
+  public artifact API. Phase 3 is complete, including its independent review: strict
+  concept-catalog and institution-catalog parsing, exact catalog indexes, and full
+  historical referential closure. Phase 4 is implemented locally and pending independent
+  review: a generic exact-code source selector, the reviewed three-period source
+  selection, five-field identity enforcement over retained rows, and the exact 72-row
+  slice result, built in one historical pass and tested only with synthetic offline
+  data. The real-derived fixture (Phase 5) is not implemented. The final complete PR20
+  implementation review is pending. No push or pull request has been opened. ADR 0011
+  remains frozen on the feature branch `feat/cnbv-three-period-parser` and is not yet
+  frozen on `main`. The runtime gate is not satisfied until the reviewed implementation
+  and the complete PR20 test suite pass.
 - The PR20 source spike reviewed the same snapshot as PR19 (release identity unchanged). The
   historical member has 13,964,445 data rows.
 - Source row identity is the five-field key `(sector, idconcepto, entidad, periodo.raw, saldo)`.

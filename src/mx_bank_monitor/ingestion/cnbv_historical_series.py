@@ -814,15 +814,25 @@ class HistoricalCatalogClosure:
             raise ValueError("matched_institution_key_count exceeds the historical scan")
 
 
-def parse_historical_catalog_closure(release: ObservedRelease) -> HistoricalCatalogClosure:
-    """Close one observed release only after every historical row resolves.
+def _ignore_row(row: HistoricalSeriesRow) -> None:
+    return None
 
-    The release supplies all three required artifacts from the same snapshot.
-    Catalog rows are materialized. Historical rows are streamed and discarded.
-    A returned result exists only after ZIP integrity and referential closure.
+
+def _historical_catalog_closure(
+    release: ObservedRelease,
+    observe: Callable[[HistoricalSeriesRow], None],
+) -> HistoricalCatalogClosure:
+    """Internal one-pass closure over one observed release.
+
+    ``observe`` sees each row only after that row has resolved in both
+    catalogs. Every row it sees is provisional. It must keep only discardable
+    local scratch and must not commit or publish external state. A returned
+    closure exists only after ZIP integrity and full referential closure.
     """
     if type(release) is not ObservedRelease:
         raise TypeError("release must be an ObservedRelease")
+    if not callable(observe):
+        raise TypeError("observe must be callable")
     concept_catalog = parse_concept_catalog(
         _release_artifact(release, _CONCEPT_ROLE, SourceFormat.CSV)
     )
@@ -836,8 +846,13 @@ def parse_historical_catalog_closure(release: ObservedRelease) -> HistoricalCata
             "required artifact role historical_series_data was not observed in its format"
         )
     scratch = _ClosureScratch(concept_catalog, institution_catalog)
+
+    def on_row(row: HistoricalSeriesRow) -> None:
+        scratch.observe(row)
+        observe(row)
+
     with open_zip_member_stream(historical.content, member_name=structure.member_name) as stream:
-        scan = _scan_historical_series(stream, scratch.observe)
+        scan = _scan_historical_series(stream, on_row)
     return HistoricalCatalogClosure(
         concept_catalog=concept_catalog,
         institution_catalog=institution_catalog,
@@ -845,3 +860,13 @@ def parse_historical_catalog_closure(release: ObservedRelease) -> HistoricalCata
         matched_concept_key_count=scratch.concept_count,
         matched_institution_key_count=scratch.institution_count,
     )
+
+
+def parse_historical_catalog_closure(release: ObservedRelease) -> HistoricalCatalogClosure:
+    """Close one observed release only after every historical row resolves.
+
+    The release supplies all three required artifacts from the same snapshot.
+    Catalog rows are materialized. Historical rows are streamed and discarded.
+    A returned result exists only after ZIP integrity and referential closure.
+    """
+    return _historical_catalog_closure(release, _ignore_row)
