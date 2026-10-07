@@ -244,11 +244,13 @@ it.
   Provisional ZIP-level row delivery is internal to the historical parser and is not a
   public artifact API. Phase 3 is complete, including its independent review: strict
   concept-catalog and institution-catalog parsing, exact catalog indexes, and full
-  historical referential closure. Phase 4 is implemented locally and pending independent
+  historical referential closure. Phase 4 is implemented locally, including its
+  full-member source-period range correction, and is pending independent correction
   review: a generic exact-code source selector, the reviewed three-period source
   selection, five-field identity enforcement over retained rows, and the exact 72-row
-  slice result, built in one historical pass and tested only with synthetic offline
-  data. The real-derived fixture (Phase 5) is not implemented. The final complete PR20
+  slice result whose `source_period_min` and `source_period_max` span every row of the
+  historical member, built in one historical pass and tested only with synthetic offline
+  data. The real-derived fixture (Phase 5) is not started. The final complete PR20
   implementation review is pending. No push or pull request has been opened. ADR 0011
   remains frozen on the feature branch `feat/cnbv-three-period-parser` and is not yet
   frozen on `main`. The runtime gate is not satisfied until the reviewed implementation

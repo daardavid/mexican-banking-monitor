@@ -863,12 +863,16 @@ def test_pr20_design_is_frozen_and_implementation_in_progress() -> None:
     assert "`SourcePeriod`, `SourceNumber`, and `HistoricalSeriesRow`." in current_state
     assert "Phase 3 is complete, including its independent review:" in current_state
     assert "full historical referential closure." in current_state
-    assert "Phase 4 is implemented locally and pending independent review:" in current_state
+    assert (
+        "Phase 4 is implemented locally, including its full-member source-period range "
+        "correction, and is pending independent correction review:"
+    ) in current_state
     assert "tested only with synthetic offline data." in current_state
-    assert "The real-derived fixture (Phase 5) is not implemented." in current_state
+    assert "The real-derived fixture (Phase 5) is not started." in current_state
     assert "The final complete PR20 implementation review is pending." in current_state
     for stale in (
         "Phase 3 is implemented locally and pending independent review:",
+        "Phase 4 is implemented locally and pending independent review:",
         "The selector is not implemented.",
         "The 72-row use case is not implemented.",
     ):

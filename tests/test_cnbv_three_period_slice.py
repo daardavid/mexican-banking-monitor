@@ -513,10 +513,11 @@ def test_complete_slice_is_exactly_72_source_rows() -> None:
     assert all(row.valor is not None for row in result.rows)
     assert all(type(row.valor.value) is Decimal for row in result.rows if row.valor)
 
+    member_periods = [row[2] for row in _with_distractors(_targets())]
     assert type(result.source_period_min) is SourcePeriod
     assert type(result.source_period_max) is SourcePeriod
-    assert result.source_period_min.raw == "202604"
-    assert result.source_period_max.raw == "202606"
+    assert result.source_period_min.raw == min(member_periods) == "201912"
+    assert result.source_period_max.raw == max(member_periods) == "202607"
 
     assert result.release_identity_hash == release.release_identity_hash
     assert result.identity_scheme == "cnbv_portfolio.observed_artifact_set.v1"
@@ -562,6 +563,44 @@ def test_rows_keep_source_encounter_order() -> None:
     ] == [row[:4] for row in targets]
     assert result.rows[0].entidad == "040058"
     assert result.rows[0].periodo.raw == "202606"
+
+
+EARLIEST_DISTRACTOR = TAIL_DISTRACTORS[3]
+LATEST_DISTRACTOR = TAIL_DISTRACTORS[0]
+
+
+@pytest.mark.parametrize(
+    ("rows", "expected"),
+    [
+        (_targets(), ("202604", "202606")),
+        ([*_targets(), (OTHER_CONCEPT, "5", "201912", "133", '""')], ("201912", "202606")),
+        ([("40100185", "59", "202607", "130", "2.5"), *_targets()], ("202604", "202607")),
+        (
+            [row for row in _with_distractors(_targets()) if row != EARLIEST_DISTRACTOR],
+            ("202603", "202607"),
+        ),
+        (
+            [row for row in _with_distractors(_targets()) if row != LATEST_DISTRACTOR],
+            ("201912", "202606"),
+        ),
+    ],
+)
+def test_period_range_covers_every_member_row(
+    rows: list[Row], expected: tuple[str, str]
+) -> None:
+    result = parse_three_period_slice(_release(rows))
+
+    assert (result.source_period_min.raw, result.source_period_max.raw) == expected
+    assert [row.source_identity for row in result.rows] == [
+        ("40", concept, institution, period, saldo)
+        for concept, institution, period, saldo, _ in _targets()
+    ]
+
+
+def test_empty_member_is_incomplete() -> None:
+    error = _incomplete(_release([]))
+
+    assert error.safe_summary == "The three-period slice is incomplete (missing_combination)."
 
 
 def test_public_operation_takes_only_one_observed_release() -> None:
@@ -782,6 +821,24 @@ def test_result_cannot_be_constructed_incomplete_or_inconsistent() -> None:
             result,
             historical_scan=dataclasses.replace(result.historical_scan, data_row_count=71),
         )
+    with pytest.raises(TypeError, match="source_period_min"):
+        dataclasses.replace(result, source_period_min="201912")  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="source_period_max"):
+        dataclasses.replace(result, source_period_max=None)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="must not follow"):
+        dataclasses.replace(result, source_period_min=SourcePeriod.parse("202608"))
+    for bounds in (
+        {"source_period_min": SourcePeriod.parse("202605")},
+        {"source_period_max": SourcePeriod.parse("202605")},
+    ):
+        with pytest.raises(ValueError, match="must bound rows"):
+            dataclasses.replace(result, **bounds)  # type: ignore[arg-type]
+    narrowest = dataclasses.replace(
+        result,
+        source_period_min=SourcePeriod.parse("202604"),
+        source_period_max=SourcePeriod.parse("202606"),
+    )
+    assert narrowest.rows == result.rows
 
 
 def test_error_taxonomy_for_the_slice() -> None:

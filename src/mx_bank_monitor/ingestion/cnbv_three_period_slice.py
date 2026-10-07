@@ -134,23 +134,35 @@ THREE_PERIOD_SELECTION: Final = SourceSelection(
 REQUIRED_SALDO_CODES: Final = frozenset({"130", "133"})
 
 
+def _period_key(period: SourcePeriod) -> tuple[int, int]:
+    return (period.year, period.month)
+
+
 class _SliceScratch:
     """Provisional selected rows keyed by five-field source identity.
 
     ``HistoricalSeriesRow`` admits only two ``saldo`` codes and a repeated
     identity is never stored, so retention is bounded by twice the number of
     selected combinations. The first repeated identity is recorded and reported
-    only after the whole source has validated.
+    only after the whole source has validated. The source period range covers
+    every observed row, selected or not, and keeps only its two bounds.
     """
 
-    __slots__ = ("_repeat", "_rows", "_selection")
+    __slots__ = ("_period_max", "_period_min", "_repeat", "_rows", "_selection")
 
     def __init__(self, selection: SourceSelection) -> None:
         self._selection = selection
         self._rows: dict[SourceRowIdentity, HistoricalSeriesRow] = {}
         self._repeat: tuple[int, int] | None = None
+        self._period_min: SourcePeriod | None = None
+        self._period_max: SourcePeriod | None = None
 
     def observe(self, row: HistoricalSeriesRow) -> None:
+        period = row.periodo
+        if self._period_min is None or _period_key(period) < _period_key(self._period_min):
+            self._period_min = period
+        if self._period_max is None or _period_key(period) > _period_key(self._period_max):
+            self._period_max = period
         if not self._selection.selects(row):
             return
         identity = row.source_identity
@@ -168,6 +180,11 @@ class _SliceScratch:
                 f"of line {first}."
             )
         return tuple(self._rows.values())
+
+    def period_range(self) -> tuple[SourcePeriod, SourcePeriod]:
+        if self._period_min is None or self._period_max is None:
+            raise _incomplete("missing_combination")
+        return self._period_min, self._period_max
 
 
 def _incomplete(reason: str) -> SourceSliceIncompleteError:
@@ -244,9 +261,11 @@ class ThreePeriodSlice:
     """Complete reviewed slice of one observed release.
 
     ``rows`` are the selected historical rows in source encounter order; they
-    are not sorted. ``source_period_min`` and ``source_period_max`` are source
-    tokens derived from ``rows``, not dates. Catalog rows follow selection
-    order, and their labels are verbatim source text, not identity.
+    are not sorted. ``source_period_min`` and ``source_period_max`` are the
+    source period tokens observed across every row of the historical member,
+    not dates. The parser computes them in its single pass; construction can
+    only check that they bound ``rows``. Catalog rows follow selection order,
+    and their labels are verbatim source text, not identity.
     """
 
     release_identity_hash: str
@@ -256,8 +275,8 @@ class ThreePeriodSlice:
     concept_catalog_rows: tuple[ConceptCatalogRow, ...]
     institution_catalog_rows: tuple[InstitutionCatalogRow, ...]
     rows: tuple[HistoricalSeriesRow, ...]
-    source_period_min: SourcePeriod = field(init=False)
-    source_period_max: SourcePeriod = field(init=False)
+    source_period_min: SourcePeriod
+    source_period_max: SourcePeriod
 
     def __post_init__(self) -> None:
         selection = THREE_PERIOD_SELECTION
@@ -283,10 +302,16 @@ class ThreePeriodSlice:
         _require_complete(self.rows, selection)
         if self.historical_scan.data_row_count < len(self.rows):
             raise ValueError("rows exceed the historical scan")
-        earliest = min(self.rows, key=lambda row: row.periodo.raw)
-        latest = max(self.rows, key=lambda row: row.periodo.raw)
-        object.__setattr__(self, "source_period_min", earliest.periodo)
-        object.__setattr__(self, "source_period_max", latest.periodo)
+        if type(self.source_period_min) is not SourcePeriod:
+            raise TypeError("source_period_min must be a SourcePeriod")
+        if type(self.source_period_max) is not SourcePeriod:
+            raise TypeError("source_period_max must be a SourcePeriod")
+        earliest = _period_key(self.source_period_min)
+        latest = _period_key(self.source_period_max)
+        if earliest > latest:
+            raise ValueError("source_period_min must not follow source_period_max")
+        if not all(earliest <= _period_key(row.periodo) <= latest for row in self.rows):
+            raise ValueError("source_period_min and source_period_max must bound rows")
 
 
 def _selected_catalog_rows[RowT](
@@ -319,6 +344,7 @@ def parse_three_period_slice(release: ObservedRelease) -> ThreePeriodSlice:
         THREE_PERIOD_SELECTION.institutions,
         "missing_catalog_institution",
     )
+    period_min, period_max = scratch.period_range()
     return ThreePeriodSlice(
         release_identity_hash=release.release_identity_hash,
         identity_scheme=release.discovered.identity_scheme,
@@ -329,4 +355,6 @@ def parse_three_period_slice(release: ObservedRelease) -> ThreePeriodSlice:
         concept_catalog_rows=concept_rows,
         institution_catalog_rows=institution_rows,
         rows=rows,
+        source_period_min=period_min,
+        source_period_max=period_max,
     )
