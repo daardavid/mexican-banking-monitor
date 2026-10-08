@@ -864,12 +864,44 @@ def test_pr20_design_is_frozen_and_implementation_in_progress() -> None:
     assert "Phase 3 is complete, including its independent review:" in current_state
     assert "full historical referential closure." in current_state
     assert (
-        "Phase 4 is implemented locally, including its full-member source-period range "
-        "correction, and is pending independent correction review:"
+        "Phase 4 is complete, including its full-member source-period range correction and "
+        "independent review:"
     ) in current_state
-    assert "tested only with synthetic offline data." in current_state
-    assert "The real-derived fixture (Phase 5) is not started." in current_state
+    assert "Phase 4 selector tests use synthetic offline data." in current_state
+    assert "Phase 5 is implemented locally and is pending independent review:" in current_state
+    assert "full retained observed snapshot" in current_state
+    assert "tiny real-derived parser-compatibility fixture" in current_state
+    assert "That fixture is not publication evidence" in current_state
+    assert "docs/context/pr20-phase5-local-integration.md" in current_state
+    assert "The real-derived fixture (Phase 5) is not started." not in current_state
+    assert "tested only with synthetic offline data." not in current_state
     assert "The final complete PR20 implementation review is pending." in current_state
+    proof = _flattened(
+        (
+            REPOSITORY_ROOT / "docs" / "context" / "pr20-phase5-local-integration.md"
+        ).read_text(encoding="utf-8")
+    )
+    for statement in (
+        "local integration proof against the retained observed snapshot",
+        "d9d182a99f26b3c37254f345552e43acf5febf85996ffb9ff49d043fef57ae00",
+        "13,964,445",
+        "200012",
+        "202607",
+        "72 selected rows",
+        "175.398 seconds",
+        "parser compatibility fixture",
+        "not publication evidence",
+        "No network retrieval was performed.",
+        "636cab34598579d4c2e6e2b7c093cd0ab53b2d7f438e721f7b49def3a1a7ea94",
+    ):
+        assert statement in proof
+    for false_claim in (
+        "PR20 COMPLETE",
+        "PR20 MERGED",
+        "PR20 DEPLOYED",
+        "publication eligibility is established",
+    ):
+        assert false_claim not in proof
     for stale in (
         "Phase 3 is implemented locally and pending independent review:",
         "Phase 4 is implemented locally and pending independent review:",

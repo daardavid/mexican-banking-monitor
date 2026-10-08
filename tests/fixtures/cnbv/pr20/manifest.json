@@ -1,0 +1,1360 @@
+{
+  "schema": "cnbv_pr20_parser_compatibility_fixture.v1",
+  "purpose": "parser_compatibility_fixture",
+  "not_publication_evidence": true,
+  "source_release_identity_hash": "d9d182a99f26b3c37254f345552e43acf5febf85996ffb9ff49d043fef57ae00",
+  "source_identity_scheme": "cnbv_portfolio.observed_artifact_set.v1",
+  "source_historical_zip_sha256": "33b0bd2e92b801f796b326d176ca9ddc75118a2024b290d319d3315bea773b5a",
+  "source_concept_catalog_sha256": "2d79847658d9cdd0cb9d63f1c56e454cdde487253e3832fc01e3e67a74f4e0f9",
+  "source_institution_catalog_sha256": "b80c2cc8d5c4760b589d307c0a581f6418d829e44d5e83e82b4861062bf229a8",
+  "source_historical_member_name": "sh_datos_40.csv",
+  "source_historical_member_uncompressed_size": 584795606,
+  "source_historical_member_crc32": "94ab2e11",
+  "source_historical_data_row_count": 13964445,
+  "source_period_min": "200012",
+  "source_period_max": "202607",
+  "fixture_historical_row_count": 79,
+  "fixture_selected_target_row_count": 72,
+  "fixture_distractor_count": 7,
+  "fixture_concept_catalog_row_count": 7,
+  "fixture_institution_catalog_row_count": 7,
+  "historical_rows": [
+    {
+      "fixture_line_number": 2,
+      "original_source_line_number": 2,
+      "source_identity": [
+        "40",
+        "40100001",
+        "040002",
+        "200012",
+        "130"
+      ],
+      "raw_valor": "404155539381.0",
+      "reason_tags": [
+        "non_target_concept",
+        "non_target_institution",
+        "out_of_window_period",
+        "period_min_200012"
+      ]
+    },
+    {
+      "fixture_line_number": 3,
+      "original_source_line_number": 4,
+      "source_identity": [
+        "40",
+        "40100006",
+        "040002",
+        "200012",
+        "130"
+      ],
+      "raw_valor": "62516525208.00001",
+      "reason_tags": [
+        "float_artifact_valor"
+      ]
+    },
+    {
+      "fixture_line_number": 4,
+      "original_source_line_number": 120,
+      "source_identity": [
+        "40",
+        "40200001",
+        "040002",
+        "200012",
+        "130"
+      ],
+      "raw_valor": null,
+      "reason_tags": [
+        "blank_non_target_valor"
+      ]
+    },
+    {
+      "fixture_line_number": 5,
+      "original_source_line_number": 12458,
+      "source_identity": [
+        "40",
+        "40200040",
+        "040002",
+        "200303",
+        "130"
+      ],
+      "raw_valor": "8.272e-05",
+      "reason_tags": [
+        "scientific_valor"
+      ]
+    },
+    {
+      "fixture_line_number": 6,
+      "original_source_line_number": 263271,
+      "source_identity": [
+        "40",
+        "40100001",
+        "040002",
+        "202607",
+        "130"
+      ],
+      "raw_valor": "1143122555593.45",
+      "reason_tags": [
+        "period_max_202607"
+      ]
+    },
+    {
+      "fixture_line_number": 7,
+      "original_source_line_number": 684428,
+      "source_identity": [
+        "40",
+        "40100013",
+        "040012",
+        "202604",
+        "130"
+      ],
+      "raw_valor": "31845265985.56",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 8,
+      "original_source_line_number": 684479,
+      "source_identity": [
+        "40",
+        "40100085",
+        "040012",
+        "202604",
+        "130"
+      ],
+      "raw_valor": "2235942942168.89",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 9,
+      "original_source_line_number": 684576,
+      "source_identity": [
+        "40",
+        "40100185",
+        "040012",
+        "202604",
+        "130"
+      ],
+      "raw_valor": "2156488041082.36",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 10,
+      "original_source_line_number": 685067,
+      "source_identity": [
+        "40",
+        "40100013",
+        "040012",
+        "202604",
+        "133"
+      ],
+      "raw_valor": "31845265985.56",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 11,
+      "original_source_line_number": 685118,
+      "source_identity": [
+        "40",
+        "40100085",
+        "040012",
+        "202604",
+        "133"
+      ],
+      "raw_valor": "2235942942168.89",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 12,
+      "original_source_line_number": 685215,
+      "source_identity": [
+        "40",
+        "40100185",
+        "040012",
+        "202604",
+        "133"
+      ],
+      "raw_valor": "2156488041082.36",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 13,
+      "original_source_line_number": 685706,
+      "source_identity": [
+        "40",
+        "40100013",
+        "040012",
+        "202605",
+        "130"
+      ],
+      "raw_valor": "40240189847.31",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 14,
+      "original_source_line_number": 685757,
+      "source_identity": [
+        "40",
+        "40100085",
+        "040012",
+        "202605",
+        "130"
+      ],
+      "raw_valor": "2227689788914.46",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 15,
+      "original_source_line_number": 685854,
+      "source_identity": [
+        "40",
+        "40100185",
+        "040012",
+        "202605",
+        "130"
+      ],
+      "raw_valor": "2176489836466.95",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 16,
+      "original_source_line_number": 686345,
+      "source_identity": [
+        "40",
+        "40100013",
+        "040012",
+        "202605",
+        "133"
+      ],
+      "raw_valor": "40240189847.31",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 17,
+      "original_source_line_number": 686396,
+      "source_identity": [
+        "40",
+        "40100085",
+        "040012",
+        "202605",
+        "133"
+      ],
+      "raw_valor": "2227689788914.46",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 18,
+      "original_source_line_number": 686493,
+      "source_identity": [
+        "40",
+        "40100185",
+        "040012",
+        "202605",
+        "133"
+      ],
+      "raw_valor": "2176489836466.95",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 19,
+      "original_source_line_number": 686984,
+      "source_identity": [
+        "40",
+        "40100013",
+        "040012",
+        "202606",
+        "130"
+      ],
+      "raw_valor": "48226757648.51",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 20,
+      "original_source_line_number": 687035,
+      "source_identity": [
+        "40",
+        "40100085",
+        "040012",
+        "202606",
+        "130"
+      ],
+      "raw_valor": "2227046642402.02",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 21,
+      "original_source_line_number": 687132,
+      "source_identity": [
+        "40",
+        "40100185",
+        "040012",
+        "202606",
+        "130"
+      ],
+      "raw_valor": "2196534521928.73",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 22,
+      "original_source_line_number": 687623,
+      "source_identity": [
+        "40",
+        "40100013",
+        "040012",
+        "202606",
+        "133"
+      ],
+      "raw_valor": "48226757648.51",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 23,
+      "original_source_line_number": 687674,
+      "source_identity": [
+        "40",
+        "40100085",
+        "040012",
+        "202606",
+        "133"
+      ],
+      "raw_valor": "2227046642402.02",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 24,
+      "original_source_line_number": 687771,
+      "source_identity": [
+        "40",
+        "40100185",
+        "040012",
+        "202606",
+        "133"
+      ],
+      "raw_valor": "2196534521928.73",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 25,
+      "original_source_line_number": 2907065,
+      "source_identity": [
+        "40",
+        "40100013",
+        "040058",
+        "202604",
+        "130"
+      ],
+      "raw_valor": "1922838678.63",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 26,
+      "original_source_line_number": 2907116,
+      "source_identity": [
+        "40",
+        "40100085",
+        "040058",
+        "202604",
+        "130"
+      ],
+      "raw_valor": "181916723475.48",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 27,
+      "original_source_line_number": 2907213,
+      "source_identity": [
+        "40",
+        "40100185",
+        "040058",
+        "202604",
+        "130"
+      ],
+      "raw_valor": "177674329981.26",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 28,
+      "original_source_line_number": 2907704,
+      "source_identity": [
+        "40",
+        "40100013",
+        "040058",
+        "202604",
+        "133"
+      ],
+      "raw_valor": "1922838678.88",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 29,
+      "original_source_line_number": 2907755,
+      "source_identity": [
+        "40",
+        "40100085",
+        "040058",
+        "202604",
+        "133"
+      ],
+      "raw_valor": "188368755923.76",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 30,
+      "original_source_line_number": 2907852,
+      "source_identity": [
+        "40",
+        "40100185",
+        "040058",
+        "202604",
+        "133"
+      ],
+      "raw_valor": "189792259425.49",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 31,
+      "original_source_line_number": 2908343,
+      "source_identity": [
+        "40",
+        "40100013",
+        "040058",
+        "202605",
+        "130"
+      ],
+      "raw_valor": "2401520443.0",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 32,
+      "original_source_line_number": 2908394,
+      "source_identity": [
+        "40",
+        "40100085",
+        "040058",
+        "202605",
+        "130"
+      ],
+      "raw_valor": "185935664365.57",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 33,
+      "original_source_line_number": 2908491,
+      "source_identity": [
+        "40",
+        "40100185",
+        "040058",
+        "202605",
+        "130"
+      ],
+      "raw_valor": "180166419907.03",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 34,
+      "original_source_line_number": 2908982,
+      "source_identity": [
+        "40",
+        "40100013",
+        "040058",
+        "202605",
+        "133"
+      ],
+      "raw_valor": "2401520442.64",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 35,
+      "original_source_line_number": 2909033,
+      "source_identity": [
+        "40",
+        "40100085",
+        "040058",
+        "202605",
+        "133"
+      ],
+      "raw_valor": "192542103753.33",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 36,
+      "original_source_line_number": 2909130,
+      "source_identity": [
+        "40",
+        "40100185",
+        "040058",
+        "202605",
+        "133"
+      ],
+      "raw_valor": "192526752906.22",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 37,
+      "original_source_line_number": 2909621,
+      "source_identity": [
+        "40",
+        "40100013",
+        "040058",
+        "202606",
+        "130"
+      ],
+      "raw_valor": "2875913525.0",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 38,
+      "original_source_line_number": 2909672,
+      "source_identity": [
+        "40",
+        "40100085",
+        "040058",
+        "202606",
+        "130"
+      ],
+      "raw_valor": "189608707777.61",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 39,
+      "original_source_line_number": 2909769,
+      "source_identity": [
+        "40",
+        "40100185",
+        "040058",
+        "202606",
+        "130"
+      ],
+      "raw_valor": "179932018452.13998",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 40,
+      "original_source_line_number": 2910260,
+      "source_identity": [
+        "40",
+        "40100013",
+        "040058",
+        "202606",
+        "133"
+      ],
+      "raw_valor": "2875913524.52",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 41,
+      "original_source_line_number": 2910311,
+      "source_identity": [
+        "40",
+        "40100085",
+        "040058",
+        "202606",
+        "133"
+      ],
+      "raw_valor": "196719745968.92",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 42,
+      "original_source_line_number": 2910408,
+      "source_identity": [
+        "40",
+        "40100185",
+        "040058",
+        "202606",
+        "133"
+      ],
+      "raw_valor": "192800298926.66",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 43,
+      "original_source_line_number": 3934971,
+      "source_identity": [
+        "40",
+        "40100013",
+        "040072",
+        "202604",
+        "130"
+      ],
+      "raw_valor": "16514003159.93",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 44,
+      "original_source_line_number": 3935022,
+      "source_identity": [
+        "40",
+        "40100085",
+        "040072",
+        "202604",
+        "130"
+      ],
+      "raw_valor": "1263358903108.17",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 45,
+      "original_source_line_number": 3935119,
+      "source_identity": [
+        "40",
+        "40100185",
+        "040072",
+        "202604",
+        "130"
+      ],
+      "raw_valor": "1217242346606.51",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 46,
+      "original_source_line_number": 3935610,
+      "source_identity": [
+        "40",
+        "40100013",
+        "040072",
+        "202604",
+        "133"
+      ],
+      "raw_valor": "16514003159.93",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 47,
+      "original_source_line_number": 3935661,
+      "source_identity": [
+        "40",
+        "40100085",
+        "040072",
+        "202604",
+        "133"
+      ],
+      "raw_valor": "1263358903108.17",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 48,
+      "original_source_line_number": 3935758,
+      "source_identity": [
+        "40",
+        "40100185",
+        "040072",
+        "202604",
+        "133"
+      ],
+      "raw_valor": "1217242346606.51",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 49,
+      "original_source_line_number": 3936249,
+      "source_identity": [
+        "40",
+        "40100013",
+        "040072",
+        "202605",
+        "130"
+      ],
+      "raw_valor": "20363758360.43",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 50,
+      "original_source_line_number": 3936300,
+      "source_identity": [
+        "40",
+        "40100085",
+        "040072",
+        "202605",
+        "130"
+      ],
+      "raw_valor": "1269077264508.61",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 51,
+      "original_source_line_number": 3936397,
+      "source_identity": [
+        "40",
+        "40100185",
+        "040072",
+        "202605",
+        "130"
+      ],
+      "raw_valor": "1226444586200.54",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 52,
+      "original_source_line_number": 3936888,
+      "source_identity": [
+        "40",
+        "40100013",
+        "040072",
+        "202605",
+        "133"
+      ],
+      "raw_valor": "20363758360.43",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 53,
+      "original_source_line_number": 3936939,
+      "source_identity": [
+        "40",
+        "40100085",
+        "040072",
+        "202605",
+        "133"
+      ],
+      "raw_valor": "1269077264508.61",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 54,
+      "original_source_line_number": 3937036,
+      "source_identity": [
+        "40",
+        "40100185",
+        "040072",
+        "202605",
+        "133"
+      ],
+      "raw_valor": "1226444586200.54",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 55,
+      "original_source_line_number": 3937527,
+      "source_identity": [
+        "40",
+        "40100013",
+        "040072",
+        "202606",
+        "130"
+      ],
+      "raw_valor": "24769099788.5",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 56,
+      "original_source_line_number": 3937578,
+      "source_identity": [
+        "40",
+        "40100085",
+        "040072",
+        "202606",
+        "130"
+      ],
+      "raw_valor": "1254048847331.49",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 57,
+      "original_source_line_number": 3937675,
+      "source_identity": [
+        "40",
+        "40100185",
+        "040072",
+        "202606",
+        "130"
+      ],
+      "raw_valor": "1234758334332.43",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 58,
+      "original_source_line_number": 3938166,
+      "source_identity": [
+        "40",
+        "40100013",
+        "040072",
+        "202606",
+        "133"
+      ],
+      "raw_valor": "24769099788.5",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 59,
+      "original_source_line_number": 3938217,
+      "source_identity": [
+        "40",
+        "40100085",
+        "040072",
+        "202606",
+        "133"
+      ],
+      "raw_valor": "1254048847331.49",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 60,
+      "original_source_line_number": 3938314,
+      "source_identity": [
+        "40",
+        "40100185",
+        "040072",
+        "202606",
+        "133"
+      ],
+      "raw_valor": "1234758334332.43",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 61,
+      "original_source_line_number": 6565125,
+      "source_identity": [
+        "40",
+        "40100013",
+        "040127",
+        "202604",
+        "130"
+      ],
+      "raw_valor": "2132626722.92",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 62,
+      "original_source_line_number": 6565176,
+      "source_identity": [
+        "40",
+        "40100085",
+        "040127",
+        "202604",
+        "130"
+      ],
+      "raw_valor": "247704138054.03",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 63,
+      "original_source_line_number": 6565273,
+      "source_identity": [
+        "40",
+        "40100185",
+        "040127",
+        "202604",
+        "130"
+      ],
+      "raw_valor": "208770115825.77002",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 64,
+      "original_source_line_number": 6565764,
+      "source_identity": [
+        "40",
+        "40100013",
+        "040127",
+        "202604",
+        "133"
+      ],
+      "raw_valor": "2132626722.92",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 65,
+      "original_source_line_number": 6565815,
+      "source_identity": [
+        "40",
+        "40100085",
+        "040127",
+        "202604",
+        "133"
+      ],
+      "raw_valor": "247704138054.03",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 66,
+      "original_source_line_number": 6565912,
+      "source_identity": [
+        "40",
+        "40100185",
+        "040127",
+        "202604",
+        "133"
+      ],
+      "raw_valor": "208770115825.77002",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 67,
+      "original_source_line_number": 6566403,
+      "source_identity": [
+        "40",
+        "40100013",
+        "040127",
+        "202605",
+        "130"
+      ],
+      "raw_valor": "1400080635.89",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 68,
+      "original_source_line_number": 6566454,
+      "source_identity": [
+        "40",
+        "40100085",
+        "040127",
+        "202605",
+        "130"
+      ],
+      "raw_valor": "248134083345.69",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 69,
+      "original_source_line_number": 6566551,
+      "source_identity": [
+        "40",
+        "40100185",
+        "040127",
+        "202605",
+        "130"
+      ],
+      "raw_valor": "208241359949.49",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 70,
+      "original_source_line_number": 6567042,
+      "source_identity": [
+        "40",
+        "40100013",
+        "040127",
+        "202605",
+        "133"
+      ],
+      "raw_valor": "1400080635.89",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 71,
+      "original_source_line_number": 6567093,
+      "source_identity": [
+        "40",
+        "40100085",
+        "040127",
+        "202605",
+        "133"
+      ],
+      "raw_valor": "248134083345.69",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 72,
+      "original_source_line_number": 6567190,
+      "source_identity": [
+        "40",
+        "40100185",
+        "040127",
+        "202605",
+        "133"
+      ],
+      "raw_valor": "208241359949.49",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 73,
+      "original_source_line_number": 6567681,
+      "source_identity": [
+        "40",
+        "40100013",
+        "040127",
+        "202606",
+        "130"
+      ],
+      "raw_valor": "432385665.83",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 74,
+      "original_source_line_number": 6567732,
+      "source_identity": [
+        "40",
+        "40100085",
+        "040127",
+        "202606",
+        "130"
+      ],
+      "raw_valor": "246593420945.61",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 75,
+      "original_source_line_number": 6567829,
+      "source_identity": [
+        "40",
+        "40100185",
+        "040127",
+        "202606",
+        "130"
+      ],
+      "raw_valor": "209279210414.51",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 76,
+      "original_source_line_number": 6568320,
+      "source_identity": [
+        "40",
+        "40100013",
+        "040127",
+        "202606",
+        "133"
+      ],
+      "raw_valor": "432385665.83",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 77,
+      "original_source_line_number": 6568371,
+      "source_identity": [
+        "40",
+        "40100085",
+        "040127",
+        "202606",
+        "133"
+      ],
+      "raw_valor": "246593420945.61",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 78,
+      "original_source_line_number": 6568468,
+      "source_identity": [
+        "40",
+        "40100185",
+        "040127",
+        "202606",
+        "133"
+      ],
+      "raw_valor": "209279210414.51",
+      "reason_tags": [
+        "selected_target"
+      ]
+    },
+    {
+      "fixture_line_number": 79,
+      "original_source_line_number": 12111358,
+      "source_identity": [
+        "40",
+        "40100001",
+        "5",
+        "200012",
+        "130"
+      ],
+      "raw_valor": "2031703870410.0",
+      "reason_tags": [
+        "aggregate_entity"
+      ]
+    },
+    {
+      "fixture_line_number": 80,
+      "original_source_line_number": 12378270,
+      "source_identity": [
+        "40",
+        "40100001",
+        "59",
+        "200012",
+        "130"
+      ],
+      "raw_valor": "1469540392396.0",
+      "reason_tags": [
+        "group_aggregate"
+      ]
+    }
+  ],
+  "concept_catalog_rows": [
+    {
+      "fixture_line_number": 2,
+      "original_catalog_line_number": 2,
+      "catalog_key": [
+        "40",
+        "40100001"
+      ]
+    },
+    {
+      "fixture_line_number": 3,
+      "original_catalog_line_number": 19,
+      "catalog_key": [
+        "40",
+        "40100185"
+      ]
+    },
+    {
+      "fixture_line_number": 4,
+      "original_catalog_line_number": 283,
+      "catalog_key": [
+        "40",
+        "40100085"
+      ]
+    },
+    {
+      "fixture_line_number": 5,
+      "original_catalog_line_number": 306,
+      "catalog_key": [
+        "40",
+        "40100006"
+      ]
+    },
+    {
+      "fixture_line_number": 6,
+      "original_catalog_line_number": 448,
+      "catalog_key": [
+        "40",
+        "40100013"
+      ]
+    },
+    {
+      "fixture_line_number": 7,
+      "original_catalog_line_number": 456,
+      "catalog_key": [
+        "40",
+        "40200040"
+      ]
+    },
+    {
+      "fixture_line_number": 8,
+      "original_catalog_line_number": 582,
+      "catalog_key": [
+        "40",
+        "40200001"
+      ]
+    }
+  ],
+  "institution_catalog_rows": [
+    {
+      "fixture_line_number": 2,
+      "original_catalog_line_number": 2,
+      "catalog_key": [
+        "40",
+        "5"
+      ]
+    },
+    {
+      "fixture_line_number": 3,
+      "original_catalog_line_number": 3,
+      "catalog_key": [
+        "40",
+        "59"
+      ]
+    },
+    {
+      "fixture_line_number": 4,
+      "original_catalog_line_number": 9,
+      "catalog_key": [
+        "40",
+        "040002"
+      ]
+    },
+    {
+      "fixture_line_number": 5,
+      "original_catalog_line_number": 10,
+      "catalog_key": [
+        "40",
+        "040012"
+      ]
+    },
+    {
+      "fixture_line_number": 6,
+      "original_catalog_line_number": 15,
+      "catalog_key": [
+        "40",
+        "040072"
+      ]
+    },
+    {
+      "fixture_line_number": 7,
+      "original_catalog_line_number": 36,
+      "catalog_key": [
+        "40",
+        "040058"
+      ]
+    },
+    {
+      "fixture_line_number": 8,
+      "original_catalog_line_number": 55,
+      "catalog_key": [
+        "40",
+        "040127"
+      ]
+    }
+  ],
+  "fixture_files": [
+    {
+      "name": "sh_datos_40.fixture.csv",
+      "sha256": "9fefdd0b068cda18a3f9e8754b6c38c80e03197b71f54feabf998a8d580fbe13",
+      "byte_length": 4053,
+      "kind": "real_derived_historical_member",
+      "source_artifact": false
+    },
+    {
+      "name": "sh_datos_40.fixture.zip",
+      "sha256": "46fa12eb01d1ed31ac5f38cbf05376e28de9d641ad5cb86cac51cb0472a19f60",
+      "byte_length": 911,
+      "kind": "synthetic_zip_container",
+      "source_artifact": false
+    },
+    {
+      "name": "cat_conceptos_40.fixture.csv",
+      "sha256": "a3d0fb093ca5cd41a566cd971e2580bde8494c69990188ea23da2e8cb76c9b3c",
+      "byte_length": 387,
+      "kind": "real_derived_concept_catalog_subset",
+      "source_artifact": false
+    },
+    {
+      "name": "cat_instituciones_40.fixture.csv",
+      "sha256": "4e2f52a2b0225be0fb6e11c6acae4fe3c7b9b15032ddaff2f94373acb109b831",
+      "byte_length": 372,
+      "kind": "real_derived_institution_catalog_subset",
+      "source_artifact": false
+    }
+  ],
+  "zip_container_is_source_artifact": false,
+  "zip_container_note": "The fixture ZIP is a deterministic DEFLATE test container around real-derived member rows. Its SHA-256 is not the source historical ZIP SHA-256.",
+  "selected_identity_raw_sha256": "636cab34598579d4c2e6e2b7c093cd0ab53b2d7f438e721f7b49def3a1a7ea94"
+}
