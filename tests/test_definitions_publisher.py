@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from copy import deepcopy
 from pathlib import Path
-from typing import Any
+from typing import Any, LiteralString
 
 import psycopg
 import pytest
@@ -124,26 +124,64 @@ def test_first_publish_projects_the_reviewed_definitions(migrated_database_url: 
     ) == [("MXN", "1")]
 
 
-def test_stored_snapshot_reproduces_its_hash(migrated_database_url: str) -> None:
+_VERSIONS = """
+select 'source', source_definition_version_id, definition_snapshot, config_hash, git_sha
+from evidence.source_definition_versions
+union all select 'scope', reporting_scope_version_id, definition_snapshot, definition_hash, git_sha
+from registry.reporting_scope_versions
+union all select 'institution', institution_definition_version_id, definition_snapshot,
+    definition_hash, git_sha
+from registry.institution_definition_versions
+union all select 'regulatory', regulatory_concept_id, definition_snapshot, definition_hash, git_sha
+from registry.regulatory_concepts
+union all select 'canonical', canonical_concept_version_id, definition_snapshot, definition_hash,
+    git_sha
+from semantic.canonical_concept_versions
+union all select 'mapping', concept_mapping_version_id, definition_snapshot, definition_hash,
+    git_sha
+from semantic.concept_mapping_versions
+order by 1, 2
+"""
+
+
+def test_stored_snapshots_reproduce_their_hashes(migrated_database_url: str) -> None:
     _publish(migrated_database_url, _bundle())
 
-    stored = _rows(
-        migrated_database_url,
-        "select definition_snapshot, definition_hash, git_sha "
-        "from semantic.concept_mapping_versions",
-    )
-    assert len(stored) == 3
-    for snapshot, digest, git_sha in stored:
+    stored = _rows(migrated_database_url, _VERSIONS)
+    assert len(stored) == 18
+    for kind, _, snapshot, digest, git_sha in stored:
         assert definition_hash(snapshot) == digest
-        assert snapshot["canonical_concept_definition_version"] == 1
         assert git_sha == SHA_1
+        if kind == "mapping":
+            assert snapshot["canonical_concept_definition_version"] == 1
 
 
 def test_republish_changes_nothing(migrated_database_url: str) -> None:
     _publish(migrated_database_url, _bundle())
-    before = _counts(migrated_database_url)
+    before = _counts(migrated_database_url), _rows(migrated_database_url, _VERSIONS)
 
     assert _publish(migrated_database_url, _bundle(), SHA_2) == PublishReport(0, 18)
+    assert (_counts(migrated_database_url), _rows(migrated_database_url, _VERSIONS)) == before
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "insert into evidence.regulators (regulator_code, name, country) "
+        "values ('cnbv', 'Other name', 'MX')",
+        "insert into registry.measurement_units (unit_code, dimension, currency_code, multiplier) "
+        "values ('MXN', 'currency', 'MXN', 1000)",
+    ],
+)
+def test_conflicting_constants_publish_nothing(
+    migrated_database_url: str, statement: LiteralString
+) -> None:
+    with psycopg.connect(migrated_database_url) as connection:
+        connection.execute(statement)
+    before = _counts(migrated_database_url)
+
+    with pytest.raises(DefinitionPublishError, match="different attributes"):
+        _publish(migrated_database_url, _bundle())
     assert _counts(migrated_database_url) == before
 
 
@@ -167,7 +205,7 @@ def _bump_canonical(documents: Documents) -> None:
     _editable(documents["concepts"]["concepts"], "gross_loans")["definition_version"] = 2
 
 
-def _change_unit(documents: Documents) -> None:
+def _change_data_nature(documents: Documents) -> None:
     concept = _editable(documents["concepts"]["concepts"], "gross_loans")
     concept["definition_version"] = 2
     concept["data_nature"] = "flow_ytd"
@@ -188,7 +226,7 @@ def _change_registration(documents: Documents) -> None:
         (_drop_mapping, "mapping missing from YAML"),
         (_downgrade_source, "version 2 is published"),
         (_bump_canonical, "mapping .*published with other content"),
-        (_change_unit, "different attributes"),
+        (_change_data_nature, "different attributes"),
         (_change_registration, "registrations change or drop a published row"),
     ],
 )
@@ -245,8 +283,17 @@ def test_new_institution_version_keeps_its_registration(migrated_database_url: s
 def test_runtime_role_cannot_publish(migrated_database_url: str) -> None:
     with psycopg.connect(migrated_database_url) as connection:
         connection.execute("set role service_role")
+        connection.commit()
         with pytest.raises(DefinitionPublishError, match="nothing was published"):
             publish_definitions(connection, _bundle(), git_sha=SHA_1)
-        connection.rollback()
+        # Committing here would keep any row that the publisher failed to roll back itself.
+        connection.commit()
 
     assert set(_counts(migrated_database_url).values()) == {0}
+
+
+def test_publishing_refuses_an_open_transaction(migrated_database_url: str) -> None:
+    with psycopg.connect(migrated_database_url) as connection:
+        connection.execute("select 1")
+        with pytest.raises(DefinitionPublishError, match="without an open transaction"):
+            publish_definitions(connection, _bundle(), git_sha=SHA_1)

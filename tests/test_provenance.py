@@ -30,15 +30,24 @@ def repository(tmp_path: Path) -> Path:
     return tmp_path
 
 
+def _resolve(config_dir: Path) -> str:
+    return resolve_git_sha(config_dir, package_dir=config_dir.parent.resolve() / "src" / "package")
+
+
+def test_code_from_another_checkout_is_rejected(repository: Path) -> None:
+    with pytest.raises(ProvenanceError, match="does not come from this checkout"):
+        resolve_git_sha(repository / "config")
+
+
 def test_clean_checkout_returns_head(repository: Path) -> None:
-    assert resolve_git_sha(repository) == _git(repository, "rev-parse", "HEAD")
+    assert _resolve(repository / "config") == _git(repository, "rev-parse", "HEAD")
 
 
 def test_unrelated_changes_do_not_block(repository: Path) -> None:
     (repository / "notes.md").write_text("draft", encoding="utf-8")
     (repository / "config" / "CLAUDE.md").write_text("draft", encoding="utf-8")
 
-    assert resolve_git_sha(repository) == _git(repository, "rev-parse", "HEAD")
+    assert _resolve(repository / "config") == _git(repository, "rev-parse", "HEAD")
 
 
 @pytest.mark.parametrize(
@@ -48,9 +57,17 @@ def test_reviewed_files_must_match_the_commit(repository: Path, path: str) -> No
     (repository / path).write_text("changed: 1\n", encoding="utf-8")
 
     with pytest.raises(ProvenanceError, match="uncommitted changes"):
-        resolve_git_sha(repository)
+        _resolve(repository / "config")
 
 
 def test_a_folder_without_git_is_rejected(tmp_path: Path) -> None:
     with pytest.raises(ProvenanceError, match="could not be read"):
         resolve_git_sha(tmp_path / "missing")
+
+
+@pytest.mark.parametrize("folder", ["other", "nested/config"])
+def test_only_the_reviewed_config_folder_is_accepted(repository: Path, folder: str) -> None:
+    (repository / folder).mkdir(parents=True)
+
+    with pytest.raises(ProvenanceError, match="only the config folder"):
+        _resolve(repository / folder)

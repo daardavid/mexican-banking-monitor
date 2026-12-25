@@ -44,7 +44,8 @@ from mx_bank_monitor.ingestion.discovery import (
     is_audit_error_code,
     sanitize_summary,
 )
-from mx_bank_monitor.persistence.definitions import canonical_json
+from mx_bank_monitor.persistence.definitions import canonical_json, source_config_hash
+from mx_bank_monitor.persistence.postgres import CONNECT_TIMEOUT_SECONDS
 
 PARSER_KEY = "cnbv_three_period_slice"
 PARSER_VERSION = "1"
@@ -128,6 +129,7 @@ class _RegistrationRow:
 class _ObservedHead:
     reported_fact_id: int
     source_artifact_id: UUID
+    artifact_sha256: str
     source_definition_version: int
     parser_key: str
     parser_version: str
@@ -173,6 +175,11 @@ def _require_idle_connection(connection: Connection[tuple[object, ...]]) -> None
         )
 
 
+def _database_summary(message: str, error: psycopg.Error) -> str:
+    """Describe a driver error by SQLSTATE only: its text can quote row values."""
+    return f"{message} (SQLSTATE {error.sqlstate or 'none'})."
+
+
 def _as_uuid(value: object) -> UUID:
     if isinstance(value, UUID):
         return value
@@ -215,6 +222,56 @@ def _as_json_object(value: object) -> dict[str, object]:
     raise RegulatorySliceError("internal_error", "Unexpected database JSON object type.")
 
 
+def _verify_definitions(
+    connection: Connection[tuple[object, ...]],
+    *,
+    source: SourceDefinition,
+    source_id: UUID,
+    regulator_id: UUID,
+) -> str:
+    """Require the configured source and active institutions; return the identity hash."""
+    version_row = connection.execute(
+        """
+        select definition_version, lifecycle, config_hash
+        from evidence.source_definition_versions
+        where source_id = %s
+        order by definition_version desc
+        limit 1
+        """,
+        (source_id,),
+    ).fetchone()
+    if version_row != (source.definition_version, "active", source_config_hash(source)):
+        raise RegulatorySliceError(
+            "definitions_missing",
+            "Active published source definition does not match configuration.",
+        )
+
+    identity_rows = connection.execute(
+        """
+        select distinct on (inst.institution_id)
+            inst.institution_code,
+            idv.definition_version,
+            idv.definition_hash,
+            idv.lifecycle
+        from registry.regulatory_registrations as reg
+        join registry.institutions as inst using (institution_id)
+        join registry.institution_definition_versions as idv using (institution_id)
+        where reg.regulator_id = %s
+          and reg.registration_type = %s
+          and reg.registration_code = any(%s)
+        order by inst.institution_id, idv.definition_version desc
+        """,
+        (regulator_id, REGISTRATION_TYPE, list(THREE_PERIOD_SELECTION.institutions)),
+    ).fetchall()
+    if any(row[3] != "active" for row in identity_rows):
+        raise RegulatorySliceError(
+            "registration_unresolved",
+            "Institution highest definition version is not active.",
+        )
+    entries = sorted([_as_str(row[0]), _as_int(row[1]), _as_str(row[2])] for row in identity_rows)
+    return sha256(canonical_json(entries).encode("utf-8")).hexdigest()
+
+
 def _start_run(
     connection: Connection[tuple[object, ...]],
     *,
@@ -245,52 +302,9 @@ def _start_run(
         source_id = _as_uuid(source_row[0])
         regulator_id = _as_uuid(source_row[1])
 
-        version_row = connection.execute(
-            """
-            select definition_version, lifecycle
-            from evidence.source_definition_versions
-            where source_id = %s
-            order by definition_version desc
-            limit 1
-            """,
-            (source_id,),
-        ).fetchone()
-        if (
-            version_row is None
-            or _as_int(version_row[0]) != source.definition_version
-            or _as_str(version_row[1]) != "active"
-        ):
-            raise RegulatorySliceError(
-                "definitions_missing",
-                "Active published source definition version does not match configuration.",
-            )
-
-        identity_rows = connection.execute(
-            """
-            with target_institutions as (
-                select distinct reg.institution_id
-                from registry.regulatory_registrations as reg
-                where reg.regulator_id = %s
-                  and reg.registration_type = %s
-                  and reg.registration_code = any(%s)
-            )
-            select distinct on (idv.institution_id)
-                inst.institution_code,
-                idv.definition_version,
-                idv.definition_hash
-            from registry.institution_definition_versions as idv
-            join registry.institutions as inst
-              on inst.institution_id = idv.institution_id
-            where idv.institution_id in (select institution_id from target_institutions)
-            order by idv.institution_id, idv.definition_version desc
-            """,
-            (regulator_id, REGISTRATION_TYPE, list(THREE_PERIOD_SELECTION.institutions)),
-        ).fetchall()
-        identity_entries = sorted(
-            [_as_str(row[0]), _as_int(row[1]), _as_str(row[2])]
-            for row in identity_rows
+        identity_hash = _verify_definitions(
+            connection, source=source, source_id=source_id, regulator_id=regulator_id
         )
-        identity_hash = sha256(canonical_json(identity_entries).encode("utf-8")).hexdigest()
 
         run_row = connection.execute(
             """
@@ -706,6 +720,25 @@ def _resolve_concepts(
             )
 
     concept_ids = [item[0] for item in raw_by_code.values()]
+    # A new concept version has a new key, so its facts would look like new roots and be accepted.
+    earlier_version = connection.execute(
+        """
+        select 1
+        from reported.reported_facts as fact
+        join registry.regulatory_concepts as rc using (regulatory_concept_id)
+        where rc.source_id = %s
+          and rc.external_code = any(%s)
+          and rc.regulatory_concept_id <> all(%s)
+        limit 1
+        """,
+        (source_id, codes, concept_ids),
+    ).fetchone()
+    if earlier_version is not None:
+        raise RegulatorySliceError(
+            "concept_unresolved",
+            "Facts exist under an earlier concept version and no continuity rule is defined.",
+        )
+
     mapping_rows = connection.execute(
         """
         select distinct
@@ -715,7 +748,16 @@ def _resolve_concepts(
         from semantic.concept_mappings as cm
         join semantic.canonical_concepts as cc
           on cc.canonical_concept_id = cm.canonical_concept_id
+        cross join lateral (
+            select version.lifecycle, version.comparability
+            from semantic.concept_mapping_versions as version
+            where version.concept_mapping_id = cm.concept_mapping_id
+            order by version.definition_version desc
+            limit 1
+        ) as head
         where cm.regulatory_concept_id = any(%s)
+          and head.lifecycle = 'active'
+          and head.comparability <> 'NOT_COMPARABLE'
         """,
         (concept_ids,),
     ).fetchall()
@@ -739,7 +781,7 @@ def _resolve_concepts(
         if len(kinds) != 1:
             raise RegulatorySliceError(
                 "concept_unresolved",
-                "Regulatory concept must map to exactly one canonical period_kind.",
+                "Regulatory concept needs active mappings with exactly one period_kind.",
             )
         resolved[code] = _ResolvedConcept(
             concept_id=concept_id,
@@ -900,8 +942,13 @@ def _load_observed_heads(
             source_definition_version,
             parser_implementation_key,
             parser_implementation_version,
-            parsed_value
-        from serving.current_observed_facts
+            parsed_value,
+            (
+                select artifact.sha256
+                from evidence.source_artifacts as artifact
+                where artifact.source_artifact_id = fact.source_artifact_id
+            )
+        from serving.current_observed_facts as fact
         where source_id = %s
           and regulatory_registration_id = any(%s)
           and regulatory_concept_id = any(%s)
@@ -934,6 +981,7 @@ def _load_observed_heads(
         head = _ObservedHead(
             reported_fact_id=_as_int(row[0]),
             source_artifact_id=_as_uuid(row[8]),
+            artifact_sha256=_as_str(row[13]),
             source_definition_version=_as_int(row[9]),
             parser_key=_as_str(row[10]),
             parser_version=_as_str(row[11]),
@@ -960,7 +1008,7 @@ def _load_artifact_locators(
             period_end,
             unit_code,
             dimensions
-        from reported.reported_facts
+        from serving.current_observed_facts
         where source_artifact_id = %s
           and locator_kind = %s
         """,
@@ -1038,6 +1086,20 @@ def _persist_facts_and_finalize(
             raise RegulatorySliceError(
                 "release_superseded",
                 "A newer source snapshot was cataloged while this one was being parsed.",
+            )
+
+        # The publisher takes this lock exclusively, so definitions cannot change from here on.
+        connection.execute(
+            "select pg_catalog.pg_advisory_xact_lock_shared("
+            "pg_catalog.hashtextextended('mbm.definitions', 0))"
+        )
+        identity_hash = _verify_definitions(
+            connection, source=source, source_id=run.source_id, regulator_id=run.regulator_id
+        )
+        if identity_hash != run.identity_definition_hash:
+            raise RegulatorySliceError(
+                "definitions_changed",
+                "Institution definitions changed while the run was in progress.",
             )
 
         unit_row = connection.execute(
@@ -1239,7 +1301,7 @@ def _persist_facts_and_finalize(
                 facts_unchanged += 1
                 continue
 
-            if head.source_artifact_id != historical_artifact_id:
+            if head.artifact_sha256 != historical_artifact.sha256:
                 supersession_reason = "SOURCE_REVISION"
             else:
                 parser_changed = (run.parser_key, run.parser_version) != (
@@ -1251,6 +1313,11 @@ def _persist_facts_and_finalize(
                     raise RegulatorySliceError(
                         "determinism_violation",
                         "Same artifact and versions produced a different parsed value.",
+                    )
+                if head.source_artifact_id != historical_artifact_id:
+                    raise RegulatorySliceError(
+                        "lineage_ambiguous",
+                        "Identical bytes were cataloged again; the correction has no valid type.",
                     )
                 supersession_reason = "EXTRACTION_CORRECTION"
 
@@ -1417,7 +1484,27 @@ def _mark_run_failed(
 ) -> None:
     safe_code = error_code if is_audit_error_code(error_code) else "internal_error"
     safe_summary = sanitize_summary(error_summary) or "Regulatory slice ingestion failed."
-    with suppress(Exception), connection.transaction():
+    with suppress(Exception):
+        if connection.closed:
+            # The session can drop during the long upload or parse; the run must still end.
+            with psycopg.connect(
+                connection.info.dsn,
+                password=connection.info.password,
+                connect_timeout=CONNECT_TIMEOUT_SECONDS,
+                prepare_threshold=None,
+            ) as replacement:
+                _finish_failed_run(replacement, ingestion_run_id, safe_code, safe_summary)
+        else:
+            _finish_failed_run(connection, ingestion_run_id, safe_code, safe_summary)
+
+
+def _finish_failed_run(
+    connection: Connection[tuple[object, ...]],
+    ingestion_run_id: UUID,
+    error_code: str,
+    error_summary: str,
+) -> None:
+    with connection.transaction():
         connection.execute("set local role service_role")
         connection.execute(
             """
@@ -1427,7 +1514,7 @@ def _mark_run_failed(
                 error_summary = %s
             where ingestion_run_id = %s
             """,
-            (safe_code, safe_summary, ingestion_run_id),
+            (error_code, error_summary, ingestion_run_id),
         )
 
 
@@ -1456,10 +1543,10 @@ def ingest_regulatory_slice(
         )
     except RegulatorySliceError:
         raise
-    except psycopg.Error:
+    except psycopg.Error as exc:
         raise RegulatorySliceError(
             "database_failed",
-            "Database failure while starting the regulatory slice run.",
+            _database_summary("Database failure while starting the regulatory slice run", exc),
         ) from None
     except Exception as exc:
         raise RegulatorySliceError(
@@ -1470,7 +1557,16 @@ def ingest_regulatory_slice(
     run_finalized = False
     try:
         if outcome.failure is not None:
-            _record_observation_failure(connection, run.ingestion_run_id, outcome.failure)
+            try:
+                _record_observation_failure(connection, run.ingestion_run_id, outcome.failure)
+            except psycopg.Error:
+                # Response metadata can break a column limit; the original cause must survive.
+                _mark_run_failed(
+                    connection,
+                    run.ingestion_run_id,
+                    outcome.failure.error_code,
+                    outcome.failure.error_summary,
+                )
             run_finalized = True
             raise RegulatorySliceError("observation_failed", outcome.failure.error_summary)
 
@@ -1517,8 +1613,8 @@ def ingest_regulatory_slice(
         if not run_finalized:
             _mark_run_failed(connection, run.ingestion_run_id, code, summary)
         raise RegulatorySliceError(code, summary) from exc
-    except psycopg.Error:
-        summary = "Database failure during regulatory slice ingestion."
+    except psycopg.Error as exc:
+        summary = _database_summary("Database failure during regulatory slice ingestion", exc)
         if not run_finalized:
             _mark_run_failed(connection, run.ingestion_run_id, "database_failed", summary)
         raise RegulatorySliceError("database_failed", summary) from None
@@ -1527,6 +1623,12 @@ def ingest_regulatory_slice(
         if not run_finalized:
             _mark_run_failed(connection, run.ingestion_run_id, "internal_error", summary)
         raise RegulatorySliceError("internal_error", summary) from exc
+    except BaseException:
+        if not run_finalized:
+            _mark_run_failed(
+                connection, run.ingestion_run_id, "interrupted", "The run was interrupted."
+            )
+        raise
 
 
 def _has_control_char(value: str) -> bool:
@@ -1543,6 +1645,7 @@ def record_human_decision(
     expected_head_decision_id: int | None,
 ) -> int:
     """Append one HUMAN review decision when the fact's current head matches expectation."""
+    _require_idle_connection(connection)
     if decision not in _VALID_DECISIONS:
         raise RegulatorySliceError("review_conflict", "Unsupported review decision.")
     if len(actor_key) > 128 or _ACTOR_KEY_RE.fullmatch(actor_key) is None:
@@ -1639,8 +1742,8 @@ def record_human_decision(
             return _as_int(inserted[0])
     except RegulatorySliceError:
         raise
-    except psycopg.Error:
+    except psycopg.Error as exc:
         raise RegulatorySliceError(
             "database_failed",
-            "Database failure while recording a review decision.",
+            _database_summary("Database failure while recording a review decision", exc),
         ) from None

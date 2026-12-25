@@ -97,6 +97,15 @@ For each logical fact the run compares the parsed value with the current observe
 | Different value, same artifact and same versions | Determinism error; the run fails. |
 | Several observed heads, or the same locator under another registration | The run fails. |
 
+"Artifact" here means the exact bytes. If identical bytes were cataloged again under a new release and
+a new parser changes a value, neither supersession type is true and the run fails.
+
+A new version of a CNBV concept has its own key. If facts exist under an earlier version, the run
+fails until a reviewed rule says how the two versions continue each other.
+
+The source, scopes, concepts, and institutions must be `active` in their latest version, and the
+period comes only from active mappings. If definitions change while a run parses, that run fails.
+
 A successor is never accepted automatically. A person accepts it through a `HUMAN` decision, and the
 earlier accepted fact stays publishable until then.
 

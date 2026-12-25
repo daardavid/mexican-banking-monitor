@@ -5,10 +5,12 @@ from __future__ import annotations
 import dataclasses
 import io
 import zipfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
+from copy import deepcopy
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
 import psycopg
 import pytest
@@ -1062,6 +1064,9 @@ def test_saldo_decides_the_scope_and_only_the_bank_scope_is_canonical(
         "select s.scope_code, count(*) from semantic.canonical_observations_v1 o "
         "join registry.reporting_scopes s using (reporting_scope_id) group by 1",
     ) == [("individual_legal_entity", 36)]
+    assert _rows(
+        migrated_database_url, "select distinct dimensions from reported.reported_facts"
+    ) == [({},)]
 
 
 def test_source_definition_ahead_of_the_published_one_creates_no_run(
@@ -1143,3 +1148,268 @@ def test_ambiguous_stored_facts_stop_the_run(
 
     assert raised.value.code == code
     assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 73
+
+
+def _edited_bundle(edit: Callable[[dict[str, Any]], None]) -> ConfigBundle:
+    documents = deepcopy(load_config_bundle(CONFIG_DIR).model_dump(exclude_unset=True))
+    edit(documents)
+    return ConfigBundle.model_validate(documents)
+
+
+def _item(items: Iterable[dict[str, Any]], code: str) -> dict[str, Any]:
+    return next(item for item in items if item["code"] == code)
+
+
+def test_inactive_institution_creates_no_run(migrated_database_url: str, tmp_path: Path) -> None:
+    def edit(documents: dict[str, Any]) -> None:
+        _item(documents["institutions"]["institutions"], "banorte")["lifecycle"] = "review_required"
+
+    _, source = _bundle_and_source()
+    with psycopg.connect(migrated_database_url) as connection:
+        _publish(connection, _edited_bundle(edit))
+        with pytest.raises(RegulatorySliceError) as raised:
+            ingest_regulatory_slice(
+                connection,
+                _build_outcome(source),
+                LocalArtifactStore(tmp_path),
+                source=source,
+                git_sha=GIT_SHA,
+            )
+    assert raised.value.code == "registration_unresolved"
+    assert _scalar(migrated_database_url, "select count(*) from audit.ingestion_runs") == 0
+
+
+def test_edited_source_without_a_new_version_creates_no_run(
+    migrated_database_url: str, tmp_path: Path
+) -> None:
+    bundle, source = _bundle_and_source()
+    edited = source.model_copy(update={"label": "Edited without a new version"})
+    with psycopg.connect(migrated_database_url) as connection:
+        _publish(connection, bundle)
+        with pytest.raises(RegulatorySliceError) as raised:
+            ingest_regulatory_slice(
+                connection,
+                _build_outcome(source),
+                LocalArtifactStore(tmp_path),
+                source=edited,
+                git_sha=GIT_SHA,
+            )
+    assert raised.value.code == "definitions_missing"
+
+
+def test_new_concept_version_does_not_create_accepted_duplicates(
+    migrated_database_url: str, tmp_path: Path
+) -> None:
+    def edit(documents: dict[str, Any]) -> None:
+        mappings = documents["mappings"]
+        concept = deepcopy(_item(mappings["regulatory_concepts"], "40100185"))
+        concept["definition_version"] = 2
+        mappings["regulatory_concepts"] = [*mappings["regulatory_concepts"], concept]
+
+    bundle, source = _bundle_and_source()
+    store = LocalArtifactStore(tmp_path)
+    with psycopg.connect(migrated_database_url) as connection:
+        _publish(connection, bundle)
+        ingest_regulatory_slice(
+            connection, _build_outcome(source), store, source=source, git_sha=GIT_SHA
+        )
+        _publish(connection, _edited_bundle(edit))
+        with pytest.raises(RegulatorySliceError, match="earlier concept version"):
+            ingest_regulatory_slice(
+                connection, _newer_snapshot(source), store, source=source, git_sha=GIT_SHA
+            )
+    assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 72
+
+
+def test_definitions_published_while_parsing_stop_the_run(
+    migrated_database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def edit(documents: dict[str, Any]) -> None:
+        institution = _item(documents["institutions"]["institutions"], "banorte")
+        institution["definition_version"] = 2
+        institution["canonical_label"] = "Banorte renamed"
+
+    def parse_while_publishing(release: ObservedRelease) -> ThreePeriodSlice:
+        with psycopg.connect(migrated_database_url) as other:
+            _publish(other, _edited_bundle(edit))
+        return parse_three_period_slice(release)
+
+    bundle, source = _bundle_and_source()
+    monkeypatch.setattr(regulatory_slice, "parse_three_period_slice", parse_while_publishing)
+    with psycopg.connect(migrated_database_url) as connection:
+        _publish(connection, bundle)
+        with pytest.raises(RegulatorySliceError) as raised:
+            ingest_regulatory_slice(
+                connection,
+                _build_outcome(source),
+                LocalArtifactStore(tmp_path),
+                source=source,
+                git_sha=GIT_SHA,
+            )
+    assert raised.value.code == "definitions_changed"
+    assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 0
+
+
+@pytest.mark.parametrize("cause", ["dropped_connection", "interrupt"])
+def test_run_is_closed_when_it_dies_while_parsing(
+    migrated_database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cause: str
+) -> None:
+    bundle, source = _bundle_and_source()
+    with psycopg.connect(migrated_database_url) as connection:
+        _publish(connection, bundle)
+        backend = connection.info.backend_pid
+
+        def die(release: ObservedRelease) -> ThreePeriodSlice:
+            if cause == "interrupt":
+                raise KeyboardInterrupt
+            with psycopg.connect(migrated_database_url, autocommit=True) as admin:
+                admin.execute("select pg_terminate_backend(%s, 5000)", (backend,))
+            return parse_three_period_slice(release)
+
+        monkeypatch.setattr(regulatory_slice, "parse_three_period_slice", die)
+        expected = KeyboardInterrupt if cause == "interrupt" else RegulatorySliceError
+        with pytest.raises(expected):
+            ingest_regulatory_slice(
+                connection,
+                _build_outcome(source),
+                LocalArtifactStore(tmp_path),
+                source=source,
+                git_sha=GIT_SHA,
+            )
+    code = "interrupted" if cause == "interrupt" else "database_failed"
+    assert _rows(
+        migrated_database_url, "select status, error_code from audit.ingestion_runs"
+    ) == [("failed", code)]
+
+
+@pytest.mark.parametrize(
+    ("parser_version", "code"), [("1", "determinism_violation"), ("2", "lineage_ambiguous")]
+)
+def test_recataloged_identical_zip_is_not_a_source_revision(
+    migrated_database_url: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    parser_version: str,
+    code: str,
+) -> None:
+    bundle, source = _bundle_and_source()
+    store = LocalArtifactStore(tmp_path)
+    catalog = (FIXTURE_DIR / "cat_conceptos_40.fixture.csv").read_bytes()
+    changed_catalog = catalog.replace(b'"ROA",1,1,581', b'"ROA",1,1,582')
+    assert changed_catalog != catalog
+    second = _build_outcome(source, concept_csv=changed_catalog)
+    with psycopg.connect(migrated_database_url) as connection:
+        _publish(connection, bundle)
+        ingest_regulatory_slice(
+            connection, _build_outcome(source), store, source=source, git_sha=GIT_SHA
+        )
+        monkeypatch.setattr(regulatory_slice, "PARSER_VERSION", parser_version)
+        monkeypatch.setattr(
+            regulatory_slice,
+            "parse_three_period_slice",
+            _replace_one_parsed_value(
+                parse_three_period_slice,
+                target_entidad="040012",
+                target_concept="40100185",
+                target_period="202606",
+                target_saldo="130",
+                new_raw="1.0",
+            ),
+        )
+        with pytest.raises(RegulatorySliceError) as raised:
+            ingest_regulatory_slice(connection, second, store, source=source, git_sha=GIT_SHA)
+    assert raised.value.code == code
+    assert _scalar(migrated_database_url, "select count(*) from evidence.source_releases") == 2
+    assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 72
+
+
+def test_human_review_sequence_and_revoke_rule(migrated_database_url: str, tmp_path: Path) -> None:
+    bundle, source = _bundle_and_source()
+    with psycopg.connect(migrated_database_url) as connection:
+        _publish(connection, bundle)
+        ingest_regulatory_slice(
+            connection,
+            _build_outcome(source),
+            LocalArtifactStore(tmp_path),
+            source=source,
+            git_sha=GIT_SHA,
+        )
+        fact_id, head = _rows(
+            migrated_database_url,
+            "select reported_fact_id, review_decision_id from audit.review_decisions "
+            "order by review_decision_id limit 1",
+        )[0]
+        assert isinstance(fact_id, int)
+        assert isinstance(head, int)
+
+        def decide(decision: str, expected: int) -> int:
+            return record_human_decision(
+                connection,
+                reported_fact_id=fact_id,
+                decision=decision,
+                actor_key="analyst_one",
+                reason="Checked against the source.",
+                expected_head_decision_id=expected,
+            )
+
+        publishable = "select count(*) from serving.current_publishable_facts"
+        revoked = decide("REVOKE", head)
+        assert _scalar(migrated_database_url, publishable) == 71
+        rejected = decide("REJECT", revoked)
+        with pytest.raises(RegulatorySliceError, match="REVOKE requires"):
+            decide("REVOKE", rejected)
+        decide("ACCEPT", rejected)
+        assert _scalar(migrated_database_url, publishable) == 72
+
+        connection.execute("select 1")
+        with pytest.raises(RegulatorySliceError, match="open transaction"):
+            decide("REVOKE", rejected)
+
+
+def test_draft_mapping_cannot_decide_the_period(migrated_database_url: str, tmp_path: Path) -> None:
+    def edit(documents: dict[str, Any]) -> None:
+        for mapping in documents["mappings"]["mappings"]:
+            if mapping["regulatory_concept_code"] == "40100013":
+                mapping["lifecycle"] = "draft"
+
+    _, source = _bundle_and_source()
+    with psycopg.connect(migrated_database_url) as connection:
+        _publish(connection, _edited_bundle(edit))
+        with pytest.raises(RegulatorySliceError, match="active mappings"):
+            ingest_regulatory_slice(
+                connection,
+                _build_outcome(source),
+                LocalArtifactStore(tmp_path),
+                source=source,
+                git_sha=GIT_SHA,
+            )
+    assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 0
+
+
+def test_oversized_failure_metadata_keeps_the_original_cause(
+    migrated_database_url: str, tmp_path: Path
+) -> None:
+    bundle, source = _bundle_and_source()
+    failure = ArtifactFailure(
+        artifact_role="historical_series_data",
+        observed_url="https://portafolioinfdoctos.cnbv.gob.mx/missing.zip",
+        error_code="artifact_not_found",
+        error_summary="The artifact URL returned HTTP 404.",
+        observed_at=OBSERVED_AT,
+        http_status_code=404,
+        http_etag="x" * 5000,
+    )
+    with psycopg.connect(migrated_database_url) as connection:
+        _publish(connection, bundle)
+        with pytest.raises(RegulatorySliceError) as raised:
+            ingest_regulatory_slice(
+                connection,
+                ObservationOutcome(release=None, failure=failure),
+                LocalArtifactStore(tmp_path),
+                source=source,
+                git_sha=GIT_SHA,
+            )
+    assert raised.value.code == "observation_failed"
+    assert _rows(
+        migrated_database_url, "select status, error_code from audit.ingestion_runs"
+    ) == [("failed", "artifact_not_found")]

@@ -11,11 +11,13 @@ from typing import Final, LiteralString
 from uuid import UUID
 
 import psycopg
+from psycopg import pq
 from pydantic import BaseModel
 
 from mx_bank_monitor.config.models import (
     ConfigBundle,
     InstitutionDefinition,
+    SourceDefinition,
     normalize_institution_alias,
 )
 
@@ -610,6 +612,11 @@ def _publish_mappings(
         )
 
 
+def source_config_hash(source: SourceDefinition) -> str:
+    """Return the hash that publishing this source definition stores."""
+    return definition_hash(_snapshot(source))
+
+
 def publish_definitions(
     connection: DatabaseConnection, bundle: ConfigBundle, *, git_sha: str
 ) -> PublishReport:
@@ -617,6 +624,8 @@ def publish_definitions(
 
     Metric definitions are not published here: their schema does not exist yet.
     """
+    if connection.info.transaction_status != pq.TransactionStatus.IDLE:
+        raise DefinitionPublishError("publishing needs a connection without an open transaction")
     publisher = _Publisher(connection, git_sha)
     try:
         with connection.transaction():
@@ -630,8 +639,9 @@ def publish_definitions(
             regulatory = _publish_regulatory_concepts(publisher, bundle, sources, scopes)
             canonical = _publish_canonical_concepts(publisher, bundle, scopes)
             _publish_mappings(publisher, bundle, scopes, regulatory, canonical)
-    except psycopg.Error:
+    except psycopg.Error as error:
         raise DefinitionPublishError(
-            "the database rejected the definitions; nothing was published"
+            "the database rejected the definitions; nothing was published "
+            f"(SQLSTATE {error.sqlstate or 'none'})"
         ) from None
     return PublishReport(inserted=publisher.inserted, reused=publisher.reused)

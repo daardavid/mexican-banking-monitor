@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import platform
+from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, NoReturn
 
+import psycopg
 import typer
 from psycopg.conninfo import conninfo_to_dict
 from pydantic import SecretStr
@@ -29,7 +31,12 @@ from mx_bank_monitor.persistence.regulatory_slice import (
 from mx_bank_monitor.provenance import ProvenanceError, resolve_git_sha
 from mx_bank_monitor.settings import Settings, get_settings
 
-app = typer.Typer(no_args_is_help=True, help="Mexico Banking Monitor command line.")
+app = typer.Typer(
+    no_args_is_help=True,
+    help="Mexico Banking Monitor command line.",
+    # Local variables can hold the connection string.
+    pretty_exceptions_show_locals=False,
+)
 
 
 @app.command()
@@ -101,7 +108,7 @@ def _require_database(settings: Settings) -> SecretStr:
 
 def _load_reviewed_bundle(config_dir: Path) -> tuple[ConfigBundle, str]:
     try:
-        return load_config_bundle(config_dir), resolve_git_sha(config_dir.resolve().parent)
+        return load_config_bundle(config_dir), resolve_git_sha(config_dir)
     except (ConfigValidationError, ProvenanceError) as error:
         _fail("reviewed configuration unavailable", error)
 
@@ -121,7 +128,12 @@ def _artifact_store(
             supabase_url=settings.supabase_url, secret_key=settings.supabase_secret_key
         )
     # A shared database must never point at evidence that exists on one laptop only.
-    if conninfo_to_dict(database_url.get_secret_value()).get("host") not in _LOCAL_HOSTS:
+    try:
+        target = conninfo_to_dict(database_url.get_secret_value())
+    except psycopg.Error:
+        raise typer.BadParameter("MBM_DATABASE_URL is not a valid connection string") from None
+    host = target.get("host")
+    if host not in _LOCAL_HOSTS or target.get("hostaddr", host) not in _LOCAL_HOSTS:
         raise typer.BadParameter("the local artifact store requires a local database")
     return LocalArtifactStore()
 
@@ -153,7 +165,7 @@ def ingest_cnbv_slice(
     source = next(item for item in bundle.sources.sources if item.code == "cnbv_portfolio")
     artifact_store = _artifact_store(store, settings, database_url)
     with HttpArtifactClient(verify=cnbv_ssl_context()) as client:
-        outcome = CnbvPortfolioAdapter(source).observe(client)
+        outcome = CnbvPortfolioAdapter(source, clock=lambda: datetime.now(UTC)).observe(client)
     try:
         with PostgresRepository(database_url).connection() as connection:
             report = ingest_regulatory_slice(

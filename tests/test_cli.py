@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import contextlib
+
 import pytest
 from pydantic import SecretStr
 from typer.testing import CliRunner
 
 from mx_bank_monitor import cli
+from mx_bank_monitor.ingestion.cnbv_portfolio import ObservationOutcome
+from mx_bank_monitor.ingestion.discovery import ArtifactRetrievalError
 from mx_bank_monitor.persistence.postgres import DatabaseConnectionError
 from mx_bank_monitor.settings import Settings
 
@@ -120,3 +124,60 @@ def test_publishing_stops_when_the_commit_is_not_reviewed(monkeypatch) -> None:
 
     assert result.exit_code == 1
     assert "uncommitted changes" in result.output
+
+
+@pytest.mark.parametrize(
+    ("database_url", "message"),
+    [
+        (f"host=localhost hostaddr=203.0.113.5 password={SECRET_MARKER}", "requires a local"),
+        (f"host=localhost {SECRET_MARKER}", "not a valid connection string"),
+    ],
+)
+def test_local_store_checks_the_real_target(monkeypatch, database_url: str, message: str) -> None:
+    settings = Settings(_env_file=None, database_url=database_url)
+    monkeypatch.setattr(cli, "get_settings", lambda: settings)
+    monkeypatch.setattr(cli, "resolve_git_sha", lambda _config_dir: "a" * 40)
+
+    result = runner.invoke(cli.app, ["ingest-cnbv-slice", "--store", "local"])
+
+    assert result.exit_code != 0
+    assert message in result.output
+    assert SECRET_MARKER not in result.output
+
+
+def test_network_failure_without_a_response_still_reaches_the_audit(monkeypatch) -> None:
+    class Client:
+        def __init__(self, **_: object) -> None: ...
+
+        def __enter__(self) -> Client:
+            return self
+
+        def __exit__(self, *_: object) -> None: ...
+
+        def retrieve(self, *_: object, **__: object) -> None:
+            raise ArtifactRetrievalError("The source could not be reached.")
+
+    class Repository:
+        def __init__(self, _database_url: object) -> None: ...
+
+        def connection(self) -> contextlib.AbstractContextManager[None]:
+            return contextlib.nullcontext()
+
+    received = []
+
+    def ingest(_connection: object, outcome: ObservationOutcome, *_: object, **__: object) -> None:
+        received.append(outcome.failure)
+        raise cli.RegulatorySliceError("observation_failed", "The source could not be reached.")
+
+    settings = Settings(_env_file=None, database_url="host=127.0.0.1 dbname=unused")
+    monkeypatch.setattr(cli, "get_settings", lambda: settings)
+    monkeypatch.setattr(cli, "resolve_git_sha", lambda _config_dir: "a" * 40)
+    monkeypatch.setattr(cli, "HttpArtifactClient", Client)
+    monkeypatch.setattr(cli, "PostgresRepository", Repository)
+    monkeypatch.setattr(cli, "ingest_regulatory_slice", ingest)
+
+    result = runner.invoke(cli.app, ["ingest-cnbv-slice", "--store", "local"])
+
+    assert result.exit_code == 1
+    assert received[0] is not None
+    assert "slice ingestion failed" in result.output
