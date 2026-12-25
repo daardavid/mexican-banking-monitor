@@ -21,9 +21,19 @@ from mx_bank_monitor.ingestion.artifacts import (
 )
 from mx_bank_monitor.ingestion.cnbv_portfolio import CnbvPortfolioAdapter, cnbv_ssl_context
 from mx_bank_monitor.ingestion.http import HttpArtifactClient
-from mx_bank_monitor.persistence.definitions import DefinitionPublishError, publish_definitions
+from mx_bank_monitor.persistence.definitions import (
+    DefinitionPublishError,
+    canonical_json,
+    publish_definitions,
+)
 from mx_bank_monitor.persistence.metric_runs import MetricRunError, calculate_metric
 from mx_bank_monitor.persistence.postgres import DatabasePreflightError, PostgresRepository
+from mx_bank_monitor.persistence.quality_issues import (
+    QualityIssueError,
+    flag_fact,
+    list_open_issues,
+    resolve_issue,
+)
 from mx_bank_monitor.persistence.regulatory_slice import (
     RegulatorySliceError,
     ingest_regulatory_slice,
@@ -96,6 +106,11 @@ class HumanDecision(StrEnum):
     ACCEPT = "ACCEPT"
     REJECT = "REJECT"
     REVOKE = "REVOKE"
+
+
+class FlagSeverity(StrEnum):
+    BLOCKER = "BLOCKER"
+    REVIEW = "REVIEW"
 
 
 _LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
@@ -237,6 +252,80 @@ def review_fact(
     except (DatabasePreflightError, RegulatorySliceError) as error:
         _fail("review decision failed", error)
     typer.echo(f"review decision recorded: {decision_id}")
+
+
+@app.command("flag-fact")
+def flag_fact_command(
+    reported_fact_id: int,
+    severity: FlagSeverity,
+    code: str = typer.Option(..., help="Quality issue code."),
+    actor: str = typer.Option(..., help="Stable reviewer key, for example an initials code."),
+    reason: str = typer.Option(...),
+) -> None:
+    """Flag a stored fact with a quality issue and revoke it if accepted."""
+    database_url = _require_database(get_settings())
+    try:
+        with PostgresRepository(database_url).connection() as connection:
+            issue_id = flag_fact(
+                connection,
+                reported_fact_id=reported_fact_id,
+                severity=severity.value,
+                code=code,
+                actor_key=actor,
+                reason=reason,
+            )
+    except (DatabasePreflightError, QualityIssueError) as error:
+        _fail("flag fact failed", error)
+    typer.echo(f"quality issue recorded: {issue_id}")
+
+
+@app.command("list-issues")
+def list_issues_command() -> None:
+    """List all open quality issues, highest severity first."""
+    database_url = _require_database(get_settings())
+    try:
+        with PostgresRepository(database_url).connection() as connection:
+            issues = list_open_issues(connection)
+    except (DatabasePreflightError, QualityIssueError) as error:
+        _fail("list issues failed", error)
+    if not issues:
+        typer.echo("no open quality issues")
+        return
+    for issue in issues:
+        links: list[str] = []
+        if issue.reported_fact_id is not None:
+            links.append(f"fact={issue.reported_fact_id}")
+        if issue.ingestion_run_id is not None:
+            links.append(f"ingestion_run={issue.ingestion_run_id}")
+        if issue.calculation_run_id is not None:
+            links.append(f"calculation_run={issue.calculation_run_id}")
+        link_text = f" {' '.join(links)}" if links else ""
+        details_text = f" details={canonical_json(issue.details)}" if issue.details else ""
+        typer.echo(
+            f"id={issue.id} severity={issue.severity} code={issue.code} "
+            f"detected_at={issue.detected_at.isoformat()}{link_text}{details_text}"
+        )
+
+
+@app.command("resolve-issue")
+def resolve_issue_command(
+    quality_issue_id: int,
+    actor: str = typer.Option(..., help="Stable reviewer key, for example an initials code."),
+    reason: str = typer.Option(...),
+) -> None:
+    """Resolve one open quality issue as a human reviewer."""
+    database_url = _require_database(get_settings())
+    try:
+        with PostgresRepository(database_url).connection() as connection:
+            resolve_issue(
+                connection,
+                quality_issue_id=quality_issue_id,
+                actor_key=actor,
+                reason=reason,
+            )
+    except (DatabasePreflightError, QualityIssueError) as error:
+        _fail("resolve issue failed", error)
+    typer.echo(f"quality issue resolved: {quality_issue_id}")
 
 
 if __name__ == "__main__":

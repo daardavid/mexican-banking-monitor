@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 import calendar
-import re
-import unicodedata
 from collections.abc import Sequence
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, date
 from decimal import Decimal
 from hashlib import sha256
+from typing import Final
 from uuid import UUID
 
 import psycopg
@@ -46,6 +45,11 @@ from mx_bank_monitor.ingestion.discovery import (
 )
 from mx_bank_monitor.persistence.definitions import canonical_json, source_config_hash
 from mx_bank_monitor.persistence.postgres import CONNECT_TIMEOUT_SECONDS
+from mx_bank_monitor.persistence.quality_issues import (
+    insert_issue,
+    validate_actor_key,
+    validate_reason,
+)
 
 PARSER_KEY = "cnbv_three_period_slice"
 PARSER_VERSION = "1"
@@ -57,11 +61,21 @@ SCOPE_BY_SALDO: dict[str, str] = {
     "130": "individual_legal_entity",
     "133": "bank_with_sofom_er",
 }
+OPERATIONAL_ERROR_CODES: Final[frozenset[str]] = frozenset(
+    {
+        "database_failed",
+        "internal_error",
+        "interrupted",
+        "definitions_changed",
+        "artifact_retrieval_failed",
+        "artifact_transport_failed",
+        "artifact_http_status",
+    }
+)
 
 _HISTORICAL_ROLE = "historical_series_data"
 _LOCATOR_KIND = "csv"
 _VALID_DECISIONS = frozenset({"ACCEPT", "REJECT", "REVOKE"})
-_ACTOR_KEY_RE = re.compile(r"^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$")
 _POLICY_ACCEPT_REASON = "Clean root fact accepted by system policy."
 
 type NaturalFactKey = tuple[UUID, UUID, UUID, str, date | None, date, str]
@@ -148,7 +162,7 @@ class _PlannedFact:
     parsed_value: Decimal
     raw_label: str
     locator_json: str
-    predecessor_id: int | None
+    predecessor: _ObservedHead | None
     supersession_reason: str | None
 
 
@@ -401,6 +415,14 @@ def _record_observation_failure(
             """,
             (failure.error_code, failure.error_summary, run_id),
         )
+        if failure.error_code not in OPERATIONAL_ERROR_CODES:
+            insert_issue(
+                connection,
+                code=failure.error_code,
+                severity="BLOCKER",
+                details={"error_summary": failure.error_summary},
+                ingestion_run_id=run_id,
+            )
 
 
 def _store_and_verify_artifacts(
@@ -1032,11 +1054,15 @@ def _load_artifact_locators(
     return by_locator
 
 
-def _is_package_eligible(parsed_slice: ThreePeriodSlice) -> bool:
-    newest_selected = max(
+def _newest_selected_period() -> SourcePeriod:
+    return max(
         (SourcePeriod.parse(raw) for raw in THREE_PERIOD_SELECTION.periods),
         key=lambda item: (item.year, item.month),
     )
+
+
+def _is_package_eligible(parsed_slice: ThreePeriodSlice) -> bool:
+    newest_selected = _newest_selected_period()
     return (
         parsed_slice.source_period_max.year,
         parsed_slice.source_period_max.month,
@@ -1071,6 +1097,7 @@ def _persist_facts_and_finalize(
     )
 
     with connection.transaction():
+        connection.execute("set transaction isolation level read committed")
         connection.execute("set local role service_role")
         connection.execute(
             "select pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(%s, 0))",
@@ -1290,7 +1317,7 @@ def _persist_facts_and_finalize(
                         parsed_value=parsed_value,
                         raw_label=concept.label,
                         locator_json=locator_json,
-                        predecessor_id=None,
+                        predecessor=None,
                         supersession_reason=None,
                     )
                 )
@@ -1333,11 +1360,12 @@ def _persist_facts_and_finalize(
                     parsed_value=parsed_value,
                     raw_label=concept.label,
                     locator_json=locator_json,
-                    predecessor_id=head.reported_fact_id,
+                    predecessor=head,
                     supersession_reason=supersession_reason,
                 )
             )
 
+        newest_selected = _newest_selected_period()
         eligible = _is_package_eligible(parsed_slice)
         facts_inserted = 0
         facts_accepted = 0
@@ -1404,7 +1432,7 @@ def _persist_facts_and_finalize(
                     _LOCATOR_KIND,
                     item.locator_json,
                     observed_at,
-                    item.predecessor_id,
+                    None if item.predecessor is None else item.predecessor.reported_fact_id,
                     item.supersession_reason,
                 ),
             ).fetchone()
@@ -1413,7 +1441,34 @@ def _persist_facts_and_finalize(
             fact_id = _as_int(inserted_fact[0])
             facts_inserted += 1
 
-            if item.predecessor_id is None and eligible:
+            if item.predecessor is not None:
+                assert item.supersession_reason is not None
+                pred = item.predecessor
+                insert_issue(
+                    connection,
+                    code=item.supersession_reason.lower(),
+                    severity="REVIEW",
+                    details={
+                        "predecessor_reported_fact_id": pred.reported_fact_id,
+                        "successor_reported_fact_id": fact_id,
+                        "predecessor_source_artifact_id": str(pred.source_artifact_id),
+                        "successor_source_artifact_id": str(historical_artifact_id),
+                        "predecessor_parser_key": pred.parser_key,
+                        "predecessor_parser_version": pred.parser_version,
+                        "successor_parser_key": run.parser_key,
+                        "successor_parser_version": run.parser_version,
+                        "predecessor_source_definition_version": pred.source_definition_version,
+                        "successor_source_definition_version": source.definition_version,
+                        "previous_parsed_value": format(pred.parsed_value, "f"),
+                        "new_parsed_value": format(item.parsed_value, "f"),
+                        "new_raw_value": item.raw_value,
+                        "supersession_reason": item.supersession_reason,
+                    },
+                    ingestion_run_id=run.ingestion_run_id,
+                    source_artifact_id=historical_artifact_id,
+                    reported_fact_id=fact_id,
+                )
+            elif eligible:
                 connection.execute(
                     """
                     insert into audit.review_decisions (
@@ -1450,6 +1505,19 @@ def _persist_facts_and_finalize(
                     ),
                 )
                 facts_accepted += 1
+            else:
+                insert_issue(
+                    connection,
+                    code="package_not_eligible",
+                    severity="REVIEW",
+                    details={
+                        "source_period_max": parsed_slice.source_period_max.raw,
+                        "newest_selected_period": newest_selected.raw,
+                    },
+                    ingestion_run_id=run.ingestion_run_id,
+                    source_artifact_id=historical_artifact_id,
+                    reported_fact_id=fact_id,
+                )
 
         final_status = (
             "no_change"
@@ -1516,6 +1584,14 @@ def _finish_failed_run(
             """,
             (error_code, error_summary, ingestion_run_id),
         )
+        if error_code not in OPERATIONAL_ERROR_CODES:
+            insert_issue(
+                connection,
+                code=error_code,
+                severity="BLOCKER",
+                details={"error_summary": error_summary},
+                ingestion_run_id=ingestion_run_id,
+            )
 
 
 def ingest_regulatory_slice(
@@ -1631,10 +1707,6 @@ def ingest_regulatory_slice(
         raise
 
 
-def _has_control_char(value: str) -> bool:
-    return any(unicodedata.category(char) == "Cc" or char in "\u2028\u2029" for char in value)
-
-
 def record_human_decision(
     connection: Connection[tuple[object, ...]],
     *,
@@ -1648,14 +1720,15 @@ def record_human_decision(
     _require_idle_connection(connection)
     if decision not in _VALID_DECISIONS:
         raise RegulatorySliceError("review_conflict", "Unsupported review decision.")
-    if len(actor_key) > 128 or _ACTOR_KEY_RE.fullmatch(actor_key) is None:
-        raise RegulatorySliceError("review_conflict", "Invalid human actor key.")
-    trimmed_reason = reason.strip()
-    if not trimmed_reason or len(trimmed_reason) > 512 or _has_control_char(trimmed_reason):
-        raise RegulatorySliceError("review_conflict", "Review decision reason is invalid.")
+    try:
+        validate_actor_key(actor_key)
+        trimmed_reason = validate_reason(reason)
+    except ValueError as exc:
+        raise RegulatorySliceError("review_conflict", str(exc)) from None
 
     try:
         with connection.transaction():
+            connection.execute("set transaction isolation level read committed")
             connection.execute("set local role service_role")
             connection.execute(
                 "select pg_catalog.pg_advisory_xact_lock(%s)",
@@ -1700,6 +1773,22 @@ def record_human_decision(
                     "review_conflict",
                     "REVOKE requires an effective ACCEPT head decision.",
                 )
+            if decision == "ACCEPT":
+                blocker = connection.execute(
+                    """
+                    select 1
+                    from audit.open_quality_issues
+                    where reported_fact_id = %s
+                      and severity = 'BLOCKER'
+                    limit 1
+                    """,
+                    (reported_fact_id,),
+                ).fetchone()
+                if blocker is not None:
+                    raise RegulatorySliceError(
+                        "review_conflict",
+                        "Fact has an open BLOCKER quality issue and cannot be accepted.",
+                    )
 
             inserted = connection.execute(
                 """
@@ -1739,7 +1828,37 @@ def record_human_decision(
             ).fetchone()
             if inserted is None:
                 raise RegulatorySliceError("database_failed", "Failed to insert review decision.")
-            return _as_int(inserted[0])
+            decision_id = _as_int(inserted[0])
+
+            if decision in ("ACCEPT", "REJECT"):
+                connection.execute(
+                    """
+                    insert into audit.quality_issue_resolutions (
+                        quality_issue_id,
+                        actor_kind,
+                        human_actor_key,
+                        policy_implementation_key,
+                        policy_implementation_version,
+                        policy_git_sha,
+                        reason,
+                        review_decision_id
+                    )
+                    select
+                        issue.quality_issue_id,
+                        'HUMAN',
+                        %s,
+                        null,
+                        null,
+                        null,
+                        %s,
+                        %s
+                    from audit.open_quality_issues as issue
+                    where issue.reported_fact_id = %s
+                      and issue.severity = 'REVIEW'
+                    """,
+                    (actor_key, trimmed_reason, decision_id, reported_fact_id),
+                )
+            return decision_id
     except RegulatorySliceError:
         raise
     except psycopg.Error as exc:

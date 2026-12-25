@@ -24,6 +24,10 @@ with expected_relations (schema_name, relation_name, expected_kind) as (
         ('audit', 'review_decisions', 'r'),
         ('audit', 'review_decisions_review_decision_id_seq', 'S'),
         ('audit', 'effective_review_decisions', 'v'),
+        ('audit', 'quality_issues', 'r'),
+        ('audit', 'quality_issues_quality_issue_id_seq', 'S'),
+        ('audit', 'quality_issue_resolutions', 'r'),
+        ('audit', 'open_quality_issues', 'v'),
         ('registry', 'institutions', 'r'),
         ('registry', 'institution_definition_versions', 'r'),
         ('registry', 'regulatory_registrations', 'r'),
@@ -68,6 +72,10 @@ with expected_relations (schema_name, relation_name, expected_kind) as (
         ('audit', 'review_decisions', 'r'),
         ('audit', 'review_decisions_review_decision_id_seq', 'S'),
         ('audit', 'effective_review_decisions', 'v'),
+        ('audit', 'quality_issues', 'r'),
+        ('audit', 'quality_issues_quality_issue_id_seq', 'S'),
+        ('audit', 'quality_issue_resolutions', 'r'),
+        ('audit', 'open_quality_issues', 'v'),
         ('registry', 'institutions', 'r'),
         ('registry', 'institution_definition_versions', 'r'),
         ('registry', 'regulatory_registrations', 'r'),
@@ -369,14 +377,18 @@ with expected_relations (schema_name, relation_name, expected_kind) as (
         )
         and (
             select
-                count(*) = 6
+                count(*) = 10
                 and bool_and((relation.relname, relation.relkind::text) in (
                     ('ingestion_runs', 'r'),
                     ('ingestion_run_artifacts', 'r'),
                     ('ingestion_run_artifacts_ingestion_run_artifact_id_seq', 'S'),
                     ('review_decisions', 'r'),
                     ('review_decisions_review_decision_id_seq', 'S'),
-                    ('effective_review_decisions', 'v')
+                    ('effective_review_decisions', 'v'),
+                    ('quality_issues', 'r'),
+                    ('quality_issues_quality_issue_id_seq', 'S'),
+                    ('quality_issue_resolutions', 'r'),
+                    ('open_quality_issues', 'v')
                 ))
             from pg_catalog.pg_class relation
             join pg_catalog.pg_namespace namespace
@@ -844,14 +856,18 @@ with evidence_columns_gate as (
         )
         and (
             select
-                count(*) = 6
+                count(*) = 10
                 and bool_and((audit_relation.relname, audit_relation.relkind::text) in (
                     ('ingestion_runs', 'r'),
                     ('ingestion_run_artifacts', 'r'),
                     ('ingestion_run_artifacts_ingestion_run_artifact_id_seq', 'S'),
                     ('review_decisions', 'r'),
                     ('review_decisions_review_decision_id_seq', 'S'),
-                    ('effective_review_decisions', 'v')
+                    ('effective_review_decisions', 'v'),
+                    ('quality_issues', 'r'),
+                    ('quality_issues_quality_issue_id_seq', 'S'),
+                    ('quality_issue_resolutions', 'r'),
+                    ('open_quality_issues', 'v')
                 ))
             from pg_catalog.pg_class audit_relation
             join pg_catalog.pg_namespace audit_namespace
@@ -1493,16 +1509,20 @@ with audit_columns_gate as (
         ) as valid
 ), audit_boundary_gate as (
     select
-        count(*) = 6
+        count(*) = 10
         and bool_and((relation.relname, relation.relkind::text) in (
             ('ingestion_runs', 'r'),
             ('ingestion_run_artifacts', 'r'),
             ('ingestion_run_artifacts_ingestion_run_artifact_id_seq', 'S'),
             ('review_decisions', 'r'),
             ('review_decisions_review_decision_id_seq', 'S'),
-            ('effective_review_decisions', 'v')
+            ('effective_review_decisions', 'v'),
+            ('quality_issues', 'r'),
+            ('quality_issues_quality_issue_id_seq', 'S'),
+            ('quality_issue_resolutions', 'r'),
+            ('open_quality_issues', 'v')
         ))
-        and pg_catalog.to_regclass('audit.quality_issues') is null
+        and pg_catalog.to_regclass('audit.quality_issues') is not null
         and pg_catalog.to_regclass('audit.review_decisions') is not null
         and pg_catalog.to_regclass('registry.institutions') is not null
         and pg_catalog.to_regclass('public.regulatory_bank_metrics_v1') is null as valid
@@ -2826,7 +2846,7 @@ with pr14_extension_gate as (
         and pg_catalog.to_regclass('semantic.canonical_observations_v1') is not null
         and pg_catalog.to_regclass('metrics.metric_definitions') is not null
         and pg_catalog.to_regclass('serving.current_publishable_facts') is not null
-        and pg_catalog.to_regclass('audit.quality_issues') is null
+        and pg_catalog.to_regclass('audit.quality_issues') is not null
         and pg_catalog.to_regclass('audit.review_decisions') is not null
         and pg_catalog.to_regclass('public.regulatory_bank_metrics_v1') is null as valid
 )
@@ -3860,7 +3880,7 @@ with pr15_columns_gate as (
       and relation.relname = 'reported_facts'
 ), pr15_boundary_gate as (
     select
-        pg_catalog.to_regclass('audit.quality_issues') is null
+        pg_catalog.to_regclass('audit.quality_issues') is not null
         and pg_catalog.to_regclass('serving.current_observed_facts') is not null
         and pg_catalog.to_regclass('serving.current_publishable_facts') is not null
         and pg_catalog.to_regclass('semantic.canonical_concepts') is not null
@@ -4306,7 +4326,7 @@ with pr15a_columns_gate as (
 ), pr15a_boundary_gate as (
     select
         pg_catalog.to_regclass('audit.review_decisions') is not null
-        and pg_catalog.to_regclass('audit.quality_issues') is null
+        and pg_catalog.to_regclass('audit.quality_issues') is not null
         and pg_catalog.to_regclass('serving.reported_fact_revision_ancestry') is not null
         and pg_catalog.to_regclass('serving.current_observed_facts') is not null
         and pg_catalog.to_regclass('serving.current_publishable_facts') is not null
@@ -4345,7 +4365,6 @@ with pr15a_columns_gate as (
                   'current_publishable',
                   'observed_as_of',
                   'publishable_as_of',
-                  'quality_issue_id',
                   'review_status',
                   'idempotency_key',
                   'request_key'
@@ -7764,7 +7783,7 @@ with pr16_relation_gate as (
               on namespace.oid = function.pronamespace
             where namespace.nspname = 'semantic'
         )
-        and pg_catalog.to_regclass('audit.quality_issues') is null
+        and pg_catalog.to_regclass('audit.quality_issues') is not null
         and pg_catalog.to_regclass('semantic.canonical_concepts') is not null
         and pg_catalog.to_regclass('semantic.canonical_concept_versions') is not null
         and pg_catalog.to_regclass('semantic.canonical_concept_version_scopes') is not null
@@ -9299,7 +9318,7 @@ with pr17_inventory_gate as (
         and pg_catalog.to_regprocedure(
             'serving.publishable_facts_as_of(timestamptz)'
         ) is not null
-        and pg_catalog.to_regclass('audit.quality_issues') is null
+        and pg_catalog.to_regclass('audit.quality_issues') is not null
         and pg_catalog.to_regclass('semantic.canonical_observations_v1') is not null
         and pg_catalog.to_regclass('public.regulatory_bank_metrics_v1') is null
         and (

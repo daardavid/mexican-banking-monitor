@@ -20,12 +20,16 @@ from mx_bank_monitor.domain.metric_engine import (
     round_half_even,
 )
 from mx_bank_monitor.persistence.definitions import canonical_json, metric_definition_hash
+from mx_bank_monitor.persistence.quality_issues import insert_issue
 
 type DatabaseConnection = psycopg.Connection[tuple[object, ...]]
 
 _WEAKEST_FIRST = ("PROXY", "HARMONIZED", "EXACT")
 _VALUE_LIMIT = Decimal(10) ** 20  # The integer part of the stored numeric(38,18) domain.
 _STABLE_READ_ATTEMPTS = 3
+_GAP_CLOSED_POLICY_KEY = "metric_gap_closed"
+_GAP_CLOSED_POLICY_VERSION = "1"
+_GAP_CLOSED_REASON = "Metric calculation gap is no longer present."
 
 
 class MetricRunError(RuntimeError):
@@ -54,6 +58,7 @@ class MetricRunReport:
 
 @dataclass(frozen=True, slots=True)
 class _Definition:
+    metric_id: UUID
     version_id: UUID
     scope_id: UUID
 
@@ -121,8 +126,8 @@ def calculate_metric(
                 (f"mbm.metric.{metric.code}",),
             )
             definition = _published_definition(connection, metric)
-            inputs, knowledge_cutoff = _load_stable_inputs(connection, definition)
-            observations, skipped = _calculate(metric, implementation, inputs)
+            inputs, expected, knowledge_cutoff = _load_stable_inputs(connection, definition)
+            observations, skipped = _calculate(metric, implementation, inputs, expected)
             return _persist(
                 connection,
                 metric,
@@ -148,7 +153,7 @@ def calculate_metric(
 def _published_definition(connection: DatabaseConnection, metric: MetricDefinition) -> _Definition:
     row = connection.execute(
         "select v.definition_version, v.lifecycle, v.definition_hash, "
-        "v.metric_definition_version_id, v.reporting_scope_id "
+        "v.metric_definition_id, v.metric_definition_version_id, v.reporting_scope_id "
         "from metrics.metric_definitions d "
         "join metrics.metric_definition_versions v using (metric_definition_id) "
         "where d.metric_code = %s order by v.definition_version desc limit 1",
@@ -160,9 +165,10 @@ def _published_definition(connection: DatabaseConnection, metric: MetricDefiniti
             "definition_mismatch",
             f"the active published definition of {metric.code} does not match the configuration",
         )
-    version_id, scope_id = row[3:]
+    metric_id, version_id, scope_id = row[3:]
+    assert isinstance(metric_id, UUID)
     assert isinstance(version_id, UUID) and isinstance(scope_id, UUID)
-    return _Definition(version_id, scope_id)
+    return _Definition(metric_id, version_id, scope_id)
 
 
 def _database_clock(connection: DatabaseConnection) -> datetime:
@@ -173,20 +179,28 @@ def _database_clock(connection: DatabaseConnection) -> datetime:
 
 def _load_stable_inputs(
     connection: DatabaseConnection, definition: _Definition
-) -> tuple[list[_Input], datetime]:
-    """Read the inputs and a cutoff at which exactly those inputs were publishable.
+) -> tuple[list[_Input], list[tuple[str, date]], datetime]:
+    """Read inputs, expected institution-periods, and a cutoff where they were stable.
 
     Reviews are not locked. Equal reads before and after the cutoff show that none changed the
     inputs around it.
     """
-    inputs = _load_inputs(connection, definition)
+    snapshot = _load_snapshot(connection, definition)
     for _ in range(_STABLE_READ_ATTEMPTS):
         cutoff = _database_clock(connection)
-        latest = _load_inputs(connection, definition)
-        if latest == inputs:
-            return inputs, cutoff
-        inputs = latest
+        latest = _load_snapshot(connection, definition)
+        if latest == snapshot:
+            return snapshot[0], snapshot[1], cutoff
+        snapshot = latest
     raise MetricRunError("inputs_unstable", "the inputs kept changing while they were read")
+
+
+def _load_snapshot(
+    connection: DatabaseConnection, definition: _Definition
+) -> tuple[list[_Input], list[tuple[str, date]]]:
+    inputs = _load_inputs(connection, definition)
+    periods = sorted({item.period_end for item in inputs})
+    return inputs, _load_expected(connection, definition, periods)
 
 
 def _load_inputs(connection: DatabaseConnection, definition: _Definition) -> list[_Input]:
@@ -205,16 +219,48 @@ def _load_inputs(connection: DatabaseConnection, definition: _Definition) -> lis
     return [_Input(*row) for row in rows]  # type: ignore[arg-type]
 
 
+def _load_expected(
+    connection: DatabaseConnection, definition: _Definition, input_periods: Sequence[date]
+) -> list[tuple[str, date]]:
+    # A period that lost all its inputs is a gap too, so stored values and open gaps count.
+    rows = connection.execute(
+        "with period as ("
+        "select unnest(%(periods)s::date[]) as period_end "
+        "union select o.period_end from metrics.metric_observations o "
+        "join metrics.metric_definition_versions v using (metric_definition_version_id) "
+        "where v.metric_definition_id = %(metric)s "
+        "union select (issue.details ->> 'period_end')::date from audit.open_quality_issues issue "
+        "join metrics.metric_definitions d on d.metric_code = issue.details ->> 'metric_code' "
+        "where issue.calculation_run_id is not null and issue.severity = 'WARNING' "
+        "and d.metric_definition_id = %(metric)s"
+        ") select distinct i.institution_code, period.period_end from period "
+        "join registry.regulatory_registrations as reg on reg.validity @> period.period_end "
+        "join registry.institutions as i on i.institution_id = reg.institution_id "
+        "order by i.institution_code, period.period_end",
+        {"periods": list(input_periods), "metric": definition.metric_id},
+    ).fetchall()
+    expected: list[tuple[str, date]] = []
+    for code, period_end in rows:
+        assert isinstance(code, str) and type(period_end) is date
+        expected.append((code, period_end))
+    return expected
+
+
 def _calculate(
-    metric: MetricDefinition, implementation: MetricImplementation, inputs: Sequence[_Input]
+    metric: MetricDefinition,
+    implementation: MetricImplementation,
+    inputs: Sequence[_Input],
+    expected: Sequence[tuple[str, date]],
 ) -> tuple[list[_Observation], list[SkippedMetric]]:
     groups: dict[tuple[str, date], list[_Input]] = {}
     for item in inputs:
         groups.setdefault((item.institution_code, item.period_end), []).append(item)
+    for key in expected:
+        groups.setdefault(key, [])
     declared = {item.role for item in metric.inputs}
     observations: list[_Observation] = []
     skipped: list[SkippedMetric] = []
-    for (institution_code, period_end), group in groups.items():
+    for (institution_code, period_end), group in sorted(groups.items()):
         try:
             if {item.role for item in group} != declared:
                 raise MetricUndefinedError("missing_input")
@@ -290,6 +336,7 @@ def _persist(
         purpose=purpose,
     )
     created = sum(_insert(connection, definition, run_id, item) for item in observations)
+    _sync_quality_issues(connection, metric, run_id, skipped, git_sha=git_sha)
     status = "succeeded" if created else "no_change"
     connection.execute(
         "update metrics.calculation_runs set status = %s where calculation_run_id = %s",
@@ -302,6 +349,70 @@ def _persist(
         reused=len(observations) - created,
         skipped=tuple(skipped),
     )
+
+
+def _sync_quality_issues(
+    connection: DatabaseConnection,
+    metric: MetricDefinition,
+    run_id: UUID,
+    skipped: Sequence[SkippedMetric],
+    *,
+    git_sha: str,
+) -> None:
+    open_rows = connection.execute(
+        "select quality_issue_id, issue_code, details "
+        "from audit.open_quality_issues "
+        "where severity = 'WARNING' "
+        "and calculation_run_id is not null "
+        "and details ->> 'metric_code' = %s",
+        (metric.code,),
+    ).fetchall()
+
+    desired: dict[tuple[str, str], dict[str, object]] = {}
+    for item in skipped:
+        details: dict[str, object] = {
+            "metric_code": metric.code,
+            "institution_code": item.institution_code,
+            "period_end": item.period_end.isoformat(),
+        }
+        desired[(item.reason, canonical_json(details))] = details
+
+    open_keys: set[tuple[str, str]] = set()
+    for issue_id, issue_code, raw_details in open_rows:
+        assert (
+            type(issue_id) is int
+            and isinstance(issue_code, str)
+            and isinstance(raw_details, dict)
+        )
+        key = (issue_code, canonical_json(raw_details))
+        if key in desired:
+            open_keys.add(key)
+        else:
+            connection.execute(
+                "insert into audit.quality_issue_resolutions ("
+                "quality_issue_id, actor_kind, human_actor_key, policy_implementation_key, "
+                "policy_implementation_version, policy_git_sha, reason, review_decision_id"
+                ") values (%s, 'SYSTEM_POLICY', null, %s, %s, %s, %s, null) "
+                # A person may resolve the same warning meanwhile.
+                "on conflict (quality_issue_id) do nothing",
+                (
+                    issue_id,
+                    _GAP_CLOSED_POLICY_KEY,
+                    _GAP_CLOSED_POLICY_VERSION,
+                    git_sha,
+                    _GAP_CLOSED_REASON,
+                ),
+            )
+
+    for key, details in desired.items():
+        if key not in open_keys:
+            insert_issue(
+                connection,
+                code=key[0],
+                severity="WARNING",
+                details=details,
+                calculation_run_id=run_id,
+            )
 
 
 def _insert(

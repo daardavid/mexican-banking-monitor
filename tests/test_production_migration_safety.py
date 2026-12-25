@@ -38,6 +38,7 @@ PR17_MIGRATION_NAME = "20260926093000_semantic_mapping_schema.sql"
 PR18_MIGRATION_NAME = "20261002140000_canonical_observation_view.sql"
 PR18_MIGRATION_SHA256 = "fbcaecdcf941461d6d5834199dddfb7831403dcc0ea664ae640a3c7ecd004fed"
 PR22_MIGRATION_NAME = "20261225210000_versioned_metric_engine_schema.sql"
+PR24_MIGRATION_NAME = "20261225233000_quality_review_workflow.sql"
 HistoryRow = MIGRATION_SAFETY.HistoryRow
 Migration = MIGRATION_SAFETY.Migration
 MigrationValidationError = MIGRATION_SAFETY.MigrationValidationError
@@ -111,6 +112,7 @@ def test_repository_migrations_are_valid_and_legacy_is_immutable() -> None:
         PR17_MIGRATION_NAME,
         PR18_MIGRATION_NAME,
         PR22_MIGRATION_NAME,
+        PR24_MIGRATION_NAME,
     ]
     pr22_text = migrations[10].path.read_text(encoding="utf-8")
     assert "create table metrics.metric_observations" in pr22_text
@@ -176,14 +178,18 @@ def test_migration_smoke_fails_closed_and_allows_only_approved_audit_relations()
         "('review_decisions', 'r')",
         "('review_decisions_review_decision_id_seq', 's')",
         "('effective_review_decisions', 'v')",
+        "('quality_issues', 'r')",
+        "('quality_issues_quality_issue_id_seq', 's')",
+        "('quality_issue_resolutions', 'r')",
+        "('open_quality_issues', 'v')",
     )
     audit_boundary = normalized.split("), audit_boundary_gate as (", 1)[1].split(
         "), legacy_table_gate as (", 1
     )[0]
-    assert "count(*) = 6" in audit_boundary
+    assert "count(*) = 10" in audit_boundary
     for expected_relation in expected_audit_relations:
         assert expected_relation in audit_boundary
-    assert "to_regclass('audit.quality_issues') is null" in audit_boundary
+    assert "to_regclass('audit.quality_issues') is not null" in audit_boundary
     assert "bool_and((relation.relname, relation.relkind::text) in" in audit_boundary
     assert "where namespace.nspname = 'audit'" in audit_boundary
 
@@ -193,7 +199,7 @@ def test_migration_smoke_fails_closed_and_allows_only_approved_audit_relations()
     nested_audit_inventory = evidence_boundary.split(
         "from pg_catalog.pg_class audit_relation", 1
     )[0].rsplit("select", 1)[1]
-    assert "count(*) = 6" in nested_audit_inventory
+    assert "count(*) = 10" in nested_audit_inventory
     assert "count(*) = 3" not in nested_audit_inventory
     for expected_relation in expected_audit_relations:
         assert expected_relation in nested_audit_inventory
@@ -207,7 +213,7 @@ def test_migration_smoke_fails_closed_and_allows_only_approved_audit_relations()
     assert re.search(
         r"to_regclass\('audit.review_decisions'\) is null\b", pr14_boundary
     ) is None
-    assert "to_regclass('audit.quality_issues') is null" in pr14_boundary
+    assert "to_regclass('audit.quality_issues') is not null" in pr14_boundary
     assert "do $ declare" not in normalized
 
 
@@ -1082,7 +1088,7 @@ def test_pr15a_smoke_freezes_timeline_revoke_and_idempotency_boundaries() -> Non
         assert required_gate in normalized
 
     assert "to_regclass('audit.review_decisions') is not null" in normalized
-    assert "to_regclass('audit.quality_issues') is null" in normalized
+    assert "to_regclass('audit.quality_issues') is not null" in normalized
     assert "security_invoker=true" in normalized
     assert "effective_review_decisions_as_of(pg_catalog.clock_timestamp())" in normalized
     assert "effective_review_decisions_as_of(now())" not in normalized
