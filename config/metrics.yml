@@ -4,8 +4,8 @@ metrics:
   - code: loans_to_deposits
     definition_version: 1
     label: Loans to deposits
-    lifecycle: draft
-    # Symbolic only in PR9. Python registry/execution validation belongs to PR22/PR23.
+    lifecycle: active
+    # Names a function in src/mx_bank_monitor/domain/metric_engine.py. YAML never holds a formula.
     implementation_key: loans_to_deposits
     inputs:
       - role: numerator

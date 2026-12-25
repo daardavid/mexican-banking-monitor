@@ -17,6 +17,7 @@ from mx_bank_monitor.config.models import (
     ReportingScopesDocument,
     SourcesDocument,
 )
+from mx_bank_monitor.domain.metric_engine import METRIC_IMPLEMENTATIONS
 
 
 class ConfigValidationError(ValueError):
@@ -117,10 +118,13 @@ def load_config_bundle(
         raise ConfigValidationError(_format_validation_error(config_dir, error)) from None
 
     for metric in bundle.metrics.metrics:
-        if metric.lifecycle == DefinitionLifecycle.ACTIVE:
+        if (
+            metric.lifecycle == DefinitionLifecycle.ACTIVE
+            and metric.implementation_key not in METRIC_IMPLEMENTATIONS
+        ):
             raise ConfigValidationError(
-                f"{config_dir / 'metrics.yml'}: active metric {metric.code} cannot be validated "
-                "before the executable metric registry exists"
+                f"{config_dir / 'metrics.yml'}: active metric {metric.code} has no "
+                "registered implementation"
             )
     for mapping in bundle.mappings.mappings:
         if (

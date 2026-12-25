@@ -43,6 +43,9 @@ TABLES = (
     ("semantic", "canonical_concept_version_scopes"),
     ("semantic", "concept_mappings"),
     ("semantic", "concept_mapping_versions"),
+    ("metrics", "metric_definitions"),
+    ("metrics", "metric_definition_versions"),
+    ("metrics", "metric_definition_version_inputs"),
 )
 type Documents = dict[str, Any]
 
@@ -91,7 +94,7 @@ def test_hash_ignores_key_order_and_keeps_exact_text() -> None:
 def test_first_publish_projects_the_reviewed_definitions(migrated_database_url: str) -> None:
     report = _publish(migrated_database_url, _bundle())
 
-    assert report == PublishReport(inserted=18, reused=0)
+    assert report == PublishReport(inserted=19, reused=0)
     assert _rows(
         migrated_database_url,
         "select i.institution_code, r.registration_code, r.valid_from::text, r.valid_to "
@@ -120,8 +123,9 @@ def test_first_publish_projects_the_reviewed_definitions(migrated_database_url: 
     ]
     assert _counts(migrated_database_url)["registry.regulatory_concept_scopes"] == 6
     assert _rows(
-        migrated_database_url, "select unit_code, multiplier::text from registry.measurement_units"
-    ) == [("MXN", "1")]
+        migrated_database_url,
+        "select unit_code, multiplier::text from registry.measurement_units order by 1",
+    ) == [("MXN", "1"), ("ratio", "1")]
 
 
 _VERSIONS = """
@@ -140,6 +144,9 @@ from semantic.canonical_concept_versions
 union all select 'mapping', concept_mapping_version_id, definition_snapshot, definition_hash,
     git_sha
 from semantic.concept_mapping_versions
+union all select 'metric', metric_definition_version_id, definition_snapshot, definition_hash,
+    git_sha
+from metrics.metric_definition_versions
 order by 1, 2
 """
 
@@ -148,7 +155,7 @@ def test_stored_snapshots_reproduce_their_hashes(migrated_database_url: str) -> 
     _publish(migrated_database_url, _bundle())
 
     stored = _rows(migrated_database_url, _VERSIONS)
-    assert len(stored) == 18
+    assert len(stored) == 19
     for kind, _, snapshot, digest, git_sha in stored:
         assert definition_hash(snapshot) == digest
         assert git_sha == SHA_1
@@ -160,7 +167,7 @@ def test_republish_changes_nothing(migrated_database_url: str) -> None:
     _publish(migrated_database_url, _bundle())
     before = _counts(migrated_database_url), _rows(migrated_database_url, _VERSIONS)
 
-    assert _publish(migrated_database_url, _bundle(), SHA_2) == PublishReport(0, 18)
+    assert _publish(migrated_database_url, _bundle(), SHA_2) == PublishReport(0, 19)
     assert (_counts(migrated_database_url), _rows(migrated_database_url, _VERSIONS)) == before
 
 
@@ -218,6 +225,10 @@ def _change_registration(documents: Documents) -> None:
     institution["registrations"][0]["valid_from"] = institution["aliases"][0]["valid_from"]
 
 
+def _change_metric(documents: Documents) -> None:
+    documents["metrics"]["metrics"][0]["methodology_description"] = "Another method."
+
+
 @pytest.mark.parametrize(
     ("edit", "message"),
     [
@@ -227,6 +238,7 @@ def _change_registration(documents: Documents) -> None:
         (_downgrade_source, "version 2 is published"),
         (_bump_canonical, "mapping .*published with other content"),
         (_change_data_nature, "different attributes"),
+        (_change_metric, "metric loans_to_deposits version 1 is published with other content"),
         (_change_registration, "registrations change or drop a published row"),
     ],
 )
@@ -253,7 +265,7 @@ def test_new_canonical_version_needs_and_accepts_a_new_mapping_pin(
 
     _publish(migrated_database_url, _bundle())
 
-    assert _publish(migrated_database_url, _bundle(edit), SHA_2) == PublishReport(2, 16)
+    assert _publish(migrated_database_url, _bundle(edit), SHA_2) == PublishReport(2, 17)
     assert _rows(
         migrated_database_url,
         "select mv.definition_version, cv.definition_version "
@@ -273,7 +285,7 @@ def test_new_institution_version_keeps_its_registration(migrated_database_url: s
     _publish(migrated_database_url, _bundle())
     before = _counts(migrated_database_url)
 
-    assert _publish(migrated_database_url, _bundle(edit), SHA_2) == PublishReport(1, 17)
+    assert _publish(migrated_database_url, _bundle(edit), SHA_2) == PublishReport(1, 18)
     after = _counts(migrated_database_url)
     assert after.pop("registry.institution_definition_versions") == 5
     assert before.pop("registry.institution_definition_versions") == 4

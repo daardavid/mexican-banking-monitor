@@ -23,8 +23,8 @@ not a changelog and does not make the roadmap executable.
   `semantic.canonical_observations_v1`. PR19 `feat/cnbv-release-discovery` is
   MERGED / COMPLETE. NO PRODUCTION DEPLOYMENT REQUIRED. NO DATABASE MIGRATION. PR20
   `feat/cnbv-three-period-parser` is MERGED / COMPLETE. PR21 `feat/cnbv-regulatory-slice` is
-  MERGED / NOT RUN IN PRODUCTION. PR22 `feat/versioned-metric-engine-schema` is IMPLEMENTED /
-  NOT DEPLOYED.
+  MERGED / NOT RUN IN PRODUCTION. PR22 `feat/versioned-metric-engine-schema` is MERGED /
+  NOT DEPLOYED. PR23 `feat/metric-loans-to-deposits` is IMPLEMENTED / NOT RUN IN PRODUCTION.
 
 ## Implemented now
 
@@ -223,8 +223,14 @@ not a changelog and does not make the roadmap executable.
     observations, and observation inputs.
   - The database itself refuses mixed scopes, inputs outside the declared contract, incomplete
     inputs, false input hashes, and values outside the exact decimal domain.
-  - No metric is published or calculated yet. PR23 adds the first one.
-- The repository still has no real production facts, metric calculation, backfill, or public v1
+- PR23 `feat/metric-loans-to-deposits` adds the first metric without a database migration:
+  - `mbm publish-definitions` also publishes metric definitions. `loans_to_deposits` version 1 is
+    `active`, and an active metric must name a registered Python implementation.
+  - `mbm calculate-metrics` calculates it from the current publishable facts, rounds once with exact
+    arithmetic, and stores each value with its two source facts in one audited run.
+  - A missing or ambiguous input, or deposits that are not positive, produces no value. The run
+    records the reason.
+- The repository still has no real production facts, production metric calculation, backfill, or public v1
   dataset.
 
 ## Architecture status
@@ -240,7 +246,8 @@ PR17 PRODUCTION DEPLOYMENT COMPLETE / VERIFIED; PR18 MERGED / COMPLETE;
 PR18 PRODUCTION DEPLOYMENT COMPLETE / VERIFIED; PR19 MERGED / COMPLETE;
 PR19 NO PRODUCTION DEPLOYMENT REQUIRED; PR19 NO DATABASE MIGRATION;
 PR20 MERGED / COMPLETE; PR20 NO DATABASE MIGRATION;
-PR21 MERGED / NOT RUN IN PRODUCTION; PR22 IMPLEMENTED / NOT DEPLOYED`
+PR21 MERGED / NOT RUN IN PRODUCTION; PR22 MERGED / NOT DEPLOYED;
+PR23 IMPLEMENTED / NOT RUN IN PRODUCTION; PR23 NO DATABASE MIGRATION`
 
 Architecture ADRs 0003–0007 are accepted and frozen on `main`. They establish separate institution
 and registration identity, temporal/review and supersession semantics, controlled reporting scope,
@@ -405,7 +412,7 @@ parsing contract. This summary does not replace it.
   runtime tables remain empty. Legacy objects remain intact and empty. No real CNBV facts
   exist. `metrics.metric_definitions` and `metrics.metric_observations` remain absent. Production
   `metrics` remains an empty responsibility shell.
-  Metrics implementation remains absent. `public.regulatory_bank_metrics_v1` remains absent. `audit.quality_issues` remains
+  Metrics implementation remains absent in production. `public.regulatory_bank_metrics_v1` remains absent. `audit.quality_issues` remains
   absent.
 - GitHub PR #28 merged PR17 at `e060a605b43132fd306b718ac05c5309140a23b1`. Post-merge main CI
   run `36668137372` succeeded. PR17 production database deployment workflow run `36669660851`
@@ -513,8 +520,10 @@ parsing contract. This summary does not replace it.
   NO DATABASE MIGRATION.
 - `PR21 feat/cnbv-regulatory-slice` — MERGED / NOT RUN IN PRODUCTION. NO DATABASE MIGRATION.
   GitHub PR #35 merged it at `c48d9f88a998c7c77321bba11b15b6e54bfb2c49`.
-- `PR22 feat/versioned-metric-engine-schema` — IMPLEMENTED / NOT DEPLOYED. ONE DATABASE MIGRATION.
-  The next schema PR waits until this one is merged, deployed, and verified.
+- `PR22 feat/versioned-metric-engine-schema` — MERGED / NOT DEPLOYED. ONE DATABASE MIGRATION.
+  GitHub PR #36 merged it. The next schema PR waits until this one is deployed and verified.
+- `PR23 feat/metric-loans-to-deposits` — IMPLEMENTED / NOT RUN IN PRODUCTION. NO DATABASE
+  MIGRATION.
 - Regulatory Data Core v1 schema work — STARTED / PR10 AND PR11 DEPLOYED / VERIFIED; PR12 MERGED /
   COMPLETE with production Storage PROVISIONED / VERIFIED; PR13 MERGED / COMPLETE with production
   deployment COMPLETE / VERIFIED; PR14 MERGED / COMPLETE with production deployment COMPLETE /

@@ -1,0 +1,338 @@
+"""Audited calculation runs that persist versioned metric observations (ADR 0013)."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal
+from hashlib import sha256
+from uuid import UUID
+
+import psycopg
+from psycopg import pq
+
+from mx_bank_monitor.config.models import MetricDefinition
+from mx_bank_monitor.domain.metric_engine import (
+    METRIC_IMPLEMENTATIONS,
+    MetricImplementation,
+    MetricUndefinedError,
+    round_half_even,
+)
+from mx_bank_monitor.persistence.definitions import canonical_json, metric_definition_hash
+
+type DatabaseConnection = psycopg.Connection[tuple[object, ...]]
+
+_WEAKEST_FIRST = ("PROXY", "HARMONIZED", "EXACT")
+
+
+class MetricRunError(RuntimeError):
+    """A metric could not be calculated. Its message is safe for user-facing output."""
+
+    def __init__(self, code: str, summary: str) -> None:
+        self.code = code
+        super().__init__(summary)
+
+
+@dataclass(frozen=True, slots=True)
+class SkippedMetric:
+    institution_code: str
+    period_end: date
+    reason: str
+
+
+@dataclass(frozen=True, slots=True)
+class MetricRunReport:
+    calculation_run_id: UUID
+    status: str
+    created: int
+    reused: int
+    skipped: tuple[SkippedMetric, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _Definition:
+    version_id: UUID
+    scope_id: UUID
+
+
+@dataclass(frozen=True, slots=True)
+class _Input:
+    role: str
+    institution_id: UUID
+    institution_code: str
+    period_end: date
+    reported_fact_id: int
+    mapping_version_id: UUID
+    comparability: str
+    value: Decimal
+
+
+@dataclass(frozen=True, slots=True)
+class _Observation:
+    institution_id: UUID
+    period_end: date
+    value: Decimal
+    inputs: tuple[_Input, ...]
+
+    @property
+    def comparability(self) -> str:
+        return min((item.comparability for item in self.inputs), key=_WEAKEST_FIRST.index)
+
+    @property
+    def input_set_hash(self) -> str:
+        lines = sorted(
+            (item.role.encode(), f"{item.role}:1:{item.reported_fact_id}:{item.mapping_version_id}")
+            for item in self.inputs
+        )
+        return sha256("\n".join(line for _, line in lines).encode()).hexdigest()
+
+
+def calculate_metric(
+    connection: DatabaseConnection,
+    metric: MetricDefinition,
+    *,
+    git_sha: str,
+    purpose: str = "manual",
+) -> MetricRunReport:
+    """Calculate one published metric for every institution and month with stored inputs.
+
+    Inputs, run, observations, and final status belong to one transaction. A failure stores nothing
+    except a ``failed`` run. A value that cannot be calculated is skipped and recorded in the run.
+    """
+    if connection.info.transaction_status != pq.TransactionStatus.IDLE:
+        raise MetricRunError(
+            "database_failed", "the calculation needs a connection without an open transaction"
+        )
+    implementation = METRIC_IMPLEMENTATIONS.get(metric.implementation_key or "")
+    if implementation is None:
+        raise MetricRunError(
+            "implementation_missing", f"metric {metric.code} has no registered implementation"
+        )
+    try:
+        with connection.transaction():
+            connection.execute("set transaction isolation level read committed")
+            connection.execute("set local role service_role")
+            connection.execute(
+                "select pg_advisory_xact_lock_shared(hashtextextended('mbm.definitions', 0)), "
+                "pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                (f"mbm.metric.{metric.code}",),
+            )
+            definition = _published_definition(connection, metric)
+            inputs = _load_inputs(connection, definition)
+            observations, skipped = _calculate(metric, implementation, inputs)
+            return _persist(
+                connection,
+                metric,
+                definition,
+                observations,
+                skipped,
+                git_sha=git_sha,
+                purpose=purpose,
+            )
+    except MetricRunError as error:
+        _record_failure(connection, metric, error, git_sha=git_sha, purpose=purpose)
+        raise
+    except psycopg.Error as error:
+        failure = MetricRunError(
+            "database_failed",
+            f"database failure during calculation (SQLSTATE {error.sqlstate or 'none'})",
+        )
+        _record_failure(connection, metric, failure, git_sha=git_sha, purpose=purpose)
+        raise failure from None
+
+
+def _published_definition(connection: DatabaseConnection, metric: MetricDefinition) -> _Definition:
+    row = connection.execute(
+        "select v.definition_version, v.lifecycle, v.definition_hash, "
+        "v.metric_definition_version_id, v.reporting_scope_id "
+        "from metrics.metric_definitions d "
+        "join metrics.metric_definition_versions v using (metric_definition_id) "
+        "where d.metric_code = %s order by v.definition_version desc limit 1",
+        (metric.code,),
+    ).fetchone()
+    expected = (metric.definition_version, "active", metric_definition_hash(metric))
+    if row is None or row[:3] != expected:
+        raise MetricRunError(
+            "definition_mismatch",
+            f"the active published definition of {metric.code} does not match the configuration",
+        )
+    version_id, scope_id = row[3:]
+    assert isinstance(version_id, UUID) and isinstance(scope_id, UUID)
+    return _Definition(version_id, scope_id)
+
+
+def _load_inputs(connection: DatabaseConnection, definition: _Definition) -> list[_Input]:
+    rows = connection.execute(
+        "select declared.input_role, o.institution_id, i.institution_code, o.period_end, "
+        "o.reported_fact_id, o.concept_mapping_version_id, o.comparability, o.canonical_value "
+        "from metrics.metric_definition_version_inputs declared "
+        "join semantic.canonical_observations_v1 o "
+        "on o.canonical_concept_id = declared.canonical_concept_id "
+        "and o.reporting_scope_id = declared.reporting_scope_id "
+        "join registry.institutions i on i.institution_id = o.institution_id "
+        "where declared.metric_definition_version_id = %s "
+        "order by i.institution_code, o.period_end, declared.input_role, o.reported_fact_id",
+        (definition.version_id,),
+    ).fetchall()
+    return [_Input(*row) for row in rows]  # type: ignore[arg-type]
+
+
+def _calculate(
+    metric: MetricDefinition, implementation: MetricImplementation, inputs: Sequence[_Input]
+) -> tuple[list[_Observation], list[SkippedMetric]]:
+    groups: dict[tuple[str, date], list[_Input]] = {}
+    for item in inputs:
+        groups.setdefault((item.institution_code, item.period_end), []).append(item)
+    declared = {item.role for item in metric.inputs}
+    observations: list[_Observation] = []
+    skipped: list[SkippedMetric] = []
+    for (institution_code, period_end), group in groups.items():
+        try:
+            if {item.role for item in group} != declared:
+                raise MetricUndefinedError("missing_input")
+            if len(group) != len(declared):
+                raise MetricUndefinedError("ambiguous_input")
+            exact = implementation({item.role: item.value for item in group})
+        except MetricUndefinedError as error:
+            skipped.append(SkippedMetric(institution_code, period_end, error.reason))
+            continue
+        observations.append(
+            _Observation(
+                institution_id=group[0].institution_id,
+                period_end=period_end,
+                value=round_half_even(exact, metric.rounding.calculation_decimal_places),
+                inputs=tuple(group),
+            )
+        )
+    return observations, skipped
+
+
+def _start_run(
+    connection: DatabaseConnection, parameters: dict[str, object], *, git_sha: str, purpose: str
+) -> UUID:
+    # The cutoff is taken after the inputs were read, so no input is newer than it.
+    row = connection.execute(
+        "insert into metrics.calculation_runs (purpose, parameters, knowledge_cutoff, git_sha) "
+        "values (%s, %s::jsonb, clock_timestamp(), %s) returning calculation_run_id",
+        (purpose, canonical_json(parameters), git_sha),
+    ).fetchone()
+    assert row is not None and isinstance(row[0], UUID)
+    connection.execute(
+        "update metrics.calculation_runs set status = 'running' where calculation_run_id = %s",
+        row,
+    )
+    return row[0]
+
+
+def _persist(
+    connection: DatabaseConnection,
+    metric: MetricDefinition,
+    definition: _Definition,
+    observations: Sequence[_Observation],
+    skipped: Sequence[SkippedMetric],
+    *,
+    git_sha: str,
+    purpose: str,
+) -> MetricRunReport:
+    parameters: dict[str, object] = {
+        "metric_code": metric.code,
+        "definition_version": metric.definition_version,
+        "skipped": [
+            {
+                "institution_code": item.institution_code,
+                "period_end": item.period_end.isoformat(),
+                "reason": item.reason,
+            }
+            for item in skipped
+        ],
+    }
+    run_id = _start_run(connection, parameters, git_sha=git_sha, purpose=purpose)
+    created = sum(_insert(connection, definition, run_id, item) for item in observations)
+    status = "succeeded" if created else "no_change"
+    connection.execute(
+        "update metrics.calculation_runs set status = %s where calculation_run_id = %s",
+        (status, run_id),
+    )
+    return MetricRunReport(
+        calculation_run_id=run_id,
+        status=status,
+        created=created,
+        reused=len(observations) - created,
+        skipped=tuple(skipped),
+    )
+
+
+def _insert(
+    connection: DatabaseConnection,
+    definition: _Definition,
+    run_id: UUID,
+    observation: _Observation,
+) -> bool:
+    """Insert one observation, or return ``False`` when the same inputs are already stored."""
+    stored = connection.execute(
+        "select metric_observation_id, input_set_hash, metric_value "
+        "from metrics.metric_observations where metric_definition_version_id = %s "
+        "and institution_id = %s and period_end = %s order by metric_observation_id",
+        (definition.version_id, observation.institution_id, observation.period_end),
+    ).fetchall()
+    for _, input_set_hash, value in stored:
+        if input_set_hash == observation.input_set_hash:
+            if value != observation.value:
+                raise MetricRunError(
+                    "determinism_violation",
+                    "the same definition version and inputs produced a different value",
+                )
+            return False
+    row = connection.execute(
+        "insert into metrics.metric_observations (metric_definition_version_id, "
+        "reporting_scope_id, institution_id, period_end, metric_value, comparability, "
+        "input_set_hash, calculation_run_id, predecessor_metric_observation_id) "
+        "values (%s, %s, %s, %s, %s, %s, %s, %s, %s) returning metric_observation_id",
+        (
+            definition.version_id,
+            definition.scope_id,
+            observation.institution_id,
+            observation.period_end,
+            observation.value,
+            observation.comparability,
+            observation.input_set_hash,
+            run_id,
+            stored[-1][0] if stored else None,
+        ),
+    ).fetchone()
+    assert row is not None
+    for item in observation.inputs:
+        connection.execute(
+            "insert into metrics.metric_observation_inputs "
+            "(metric_observation_id, input_role, reported_fact_id, concept_mapping_version_id) "
+            "values (%s, %s, %s, %s)",
+            (row[0], item.role, item.reported_fact_id, item.mapping_version_id),
+        )
+    return True
+
+
+def _record_failure(
+    connection: DatabaseConnection,
+    metric: MetricDefinition,
+    failure: MetricRunError,
+    *,
+    git_sha: str,
+    purpose: str,
+) -> None:
+    parameters: dict[str, object] = {
+        "metric_code": metric.code,
+        "definition_version": metric.definition_version,
+    }
+    try:
+        with connection.transaction():
+            connection.execute("set local role service_role")
+            run_id = _start_run(connection, parameters, git_sha=git_sha, purpose=purpose)
+            connection.execute(
+                "update metrics.calculation_runs set status = 'failed', "
+                "error_code = %s, error_summary = %s where calculation_run_id = %s",
+                (failure.code, str(failure), run_id),
+            )
+    except psycopg.Error:
+        # The caller still raises the original failure; an unreachable database has no audit.
+        return

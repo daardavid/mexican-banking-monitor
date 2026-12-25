@@ -119,6 +119,7 @@ def test_migration_validation_pins_cli_and_fails_fast() -> None:
     assert "tests/test_definitions_publisher.py" in integration_step["run"]
     assert "tests/test_regulatory_slice.py" in integration_step["run"]
     assert "tests/test_metric_schema.py" in integration_step["run"]
+    assert "tests/test_metric_engine.py" in integration_step["run"]
     assert integration_step.get("continue-on-error") is not True
 
     cleanup_step = named_steps["Stop local database"]

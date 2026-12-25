@@ -240,16 +240,12 @@ def seeded_env(migrated_database_url: str, tmp_path: Path) -> MetricEnv:
         )
         assert report.facts_accepted == 72
         with conn.transaction():
-            conn.execute(
-                "insert into registry.measurement_units (unit_code, dimension, currency_code, "
-                "multiplier) values ('ratio', 'dimensionless', null, 1)"
-            )
             scopes = _id_map(conn, "select scope_code, reporting_scope_id "
                              "from registry.reporting_scopes")
             concepts = _id_map(conn, "select concept_code, canonical_concept_id "
                                "from semantic.canonical_concepts")
             def_id = _fetch_uuid(conn, "insert into metrics.metric_definitions (metric_code) "
-                                 "values ('loans_to_deposits') returning metric_definition_id")
+                                 "values ('schema_test_metric') returning metric_definition_id")
             vid = _insert_version(conn, def_id, 1, scopes["individual_legal_entity"], concepts)
     canonical = _load_canonical(migrated_database_url)
     assert len(canonical) == 36

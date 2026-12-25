@@ -1003,15 +1003,14 @@ def test_exact_metric_scope_rule_rejects_mixed_input_scopes(tmp_path: Path) -> N
         load_config_bundle(config_dir)
 
 
-def test_active_metric_is_rejected_until_python_registry_exists(tmp_path: Path) -> None:
+def test_active_metric_needs_a_registered_implementation(tmp_path: Path) -> None:
     documents = _valid_documents()
     documents["metrics.yml"]["metrics"][0]["lifecycle"] = "active"
+    documents["metrics.yml"]["metrics"][0]["implementation_key"] = "not_registered"
     config_dir = tmp_path / "config"
     _write_bundle(config_dir, documents)
 
-    with pytest.raises(
-        ConfigValidationError, match="before the executable metric registry exists"
-    ):
+    with pytest.raises(ConfigValidationError, match="has no registered implementation"):
         load_config_bundle(config_dir)
 
 
