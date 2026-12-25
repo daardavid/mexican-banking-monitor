@@ -61,6 +61,13 @@ def _migrated_template() -> Iterator[tuple[str, str]]:
             connection.execute("grant usage on schema extensions to public")
             for migration in sorted(_MIGRATIONS.glob("*.sql")):
                 connection.execute(migration.read_text(encoding="utf-8").encode("utf-8"))
+        with psycopg.connect(admin_url, autocommit=True) as connection:
+            # A server process that visits every database would make a later copy fail.
+            connection.execute(
+                sql.SQL("alter database {} with allow_connections false").format(
+                    sql.Identifier(template)
+                )
+            )
         yield admin_url, template
     finally:
         _drop(admin_url, template)
