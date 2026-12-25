@@ -46,7 +46,7 @@ METRICS_TABLES = frozenset({
 METRICS_FUNCTIONS = frozenset({
     "enforce_calculation_run_lifecycle", "enforce_metric_observation_input_insert",
     "enforce_metric_observation_insert", "reject_metric_mutation",
-    "verify_metric_observation_inputs",
+    "verify_metric_definition_inputs", "verify_metric_observation_inputs",
 })
 type Connection = psycopg.Connection[tuple[object, ...]]
 
@@ -131,17 +131,19 @@ def _load_canonical(database_url: str) -> dict[tuple[str, str, date], CanonicalF
 def _insert_version(
     conn: Connection, def_id: UUID, version: int, scope_id: UUID, concepts: dict[str, UUID],
     lifecycle: str = "active", key: str | None = "loans_to_deposits", places: int = 18,
+    input_count: int = 2,
 ) -> UUID:
     vid = _fetch_uuid(
         conn, "insert into metrics.metric_definition_versions (metric_definition_id, "
         "definition_version, label, methodology_description, lifecycle, implementation_key, "
         "reporting_scope_rule, reporting_scope_id, frequency, output_unit_code, display_format, "
-        "display_decimal_places, rounding_mode, calculation_decimal_places, definition_snapshot, "
+        "display_decimal_places, rounding_mode, calculation_decimal_places, input_count, "
+        "definition_snapshot, "
         "definition_hash, git_sha) values (%s, %s, %s, 'Gross loans / deposits.', %s, %s, 'exact', "
-        "%s, 'monthly', 'ratio', 'percent', 2, 'ROUND_HALF_EVEN', %s, '{}'::jsonb, %s, %s) "
+        "%s, 'monthly', 'ratio', 'percent', 2, 'ROUND_HALF_EVEN', %s, %s, '{}'::jsonb, %s, %s) "
         "returning metric_definition_version_id",
         (def_id, version, f"Loans to deposits v{version}", lifecycle, key, scope_id, places,
-         DEF_HASH, GIT_SHA),
+         input_count, DEF_HASH, GIT_SHA),
     )
     for role, code in (("numerator", "gross_loans"), ("denominator", "traditional_deposits")):
         conn.execute(
@@ -540,6 +542,8 @@ def test_append_only_tables_reject_update_and_delete(
     "statement",
     [
         "insert into metrics.metric_definitions (metric_code) values ('blocked_metric')",
+        "insert into metrics.metric_definition_versions default values",
+        "insert into metrics.metric_definition_version_inputs default values",
         "update metrics.metric_observations set comparability = 'PROXY'",
         "delete from metrics.metric_observations",
         "update metrics.metric_observation_inputs set input_ordinal = 2",
@@ -575,7 +579,7 @@ def test_access_rls_and_schema_inventory(migrated_database_url: str) -> None:
                 "select p.proname, p.prosecdef from pg_proc as p "
                 "join pg_namespace as n on n.oid = p.pronamespace where n.nspname = 'metrics'"
             ).fetchall()
-            assert {f[0] for f in funcs} == METRICS_FUNCTIONS and len(funcs) == 5
+            assert {f[0] for f in funcs} == METRICS_FUNCTIONS and len(funcs) == 6
             assert all(f[1] is False for f in funcs)
             roles, tables = ["anon", "authenticated", "public"], list(METRICS_TABLES)
             assert conn.execute(
@@ -594,3 +598,166 @@ def test_access_rls_and_schema_inventory(migrated_database_url: str) -> None:
             with pytest.raises(errors.InsufficientPrivilege), conn.transaction():
                 conn.execute(sql.SQL("set local role {}").format(sql.Identifier(role)))
                 conn.execute("select 1 from metrics.metric_observations")
+
+
+def _add_mapping_version(env: MetricEnv, column: str, value: str) -> UUID:
+    """Store version 2 of the loans mapping with one column changed."""
+    columns = [
+        "concept_mapping_id", "canonical_concept_id", "reporting_scope_id",
+        "canonical_concept_version_id", "definition_version", "valid_from", "valid_to",
+        "transformation_key", "comparability", "lifecycle", "methodology_notes", "provenance",
+        "definition_snapshot", "definition_hash", "git_sha",
+    ]
+    statement = sql.SQL(
+        "insert into semantic.concept_mapping_versions ({}) select {} "
+        "from semantic.concept_mapping_versions where concept_mapping_version_id = %s "
+        "returning concept_mapping_version_id"
+    ).format(
+        sql.SQL(", ").join(map(sql.Identifier, columns)),
+        sql.SQL(", ").join(
+            sql.SQL("2") if name == "definition_version"
+            else sql.Literal(value) if name == column
+            else sql.Identifier(name)
+            for name in columns
+        ),
+    )
+    with psycopg.connect(env.database_url) as conn:
+        row = conn.execute(statement, (env.specs()[0].concept_mapping_version_id,)).fetchone()
+    assert row is not None and isinstance(row[0], UUID)
+    return row[0]
+
+
+@pytest.mark.parametrize(
+    ("column", "value"),
+    [
+        ("lifecycle", "draft"),
+        ("comparability", "NOT_COMPARABLE"),
+        ("transformation_key", "scale_by_thousand"),
+        ("valid_to", "2026-05-31"),
+    ],
+)
+def test_unusable_mapping_version_refused(seeded_env: MetricEnv, column: str, value: str) -> None:
+    _, _, num, den = seeded_env.specs()
+    unusable = replace(
+        num, concept_mapping_version_id=_add_mapping_version(seeded_env, column, value)
+    )
+    with pytest.raises(errors.RaiseException, match="declared input contract"):
+        _write_observation(seeded_env, inputs=(unusable, den))
+
+
+def test_fact_of_another_concept_refused(seeded_env: MetricEnv) -> None:
+    _, _, num, den = seeded_env.specs()
+    with pytest.raises(errors.RaiseException, match="declared input contract"):
+        _write_observation(
+            seeded_env, inputs=(replace(num, reported_fact_id=den.reported_fact_id), den)
+        )
+
+
+def test_fact_and_mapping_of_another_scope_refused(seeded_env: MetricEnv) -> None:
+    _, _, num, den = seeded_env.specs()
+    sofom = seeded_env.scopes["bank_with_sofom_er"]
+    with psycopg.connect(seeded_env.database_url) as conn, conn.transaction():
+        conn.execute(
+            "insert into semantic.canonical_concept_version_scopes "
+            "select canonical_concept_version_id, %s from semantic.concept_mapping_versions "
+            "where concept_mapping_version_id = %s on conflict do nothing",
+            (sofom, num.concept_mapping_version_id),
+        )
+        mapping_version = _fetch_uuid(
+            conn,
+            "with source as (select v.*, m.regulatory_concept_id "
+            "from semantic.concept_mapping_versions v join semantic.concept_mappings m "
+            "using (concept_mapping_id) where v.concept_mapping_version_id = %s), "
+            "mapping as (insert into semantic.concept_mappings (regulatory_concept_id, "
+            "reporting_scope_id, canonical_concept_id) select regulatory_concept_id, %s, "
+            "canonical_concept_id from source returning concept_mapping_id) "
+            "insert into semantic.concept_mapping_versions (concept_mapping_id, "
+            "canonical_concept_id, reporting_scope_id, canonical_concept_version_id, "
+            "definition_version, valid_from, comparability, lifecycle, methodology_notes, "
+            "provenance, definition_snapshot, definition_hash, git_sha) "
+            "select mapping.concept_mapping_id, canonical_concept_id, %s, "
+            "canonical_concept_version_id, 1, valid_from, comparability, lifecycle, "
+            "methodology_notes, provenance, definition_snapshot, definition_hash, git_sha "
+            "from source, mapping returning concept_mapping_version_id",
+            (num.concept_mapping_version_id, sofom, sofom),
+        )
+        row = conn.execute(
+            "select other.reported_fact_id from reported.reported_facts as fact "
+            "join reported.reported_facts as other using (regulatory_registration_id, "
+            "regulatory_concept_id, period_end) "
+            "where fact.reported_fact_id = %s and other.reporting_scope_id = %s",
+            (num.reported_fact_id, sofom),
+        ).fetchone()
+    assert row is not None and isinstance(row[0], int)
+    other_scope = InputSpec("numerator", 1, row[0], mapping_version)
+    with pytest.raises(errors.RaiseException, match="declared input contract"):
+        _write_observation(seeded_env, inputs=(other_scope, den))
+
+
+def test_period_must_be_a_month_end(seeded_env: MetricEnv) -> None:
+    with psycopg.connect(seeded_env.database_url) as conn:
+        run_id = _create_run(conn)
+        with pytest.raises(errors.CheckViolation) as raised:
+            conn.execute(
+                "insert into metrics.metric_observations (metric_definition_version_id, "
+                "reporting_scope_id, institution_id, period_end, metric_value, comparability, "
+                "input_set_hash, calculation_run_id) "
+                "values (%s, %s, %s, '2026-06-29', 1, 'EXACT', %s, %s)",
+                (seeded_env.metric_version_id, seeded_env.scopes["individual_legal_entity"],
+                 seeded_env.specs()[0].institution_id, DEF_HASH, run_id),
+            )
+    assert raised.value.diag.constraint_name == "metric_observations_period_is_month_end"
+
+
+def test_runtime_role_has_exactly_the_documented_privileges(migrated_database_url: str) -> None:
+    with psycopg.connect(migrated_database_url) as conn:
+        whole_table = conn.execute(
+            "select table_name, privilege_type from information_schema.table_privileges "
+            "where table_schema = 'metrics' and grantee = 'service_role'"
+        ).fetchall()
+        columns = conn.execute(
+            "select table_name, privilege_type, "
+            "array_agg(column_name::text order by column_name::text) "
+            "from information_schema.column_privileges where table_schema = 'metrics' "
+            "and grantee = 'service_role' and privilege_type <> 'SELECT' group by 1, 2"
+        ).fetchall()
+    assert set(whole_table) == {(table, "SELECT") for table in METRICS_TABLES}
+    assert {(table, kind): names for table, kind, names in columns} == {
+        ("calculation_runs", "INSERT"): ["git_sha", "knowledge_cutoff", "parameters", "purpose"],
+        ("calculation_runs", "UPDATE"): ["error_code", "error_summary", "status"],
+        ("metric_observations", "INSERT"): [
+            "calculation_run_id", "comparability", "input_set_hash", "institution_id",
+            "metric_definition_version_id", "metric_value", "period_end",
+            "predecessor_metric_observation_id", "reporting_scope_id",
+        ],
+        ("metric_observation_inputs", "INSERT"): [
+            "concept_mapping_version_id", "input_ordinal", "input_role", "metric_observation_id",
+            "reported_fact_id",
+        ],
+    }
+
+
+def test_definition_inputs_are_complete_and_closed(seeded_env: MetricEnv) -> None:
+    scope = seeded_env.scopes["individual_legal_entity"]
+    message = "exactly its declared input_count"
+    with psycopg.connect(seeded_env.database_url) as conn:
+        with pytest.raises(errors.RaiseException, match=message), conn.transaction():
+            conn.execute(
+                "insert into metrics.metric_definition_version_inputs values "
+                "(%s, 'late_role', %s, %s)",
+                (seeded_env.metric_version_id, seeded_env.concepts["net_income_ytd"], scope),
+            )
+        with pytest.raises(errors.RaiseException, match=message), conn.transaction():
+            _insert_version(
+                conn, seeded_env.metric_definition_id, 2, scope, seeded_env.concepts,
+                input_count=3,
+            )
+
+
+def test_run_cannot_finish_with_an_older_snapshot(seeded_env: MetricEnv) -> None:
+    with psycopg.connect(seeded_env.database_url) as conn:
+        with conn.transaction():
+            run_id = _create_run(conn)
+        conn.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
+        with pytest.raises(errors.RaiseException, match="read committed"), conn.transaction():
+            _finish_run(conn, run_id, "failed")

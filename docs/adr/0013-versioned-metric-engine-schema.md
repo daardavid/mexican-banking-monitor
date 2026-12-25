@@ -20,7 +20,11 @@ SHA. The label lives in the version, as it does for canonical concepts, so a ren
 
 `metrics.metric_definition_version_inputs` declares each input role with its canonical concept and
 scope. Under the `exact` rule every input must have the scope of its version. A composite foreign
-key enforces this, so a definition with mixed scopes cannot be stored.
+key enforces this, so a definition with mixed scopes cannot be stored. The version also stores its
+`input_count`, checked at commit, so an input can neither be missing nor be added later.
+
+Whether two concepts may be combined is a methodology decision of the definition. The database does
+not require all inputs to share a unit or a period kind.
 
 Only values that the YAML contract accepts today are allowed. Annualization and other scope rules
 have no column yet. A metric that needs one adds it with its own migration.
@@ -30,7 +34,8 @@ have no column yet. A metric that needs one adds it with its own migration.
 `metrics.calculation_runs` moves from `pending` to `running` to `succeeded`, `failed`, or
 `no_change`, and a finished run cannot change. `knowledge_cutoff` states what the run was allowed to
 know and cannot be in the future. The database counts the observations. A `failed` or `no_change` run
-has none, so a writer must insert all observations of a run and its final status in one transaction.
+has none, so a writer must insert all observations of a run and its final status in one transaction. A
+run finishes only in a `READ COMMITTED` transaction, because an older snapshot could miss rows.
 
 ### Observations
 
@@ -40,6 +45,7 @@ Scope is part of the version. Repeating a calculation over the same inputs finds
 - `metric_value` has the domain of `numeric(38,18)`, enforced by checks. The typed column would
   round extra digits silently, with a rule other than `ROUND_HALF_EVEN`.
 - The value cannot have more decimal places than its version declares.
+- `period_end` is the last day of a month, because `monthly` is the only frequency.
 - `comparability` is the weakest comparability among the inputs.
 - `knowledge_cutoff` is read from the run and is not copied.
 - `predecessor_metric_observation_id` is optional and stays in the same series. It records which
@@ -50,7 +56,8 @@ Scope is part of the version. Repeating a calculation over the same inputs finds
 ### Inputs
 
 Each input row names the exact reported fact and mapping version. On insert the database requires the
-declared role, and the same institution, period, scope, unit, and period kind. The mapping version
+declared role, the institution, period, and scope of the observation, and the unit and period kind of
+the declared concept. The mapping version
 must be active, cover the period, link that fact's concept to the declared canonical concept, and
 have no transformation.
 

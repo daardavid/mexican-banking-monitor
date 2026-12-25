@@ -27,6 +27,7 @@ create table metrics.metric_definition_versions (
     display_decimal_places integer not null,
     rounding_mode text not null,
     calculation_decimal_places integer not null,
+    input_count integer not null,
     definition_snapshot jsonb not null,
     definition_hash text not null,
     git_sha text not null,
@@ -73,6 +74,8 @@ create table metrics.metric_definition_versions (
         check (rounding_mode = 'ROUND_HALF_EVEN'),
     constraint metric_definition_versions_calculation_places_valid
         check (calculation_decimal_places between 0 and 18),
+    constraint metric_definition_versions_input_count_positive
+        check (input_count > 0),
     constraint metric_definition_versions_definition_snapshot_object
         check (jsonb_typeof(definition_snapshot) = 'object'),
     constraint metric_definition_versions_definition_hash_sha256
@@ -252,6 +255,38 @@ create table metrics.metric_observation_inputs (
         check (input_ordinal > 0)
 );
 
+create function metrics.verify_metric_definition_inputs()
+returns trigger
+language plpgsql
+as $$
+begin
+    if not exists (
+        select 1
+        from metrics.metric_definition_versions as definition
+        where definition.metric_definition_version_id = new.metric_definition_version_id
+            and definition.input_count = (
+                select count(*)
+                from metrics.metric_definition_version_inputs as declared
+                where declared.metric_definition_version_id
+                    = definition.metric_definition_version_id
+            )
+    ) then
+        raise exception 'metric definition version must store exactly its declared input_count';
+    end if;
+    return null;
+end;
+$$;
+
+create constraint trigger metric_definition_versions_inputs_complete
+after insert on metrics.metric_definition_versions
+deferrable initially deferred
+for each row execute function metrics.verify_metric_definition_inputs();
+
+create constraint trigger metric_definition_version_inputs_complete
+after insert on metrics.metric_definition_version_inputs
+deferrable initially deferred
+for each row execute function metrics.verify_metric_definition_inputs();
+
 create function metrics.enforce_calculation_run_lifecycle()
 returns trigger
 language plpgsql
@@ -304,6 +339,10 @@ begin
     end if;
 
     if old.status = 'running' and new.status in ('succeeded', 'failed', 'no_change') then
+        -- An older snapshot could miss observations committed while this update waited.
+        if current_setting('transaction_isolation') <> 'read committed' then
+            raise exception 'calculation run must finish in a read committed transaction';
+        end if;
         new.started_at := old.started_at;
         new.completed_at := pg_catalog.clock_timestamp();
         select count(*)
@@ -414,7 +453,7 @@ language plpgsql
 as $$
 declare
     observation metrics.metric_observations%rowtype;
-    declared_roles bigint;
+    declared_roles integer;
     stored_inputs bigint;
     stored_hash text;
     stored_comparability text;
@@ -424,10 +463,10 @@ begin
     from metrics.metric_observations as candidate
     where candidate.metric_observation_id = new.metric_observation_id;
 
-    select count(*)
+    select definition.input_count
     into declared_roles
-    from metrics.metric_definition_version_inputs as declared
-    where declared.metric_definition_version_id = observation.metric_definition_version_id;
+    from metrics.metric_definition_versions as definition
+    where definition.metric_definition_version_id = observation.metric_definition_version_id;
 
     select
         count(*),
@@ -556,7 +595,8 @@ on sequence metrics.metric_observations_metric_observation_id_seq
 from public, anon, authenticated, service_role;
 
 revoke all privileges
-on function metrics.enforce_calculation_run_lifecycle(),
+on function metrics.verify_metric_definition_inputs(),
+            metrics.enforce_calculation_run_lifecycle(),
             metrics.enforce_metric_observation_insert(),
             metrics.enforce_metric_observation_input_insert(),
             metrics.verify_metric_observation_inputs(),

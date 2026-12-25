@@ -9323,8 +9323,9 @@ with pr17_inventory_gate as (
         )
         and (
             select
-                count(*) = 5
+                count(*) = 6
                 and bool_and(function.proname in (
+                  'verify_metric_definition_inputs',
                   'enforce_calculation_run_lifecycle',
                   'enforce_metric_observation_insert',
                   'enforce_metric_observation_input_insert',
