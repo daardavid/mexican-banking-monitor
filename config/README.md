@@ -24,8 +24,8 @@ Run `uv run --no-sync mbm validate-config` from the repository root to parse eve
 with duplicate-key-safe YAML, validate strict Pydantic contracts, and validate cross-references as
 one deterministic bundle. Unsupported versions and unknown or extra fields fail closed.
 
-Empty institutions, regulatory concepts, and mappings are intentional until source evidence is
-curated. The current draft metric key is symbolic and does not claim an executable metric registry.
+Institutions, regulatory concepts, and mappings hold only curated source evidence. Regulatory concept
+codes are exact source codes and may be all digits, so quote them. The current draft metric key is symbolic and does not claim an executable metric registry.
 Validity endpoints are dates and are treated as inclusive for deterministic overlap validation.
 Unit fields are opaque measurement-unit codes for the future registry; a unit record will separately
 define its dimension, optional currency, and exact multiplier.

@@ -2,7 +2,7 @@ schema_version: 2
 
 sources:
   - code: cnbv_portfolio
-    definition_version: 1
+    definition_version: 2
     label: CNBV Portfolio Information
     regulator_code: cnbv
     country: MX
@@ -25,8 +25,8 @@ sources:
         artifact_role: institution_catalog
         artifact_format: csv
         url: https://portafolioinfdoctos.cnbv.gob.mx/Documentacion/minfo/CSV/series_historicas/BM/cat_instituciones_40.csv
-    reporting_scope_codes: [individual_legal_entity]
-    lifecycle: draft
+    reporting_scope_codes: [individual_legal_entity, bank_with_sofom_er]
+    lifecycle: active
 
   - code: cnbv_bulletin
     definition_version: 1

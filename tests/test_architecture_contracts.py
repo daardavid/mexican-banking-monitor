@@ -1300,8 +1300,10 @@ def test_pr20_phase4_target_selection_lives_only_in_the_use_case_module() -> Non
         text = path.read_text(encoding="utf-8")
         for literal in _PR20_TARGET_LITERALS:
             assert literal not in text, f"{literal} leaked into {path.name}"
+    # ADR 0012 makes these two files the editorial authority for the reviewed codes.
+    curated = {"institutions.yml", "mappings.yml"}
     for path in sorted((REPOSITORY_ROOT / "config").rglob("*")):
-        if path.is_file():
+        if path.is_file() and path.name not in curated:
             text = path.read_text(encoding="utf-8")
             for literal in _PR20_TARGET_LITERALS:
                 assert literal not in text, f"{literal} leaked into {path.name}"

@@ -16,6 +16,78 @@ cohorts:
     definition: Specialized banca multiple institution outside the primary traditional/digital split.
     lifecycle: active
 
-# Institution identities and registrations remain empty until curated source evidence exists.
-# Curated rows will require definition_version; do not invent identities here.
-institutions: []
+# Registration codes are exact CNBV institution codes from the historical series catalog. Their
+# valid_from is the first month of source evidence, not a licensing date (ADR 0012).
+institutions:
+  - code: bbva_mexico
+    definition_version: 1
+    canonical_label: BBVA México
+    country: MX
+    lifecycle: active
+    provenance: CNBV historical series institution catalog, snapshot observed 2026-10-04 (ADR 0011, ADR 0012).
+    registrations:
+      - regulator_code: cnbv
+        registration_type: cnbv_institution_code
+        registration_code: "040012"
+        source_code: cnbv_portfolio
+        valid_from: 2000-12-01
+    aliases:
+      - value: BBVA México
+        alias_type: source_label
+        source_code: cnbv_portfolio
+        valid_from: 2026-08-28
+    cohorts: []
+  - code: banorte
+    definition_version: 1
+    canonical_label: Banco Mercantil del Norte
+    country: MX
+    lifecycle: active
+    provenance: CNBV historical series institution catalog, snapshot observed 2026-10-04 (ADR 0011, ADR 0012).
+    registrations:
+      - regulator_code: cnbv
+        registration_type: cnbv_institution_code
+        registration_code: "040072"
+        source_code: cnbv_portfolio
+        valid_from: 2000-12-01
+    aliases:
+      - value: Banorte
+        alias_type: source_label
+        source_code: cnbv_portfolio
+        valid_from: 2026-08-28
+    cohorts: []
+  - code: banco_azteca
+    definition_version: 1
+    canonical_label: Banco Azteca
+    country: MX
+    lifecycle: active
+    provenance: CNBV historical series institution catalog, snapshot observed 2026-10-04 (ADR 0011, ADR 0012).
+    registrations:
+      - regulator_code: cnbv
+        registration_type: cnbv_institution_code
+        registration_code: "040127"
+        source_code: cnbv_portfolio
+        valid_from: 2002-10-01
+    aliases:
+      - value: Banco Azteca
+        alias_type: source_label
+        source_code: cnbv_portfolio
+        valid_from: 2026-08-28
+    cohorts: []
+  - code: banregio
+    definition_version: 1
+    canonical_label: Banco Regional
+    country: MX
+    lifecycle: active
+    provenance: CNBV historical series institution catalog, snapshot observed 2026-10-04 (ADR 0011, ADR 0012).
+    registrations:
+      - regulator_code: cnbv
+        registration_type: cnbv_institution_code
+        registration_code: "040058"
+        source_code: cnbv_portfolio
+        valid_from: 2000-12-01
+    aliases:
+      - value: Banregio
+        alias_type: source_label
+        source_code: cnbv_portfolio
+        valid_from: 2026-08-28
+    cohorts: []

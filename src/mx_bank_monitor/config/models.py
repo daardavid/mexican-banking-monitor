@@ -26,6 +26,10 @@ MeasurementUnitCode = Annotated[
     str,
     StringConstraints(strict=True, pattern=r"^[A-Za-z][A-Za-z0-9_]*$"),
 ]
+RegulatoryConceptCode = Annotated[
+    str,
+    StringConstraints(strict=True, pattern=r"^(?:[0-9]{1,32}|[a-z][a-z0-9]*(?:_[a-z0-9]+)*)$"),
+]
 NonEmptyText = Annotated[str, StringConstraints(strict=True, strip_whitespace=True, min_length=1)]
 PositiveVersion = Annotated[StrictInt, Field(ge=1)]
 ContractDate = Annotated[date, Strict()]
@@ -402,7 +406,7 @@ class ConceptsDocument(VersionedDocument):
 
 class RegulatoryConceptDefinition(ValidityRange):
     source_code: Identifier
-    code: Identifier
+    code: RegulatoryConceptCode
     definition_version: PositiveVersion
     label: NonEmptyText
     definition: NonEmptyText
@@ -412,7 +416,7 @@ class RegulatoryConceptDefinition(ValidityRange):
 
 class MappingDefinition(ValidityRange):
     source_code: Identifier
-    regulatory_concept_code: Identifier
+    regulatory_concept_code: RegulatoryConceptCode
     regulatory_concept_definition_version: PositiveVersion
     canonical_concept_code: Identifier
     reporting_scope_code: Identifier
