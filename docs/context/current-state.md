@@ -22,7 +22,8 @@ not a changelog and does not make the roadmap executable.
   production deployment is COMPLETE / VERIFIED. Production contains
   `semantic.canonical_observations_v1`. PR19 `feat/cnbv-release-discovery` is
   MERGED / COMPLETE. NO PRODUCTION DEPLOYMENT REQUIRED. NO DATABASE MIGRATION. PR20
-  `feat/cnbv-three-period-parser` is IMPLEMENTATION COMPLETE / REVIEWED.
+  `feat/cnbv-three-period-parser` is MERGED / COMPLETE. PR21 `feat/cnbv-regulatory-slice` is
+  IMPLEMENTED / NOT RUN IN PRODUCTION.
 
 ## Implemented now
 
@@ -130,10 +131,8 @@ not a changelog and does not make the roadmap executable.
   knowledge. Regulatory concept validity is not enforced as a subset of mapping validity. RLS is
   enabled with zero policies. `service_role` is SELECT-only. `anon`, `authenticated`, and
   `PUBLIC` have no access. No canonical definitions are seeded and no mappings are seeded.
-  Semantic effectiveness rules remain those frozen in ADR 0008. The PR21
-  definitions-publishing gate is still
-  future work: a reviewed definitions publisher must exist before PR21 inserts any real
-  definition or fact.
+  Semantic effectiveness rules remain those frozen in ADR 0008. The
+  definitions publisher that this gate required is implemented by PR21.
 - The deployed PR18 canonical observation view is MERGED / COMPLETE; production deployment
   is COMPLETE / VERIFIED. Repository migrations: 10. Production migrations: 10. Pending
   production migrations: 0. No pending production migration remains. ADR 0009 is Accepted.
@@ -205,11 +204,19 @@ not a changelog and does not make the roadmap executable.
   main-only, requires a clean tree tracking `origin/main`, rejects local/diverged history, and uses
   explicit fetch plus fast-forward.
 - Streamlit placeholder dashboard; it does not yet consume regulatory data.
-- A source-format spike document remains. Merged PR19 gives the repository CNBV source
-  discovery, secure retrieval, and structural validation on `main`. It still has no full
-  CNBV parser, concept extraction or matching, institution extraction or
-  matching, fact ingestion, real evidence persistence, definitions publisher, real reported
-  facts, metric engine, backfill, or public v1 dataset.
+- PR21 `feat/cnbv-regulatory-slice` implements ADR 0012 without a database migration:
+  - Curated YAML definitions for four banks, three CNBV concepts, three canonical mappings, and the
+    second reporting scope `bank_with_sofom_er`. `cnbv_portfolio` is `active` at version 2.
+  - `mbm publish-definitions` publishes that YAML as immutable versions in one transaction and
+    fails closed on changed, missing, or older published heads.
+  - `mbm ingest-cnbv-slice` stores the exact source files, catalogs the release, and persists the
+    72 facts of the slice with full lineage. Clean first facts are accepted by policy. Revised
+    values stay pending, and `mbm review-fact` records the human decision.
+  - Integration tests run against a disposable local PostgreSQL named by
+    `MBM_TEST_DATABASE_ADMIN_URL`; CI runs them on its ephemeral Supabase database.
+  - A local run over the full retained snapshot stored 72 facts, accepted 72, and produced 36
+    canonical observations. The repeated run ended as `no_change` with zero new facts.
+- The repository still has no real production facts, metric engine, backfill, or public v1 dataset.
 
 ## Architecture status
 
@@ -223,7 +230,8 @@ PR16 PRODUCTION DEPLOYMENT COMPLETE / VERIFIED; PR17 MERGED / COMPLETE;
 PR17 PRODUCTION DEPLOYMENT COMPLETE / VERIFIED; PR18 MERGED / COMPLETE;
 PR18 PRODUCTION DEPLOYMENT COMPLETE / VERIFIED; PR19 MERGED / COMPLETE;
 PR19 NO PRODUCTION DEPLOYMENT REQUIRED; PR19 NO DATABASE MIGRATION;
-PR20 IMPLEMENTATION COMPLETE / REVIEWED`
+PR20 MERGED / COMPLETE; PR20 NO DATABASE MIGRATION;
+PR21 IMPLEMENTED / NOT RUN IN PRODUCTION`
 
 Architecture ADRs 0003–0007 are accepted and frozen on `main`. They establish separate institution
 and registration identity, temporal/review and supersession semantics, controlled reporting scope,
@@ -232,11 +240,11 @@ and frozen on `main`. ADR 0009 is Accepted.
 ADR 0007 remains unchanged. Semantic effectiveness rules remain those frozen in ADR 0008.
 ADR 0010 is Accepted and frozen on `main`.
 ADRs 0003–0009 remain unchanged. ADR 0010 remains unchanged.
-ADR 0011 is Accepted on the PR20 feature branch `feat/cnbv-three-period-parser` and is not yet
-frozen on `main`. ADR 0011 is the durable PR20 parsing contract. This summary does not replace
-it.
+ADR 0011 is Accepted and frozen on `main`. ADR 0012 is Accepted. ADR 0011 is the durable PR20
+parsing contract. This summary does not replace it.
 
-- PR20 is IMPLEMENTATION COMPLETE / REVIEWED. Phase 1 is complete: it implements
+- PR20 is MERGED / COMPLETE through GitHub PR #34 at
+  `e22c4a1bc8e810fc57dfd54e7bee6b5aeb74a3a6`. Phase 1 is complete: it implements
   the bounded raw-DEFLATE member stream locally, including the authoritative runtime
   decompressed-byte counter and the 1 GiB cap. Phase 2 is complete, including its
   corrective commit and independent review: bounded physical-line reading, strict
@@ -260,19 +268,20 @@ it.
   drift classification, the frozen historical member name, and the reported line of
   invalid catalog UTF-8, with added contract tests. After those corrections the parser
   was run again on the full retained snapshot and reproduced the committed fixture byte
-  for byte. ADR 0011 becomes frozen on `main` when PR20 merges.
+  for byte.
 - The PR20 source spike reviewed the same snapshot as PR19 (release identity unchanged). The
   historical member has 13,964,445 data rows.
 - Source row identity is the five-field key `(sector, idconcepto, entidad, periodo.raw, saldo)`.
   The four-field key without `saldo` is not unique. No row is deduplicated, and no winner is
   chosen.
-- `saldo` codes `130` and `133` are preserved as an opaque source dimension. The meaning of
-  `saldo` is unresolved. PR20 asserts no reporting scope.
+- PR20 preserves `saldo` codes `130` and `133` as an opaque source dimension and asserts no
+  reporting scope. ADR 0012 resolves them for persistence: `130` is `individual_legal_entity` and
+  `133` is `bank_with_sofom_er`.
 - The reviewed vertical slice has 36 target combinations: 4 institutions × 3 concepts × 3
   periods. Each combination has both `saldo` codes, so the slice is 72 raw rows.
 - `PR20_FULL_ZIP_STREAM_CAP_DESIGN_RESOLVED`: the design is a raw-DEFLATE member stream with an
   authoritative runtime decompressed-byte counter and a 1 GiB (1,073,741,824-byte) cap.
-- Reporting scope, source units, and `period_end` remain unresolved and are deferred to PR21.
+- ADR 0012 also resolves source units (`MXN`, no scaling) and `period_end` (last day of the month).
 
 ## Legacy status
 
@@ -489,8 +498,9 @@ it.
   VERIFIED.
 - `PR19 feat/cnbv-release-discovery` — MERGED / COMPLETE. NO PRODUCTION DEPLOYMENT REQUIRED.
   NO DATABASE MIGRATION.
-- `PR20 feat/cnbv-three-period-parser` — IMPLEMENTATION COMPLETE / REVIEWED. NO DATABASE
-  MIGRATION.
+- `PR20 feat/cnbv-three-period-parser` — MERGED / COMPLETE. NO PRODUCTION DEPLOYMENT REQUIRED.
+  NO DATABASE MIGRATION.
+- `PR21 feat/cnbv-regulatory-slice` — IMPLEMENTED / NOT RUN IN PRODUCTION. NO DATABASE MIGRATION.
 - Regulatory Data Core v1 schema work — STARTED / PR10 AND PR11 DEPLOYED / VERIFIED; PR12 MERGED /
   COMPLETE with production Storage PROVISIONED / VERIFIED; PR13 MERGED / COMPLETE with production
   deployment COMPLETE / VERIFIED; PR14 MERGED / COMPLETE with production deployment COMPLETE /
@@ -509,25 +519,21 @@ it.
 - Before the first at-least-once writer of review decisions exists, that writer PR must either
   guarantee exactly-once transactional decision insertion or add a client-supplied
   request/idempotency key with a `UNIQUE` contract. PR15a intentionally adds no such column and
-  does not treat duplicate review events as harmless. `PR21 feat/cnbv-regulatory-slice` is the
-  first roadmap PR expected to discharge this gate.
+  does not treat duplicate review events as harmless. PR21
+  discharges this gate: a policy decision commits in the same transaction as its new fact, and a
+  human decision must name the decision it extends.
 - Sibling successor arbitration is enforced by the deployed PR16 fail-closed accepted frontier.
   Competing effective `ACCEPT` frontier members publish zero rows for that lineage. PR16 does
   not select a winner by timestamp or identifier and does not fall back to an accepted common
   ancestor.
 - Quality issues, quality blocker workflow, review queues, and automatic acceptance workflow
   remain PR24 work. `audit.quality_issues` does not exist.
-- PR21 definitions-publishing gate: before PR21 performs any real definition or fact insertion,
-  a reviewed definitions publisher must exist. The default owner is the PR21 workstream. PR17
-  does not implement that publisher. Splitting the gate into its own PR requires an explicit
-  roadmap amendment first. The roadmap is not renumbered.
-- Real CNBV publication before PR21 still requires confirmation of the `period_end`
-  convention, registration-period behavior, actual dimensional behavior, and source unit
-  behavior. PR19 does not discharge these semantic gates. PR20 does not discharge them
-  either.
-- PR21 `saldo` gate: the actual dimensional behavior includes the opaque `saldo` codes `130` and
-  `133`. Their meaning is unresolved, and neither code maps to a reporting scope. Under ADR 0006,
-  PR21 must resolve the meaning before creating facts from this source.
+- PR21 definitions-publishing gate: the publisher is implemented and tested. Production still has
+  zero published definitions.
+- The `period_end` convention, registration-period behavior, dimensional behavior, and source units
+  are decided in ADR 0012. PR19 does not discharge these semantic gates.
+- PR21 `saldo` gate: discharged by ADR 0012. That the historical series uses the CNBV R12
+  `cve_tipo_saldo` catalog remains an approved inference, not a CNBV statement about the series.
 - PR22 and PR23 metric layers must fail closed on unresolved economic-key collisions.
 - PR25 owns point-in-time semantics.
 - Current production effective/default Storage capacity remains 52,428,800 bytes (50 MiB).
@@ -537,19 +543,18 @@ it.
   PR19 makes no ArtifactStore calls.
   Before PR21 performs the first real CNBV ArtifactStore/Supabase upload, a separately
   reviewed Storage capacity and/or upload-transport solution must be completed and verified.
-- PR21 package-consistency gate: CNBV updates the required artifacts non-atomically and at
-  different times. An observed artifact-set snapshot is exact evidence of what was observed
-  and does not automatically establish publication eligibility. Before PR21 automatically
-  accepts or publishes facts from a snapshot, PR21 must define and prove package consistency
-  and publication eligibility. PR19 intentionally defines no arbitrary quiet window.
+- PR21 package-consistency gate: ADR 0012 defines package consistency and publication eligibility,
+  and PR21 enforces them before any automatic acceptance. PR19 intentionally defines no arbitrary
+  quiet window.
+- First production run: it needs the Storage solution above and an explicit authorization to publish
+  definitions and facts in the shared database.
 - `PR20_FULL_ZIP_STREAM_CAP_REQUIRED`: when PR20 performs the full decompressed read of
   `sh_datos_40.csv`, the parser must enforce a runtime decompressed-byte limit while
   streaming. It must not rely solely on `ZipInfo.file_size`. PR19 structural validation
   reads only enough bytes to verify the header and does not discharge this gate. The design
   is resolved in ADR 0011 as `PR20_FULL_ZIP_STREAM_CAP_DESIGN_RESOLVED`: the runtime counter
   is authoritative, the cap is 1 GiB, and `ZipInfo.file_size` is only an early guard. The
-  reviewed implementation and the complete PR20 test suite pass, so the runtime gate is
-  satisfied when PR20 merges.
+  reviewed implementation is merged, so the runtime gate is satisfied.
 - The roadmap phrase "June 2026 release" cannot currently be interpreted as a retrievable
   distinct monthly artifact. The current official cumulative file already extends beyond
   June 2026. Before PR21 depends on that phrase operationally, interpret the vertical slice
