@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import inspect
+from contextlib import nullcontext
+from copy import deepcopy
+from datetime import date
 from decimal import Decimal
 from fractions import Fraction
 from hashlib import sha256
 from pathlib import Path
+from uuid import UUID
 
 import psycopg
 import pytest
@@ -20,20 +24,25 @@ from test_regulatory_slice import (
     _rows,
     _scalar,
 )
+from typer.testing import CliRunner
 
-from mx_bank_monitor.config.models import MetricDefinition
+from mx_bank_monitor import cli
+from mx_bank_monitor.config.models import ConfigBundle, MetricDefinition
 from mx_bank_monitor.domain.metric_engine import (
     METRIC_IMPLEMENTATIONS,
+    MetricImplementation,
     MetricUndefinedError,
     round_half_even,
 )
 from mx_bank_monitor.ingestion.artifacts import LocalArtifactStore
 from mx_bank_monitor.persistence import metric_runs
 from mx_bank_monitor.persistence.metric_runs import MetricRunError, calculate_metric
+from mx_bank_monitor.persistence.postgres import PostgresRepository
 from mx_bank_monitor.persistence.regulatory_slice import (
     ingest_regulatory_slice,
     record_human_decision,
 )
+from mx_bank_monitor.settings import Settings
 
 # A changed implementation must come with a new metric definition version. Update both together.
 REVIEWED_IMPLEMENTATIONS = {
@@ -65,7 +74,7 @@ def test_rounding_is_exact_and_happens_once(value: Fraction, places: int, expect
 @pytest.mark.parametrize("denominator", ["0", "-1"])
 def test_loans_to_deposits_needs_positive_deposits(denominator: str) -> None:
     with pytest.raises(MetricUndefinedError, match="denominator_not_positive"):
-        METRIC_IMPLEMENTATIONS["loans_to_deposits"](
+        METRIC_IMPLEMENTATIONS["loans_to_deposits"].calculate(
             {"numerator": Decimal(1), "denominator": Decimal(denominator)}
         )
 
@@ -74,7 +83,9 @@ def test_implementation_changes_need_a_new_definition_version() -> None:
     bundle, _ = _bundle_and_source()
     current = {
         (item.code, item.definition_version): sha256(
-            inspect.getsource(METRIC_IMPLEMENTATIONS[item.implementation_key or ""]).encode()
+            inspect.getsource(
+                METRIC_IMPLEMENTATIONS[item.implementation_key or ""].calculate
+            ).encode()
         ).hexdigest()
         for item in bundle.metrics.metrics
         if item.lifecycle.value == "active"
@@ -90,6 +101,54 @@ def metric() -> MetricDefinition:
 @pytest.fixture
 def store(tmp_path: Path) -> LocalArtifactStore:
     return LocalArtifactStore(tmp_path)
+
+
+def _input(role: str, comparability: str, value: str = "1") -> metric_runs._Input:
+    return metric_runs._Input(
+        role, UUID(int=1), "one_bank", date(2026, 6, 30), 1, UUID(int=2), comparability,
+        Decimal(value),
+    )
+
+
+@pytest.mark.parametrize(
+    ("loans", "deposits", "reason"),
+    [("1", "0", "denominator_not_positive"), ("1e19", "0.01", "value_out_of_range")],
+)
+def test_value_that_cannot_be_stored_is_skipped_with_its_reason(
+    metric: MetricDefinition, loans: str, deposits: str, reason: str
+) -> None:
+    observations, skipped = metric_runs._calculate(
+        metric,
+        METRIC_IMPLEMENTATIONS["loans_to_deposits"],
+        [_input("denominator", "EXACT", deposits), _input("numerator", "EXACT", loans)],
+    )
+    assert observations == []
+    assert [item.reason for item in skipped] == [reason]
+
+
+def test_two_candidates_for_one_role_give_no_value(metric: MetricDefinition) -> None:
+    group = [_input("denominator", "EXACT"), _input("numerator", "EXACT")]
+    implementation = METRIC_IMPLEMENTATIONS["loans_to_deposits"]
+    observations, skipped = metric_runs._calculate(
+        metric, implementation, [*group, _input("numerator", "PROXY")]
+    )
+    assert observations == []
+    assert [item.reason for item in skipped] == ["ambiguous_input"]
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "expected"),
+    [("EXACT", "PROXY", "PROXY"), ("HARMONIZED", "EXACT", "HARMONIZED")],
+)
+def test_result_has_the_weakest_input_comparability(
+    metric: MetricDefinition, first: str, second: str, expected: str
+) -> None:
+    observations, _ = metric_runs._calculate(
+        metric,
+        METRIC_IMPLEMENTATIONS["loans_to_deposits"],
+        [_input("denominator", first), _input("numerator", second)],
+    )
+    assert [item.comparability for item in observations] == [expected]
 
 
 def _ingest(url: str, store: LocalArtifactStore, historical_csv: bytes | None = None) -> None:
@@ -271,7 +330,9 @@ def test_changed_implementation_is_a_determinism_error(
     _ingest(migrated_database_url, store)
     _calculate(migrated_database_url, metric)
     monkeypatch.setattr(
-        metric_runs, "METRIC_IMPLEMENTATIONS", {"loans_to_deposits": lambda _: Fraction(1)}
+        metric_runs,
+        "METRIC_IMPLEMENTATIONS",
+        {"loans_to_deposits": MetricImplementation(frozenset(), lambda _: Fraction(1))},
     )
     with pytest.raises(MetricRunError, match="different value"):
         _calculate(migrated_database_url, metric)
@@ -296,3 +357,105 @@ def test_database_failure_stores_only_a_failed_run(
     assert _rows(
         migrated_database_url, "select status, error_code from metrics.calculation_runs"
     ) == [("failed", "database_failed")]
+
+
+def test_another_mapped_scope_does_not_change_the_result(
+    migrated_database_url: str, store: LocalArtifactStore, metric: MetricDefinition
+) -> None:
+    documents = deepcopy(_bundle_and_source()[0].model_dump(exclude_unset=True))
+    sofom = "bank_with_sofom_er"
+    for concept in documents["concepts"]["concepts"]:
+        concept["reporting_scope_codes"] = (*concept["reporting_scope_codes"], sofom)
+    mappings = documents["mappings"]["mappings"]
+    documents["mappings"]["mappings"] = (
+        *mappings, *({**item, "reporting_scope_code": sofom} for item in mappings)
+    )
+    with psycopg.connect(migrated_database_url) as connection:
+        _publish(connection, ConfigBundle.model_validate(documents))
+        ingest_regulatory_slice(
+            connection, _build_outcome(_bundle_and_source()[1]), store,
+            source=_bundle_and_source()[1], git_sha=GIT_SHA,
+        )
+    assert _scalar(
+        migrated_database_url, "select count(*) from semantic.canonical_observations_v1"
+    ) == 72
+    report = _calculate(migrated_database_url, metric)
+    assert (report.created, report.skipped) == (12, ())
+
+
+def test_open_transaction_is_refused(
+    migrated_database_url: str, metric: MetricDefinition
+) -> None:
+    with psycopg.connect(migrated_database_url) as connection:
+        connection.execute("select 1")
+        with pytest.raises(MetricRunError, match="without an open transaction"):
+            calculate_metric(connection, metric, git_sha=GIT_SHA)
+
+
+@pytest.mark.parametrize("lock", ["mbm.definitions", "mbm.metric.loans_to_deposits"])
+def test_calculation_waits_for_publishers_and_other_calculations(
+    migrated_database_url: str, store: LocalArtifactStore, metric: MetricDefinition, lock: str
+) -> None:
+    _ingest(migrated_database_url, store)
+    with psycopg.connect(migrated_database_url) as other, psycopg.connect(
+        migrated_database_url, options="-c lock_timeout=200"
+    ) as connection:
+        other.execute("select pg_advisory_xact_lock(hashtextextended(%s, 0))", (lock,))
+        with pytest.raises(MetricRunError, match="SQLSTATE 55P03"):
+            calculate_metric(connection, metric, git_sha=GIT_SHA)
+
+
+@pytest.mark.parametrize("changes", [1, 10])
+def test_review_during_the_read_never_precedes_the_cutoff(
+    migrated_database_url: str,
+    store: LocalArtifactStore,
+    metric: MetricDefinition,
+    monkeypatch: pytest.MonkeyPatch,
+    changes: int,
+) -> None:
+    _ingest(migrated_database_url, store)
+    fact_id = _loans_fact(migrated_database_url)
+    clock = metric_runs._database_clock
+    reviews = 0
+
+    def review_then_clock(connection: metric_runs.DatabaseConnection) -> object:
+        nonlocal reviews
+        if reviews < changes:
+            _decide(migrated_database_url, fact_id, "ACCEPT" if reviews % 2 else "REVOKE")
+            reviews += 1
+        return clock(connection)
+
+    monkeypatch.setattr(metric_runs, "_database_clock", review_then_clock)
+    if changes == 1:
+        report = _calculate(migrated_database_url, metric)
+        assert (report.created, len(report.skipped)) == (11, 1)
+    else:
+        with pytest.raises(MetricRunError, match="kept changing"):
+            _calculate(migrated_database_url, metric)
+        assert _rows(migrated_database_url, SUMMARY) == [(0, 0, 0)]
+
+
+def test_one_failed_metric_does_not_hide_the_next(monkeypatch: pytest.MonkeyPatch) -> None:
+    bundle, _ = _bundle_and_source()
+    first = bundle.metrics.metrics[0]
+    second = first.model_copy(update={"code": "second_metric"})
+    metrics = bundle.metrics.model_copy(update={"metrics": (first, second)})
+    settings = Settings(_env_file=None, database_url="postgresql://user@localhost/none")
+    monkeypatch.setattr(cli, "get_settings", lambda: settings)
+    monkeypatch.setattr(
+        cli,
+        "_load_reviewed_bundle",
+        lambda _: (bundle.model_copy(update={"metrics": metrics}), GIT_SHA),
+    )
+    monkeypatch.setattr(PostgresRepository, "connection", lambda _: nullcontext())
+
+    def calculate(_: object, item: MetricDefinition, *, git_sha: str) -> object:
+        if item.code == first.code:
+            raise MetricRunError("database_failed", "first failure")
+        return metric_runs.MetricRunReport(UUID(int=1), "succeeded", 1, 0, ())
+
+    monkeypatch.setattr(cli, "calculate_metric", calculate)
+    result = CliRunner().invoke(cli.app, ["calculate-metrics"])
+    assert result.exit_code == 1
+    assert "first failure" in result.output
+    assert "metric second_metric succeeded" in result.output

@@ -3,11 +3,18 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from decimal import Decimal
 from fractions import Fraction
 from types import MappingProxyType
 
-type MetricImplementation = Callable[[Mapping[str, Decimal]], Fraction]
+
+@dataclass(frozen=True, slots=True)
+class MetricImplementation:
+    """A formula and the exact input roles that its metric definition must declare."""
+
+    roles: frozenset[str]
+    calculate: Callable[[Mapping[str, Decimal]], Fraction]
 
 
 class MetricUndefinedError(ValueError):
@@ -27,7 +34,11 @@ def _loans_to_deposits(inputs: Mapping[str, Decimal]) -> Fraction:
 
 # Changing the result of an implementation requires a new metric definition version.
 METRIC_IMPLEMENTATIONS: Mapping[str, MetricImplementation] = MappingProxyType(
-    {"loans_to_deposits": _loans_to_deposits}
+    {
+        "loans_to_deposits": MetricImplementation(
+            frozenset({"numerator", "denominator"}), _loans_to_deposits
+        )
+    }
 )
 
 

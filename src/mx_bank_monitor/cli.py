@@ -191,21 +191,25 @@ def calculate_metrics(config_dir: Path = Path("config")) -> None:
         item.code: item
         for item in sorted(bundle.metrics.metrics, key=lambda item: item.definition_version)
     }
-    try:
-        with PostgresRepository(database_url).connection() as connection:
-            for metric in latest.values():
-                if metric.lifecycle is not DefinitionLifecycle.ACTIVE:
-                    continue
+    failed = False
+    for metric in latest.values():
+        if metric.lifecycle is not DefinitionLifecycle.ACTIVE:
+            continue
+        try:
+            with PostgresRepository(database_url).connection() as connection:
                 report = calculate_metric(connection, metric, git_sha=git_sha)
-                typer.echo(
-                    f"metric {metric.code} {report.status}: run={report.calculation_run_id} "
-                    f"created={report.created} reused={report.reused} skipped={len(report.skipped)}"
-                )
-                for item in report.skipped:
-                    typer.echo(f"  no value for {item.institution_code} {item.period_end}: "
-                               f"{item.reason}")
-    except (DatabasePreflightError, MetricRunError) as error:
-        _fail("metric calculation failed", error)
+        except (DatabasePreflightError, MetricRunError) as error:
+            typer.echo(f"metric {metric.code} failed: {error}", err=True)
+            failed = True
+            continue
+        typer.echo(
+            f"metric {metric.code} {report.status}: run={report.calculation_run_id} "
+            f"created={report.created} reused={report.reused} skipped={len(report.skipped)}"
+        )
+        for item in report.skipped:
+            typer.echo(f"  no value for {item.institution_code} {item.period_end}: {item.reason}")
+    if failed:
+        raise typer.Exit(code=1)
 
 
 @app.command("review-fact")

@@ -1014,6 +1014,17 @@ def test_active_metric_needs_a_registered_implementation(tmp_path: Path) -> None
         load_config_bundle(config_dir)
 
 
+def test_active_metric_declares_the_roles_of_its_implementation(tmp_path: Path) -> None:
+    documents = _valid_documents()
+    documents["metrics.yml"]["metrics"][0]["lifecycle"] = "active"
+    documents["metrics.yml"]["metrics"][0]["inputs"][0]["role"] = "loans"
+    config_dir = tmp_path / "config"
+    _write_bundle(config_dir, documents)
+
+    with pytest.raises(ConfigValidationError, match="must declare exactly the input roles"):
+        load_config_bundle(config_dir)
+
+
 def test_active_mapping_transformation_is_rejected_until_python_registry_exists(
     tmp_path: Path,
 ) -> None:

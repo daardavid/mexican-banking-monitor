@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from hashlib import sha256
 from uuid import UUID
@@ -24,6 +24,8 @@ from mx_bank_monitor.persistence.definitions import canonical_json, metric_defin
 type DatabaseConnection = psycopg.Connection[tuple[object, ...]]
 
 _WEAKEST_FIRST = ("PROXY", "HARMONIZED", "EXACT")
+_VALUE_LIMIT = Decimal(10) ** 20  # The integer part of the stored numeric(38,18) domain.
+_STABLE_READ_ATTEMPTS = 3
 
 
 class MetricRunError(RuntimeError):
@@ -119,7 +121,7 @@ def calculate_metric(
                 (f"mbm.metric.{metric.code}",),
             )
             definition = _published_definition(connection, metric)
-            inputs = _load_inputs(connection, definition)
+            inputs, knowledge_cutoff = _load_stable_inputs(connection, definition)
             observations, skipped = _calculate(metric, implementation, inputs)
             return _persist(
                 connection,
@@ -127,6 +129,7 @@ def calculate_metric(
                 definition,
                 observations,
                 skipped,
+                knowledge_cutoff=knowledge_cutoff,
                 git_sha=git_sha,
                 purpose=purpose,
             )
@@ -162,6 +165,30 @@ def _published_definition(connection: DatabaseConnection, metric: MetricDefiniti
     return _Definition(version_id, scope_id)
 
 
+def _database_clock(connection: DatabaseConnection) -> datetime:
+    row = connection.execute("select clock_timestamp()").fetchone()
+    assert row is not None and isinstance(row[0], datetime)
+    return row[0]
+
+
+def _load_stable_inputs(
+    connection: DatabaseConnection, definition: _Definition
+) -> tuple[list[_Input], datetime]:
+    """Read the inputs and a cutoff at which exactly those inputs were publishable.
+
+    Reviews are not locked. Equal reads before and after the cutoff show that none changed the
+    inputs around it.
+    """
+    inputs = _load_inputs(connection, definition)
+    for _ in range(_STABLE_READ_ATTEMPTS):
+        cutoff = _database_clock(connection)
+        latest = _load_inputs(connection, definition)
+        if latest == inputs:
+            return inputs, cutoff
+        inputs = latest
+    raise MetricRunError("inputs_unstable", "the inputs kept changing while they were read")
+
+
 def _load_inputs(connection: DatabaseConnection, definition: _Definition) -> list[_Input]:
     rows = connection.execute(
         "select declared.input_role, o.institution_id, i.institution_code, o.period_end, "
@@ -193,7 +220,10 @@ def _calculate(
                 raise MetricUndefinedError("missing_input")
             if len(group) != len(declared):
                 raise MetricUndefinedError("ambiguous_input")
-            exact = implementation({item.role: item.value for item in group})
+            exact = implementation.calculate({item.role: item.value for item in group})
+            value = round_half_even(exact, metric.rounding.calculation_decimal_places)
+            if abs(value) >= _VALUE_LIMIT:
+                raise MetricUndefinedError("value_out_of_range")
         except MetricUndefinedError as error:
             skipped.append(SkippedMetric(institution_code, period_end, error.reason))
             continue
@@ -201,7 +231,7 @@ def _calculate(
             _Observation(
                 institution_id=group[0].institution_id,
                 period_end=period_end,
-                value=round_half_even(exact, metric.rounding.calculation_decimal_places),
+                value=value,
                 inputs=tuple(group),
             )
         )
@@ -209,13 +239,17 @@ def _calculate(
 
 
 def _start_run(
-    connection: DatabaseConnection, parameters: dict[str, object], *, git_sha: str, purpose: str
+    connection: DatabaseConnection,
+    parameters: dict[str, object],
+    *,
+    knowledge_cutoff: datetime,
+    git_sha: str,
+    purpose: str,
 ) -> UUID:
-    # The cutoff is taken after the inputs were read, so no input is newer than it.
     row = connection.execute(
         "insert into metrics.calculation_runs (purpose, parameters, knowledge_cutoff, git_sha) "
-        "values (%s, %s::jsonb, clock_timestamp(), %s) returning calculation_run_id",
-        (purpose, canonical_json(parameters), git_sha),
+        "values (%s, %s::jsonb, %s, %s) returning calculation_run_id",
+        (purpose, canonical_json(parameters), knowledge_cutoff, git_sha),
     ).fetchone()
     assert row is not None and isinstance(row[0], UUID)
     connection.execute(
@@ -232,6 +266,7 @@ def _persist(
     observations: Sequence[_Observation],
     skipped: Sequence[SkippedMetric],
     *,
+    knowledge_cutoff: datetime,
     git_sha: str,
     purpose: str,
 ) -> MetricRunReport:
@@ -247,7 +282,13 @@ def _persist(
             for item in skipped
         ],
     }
-    run_id = _start_run(connection, parameters, git_sha=git_sha, purpose=purpose)
+    run_id = _start_run(
+        connection,
+        parameters,
+        knowledge_cutoff=knowledge_cutoff,
+        git_sha=git_sha,
+        purpose=purpose,
+    )
     created = sum(_insert(connection, definition, run_id, item) for item in observations)
     status = "succeeded" if created else "no_change"
     connection.execute(
@@ -327,7 +368,13 @@ def _record_failure(
     try:
         with connection.transaction():
             connection.execute("set local role service_role")
-            run_id = _start_run(connection, parameters, git_sha=git_sha, purpose=purpose)
+            run_id = _start_run(
+                connection,
+                parameters,
+                knowledge_cutoff=_database_clock(connection),
+                git_sha=git_sha,
+                purpose=purpose,
+            )
             connection.execute(
                 "update metrics.calculation_runs set status = 'failed', "
                 "error_code = %s, error_summary = %s where calculation_run_id = %s",

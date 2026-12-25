@@ -48,8 +48,8 @@ Scope is part of the version. Repeating a calculation over the same inputs finds
 - `period_end` is the last day of a month, because `monthly` is the only frequency.
 - `comparability` is the weakest comparability among the inputs.
 - `knowledge_cutoff` is read from the run and is not copied.
-- `predecessor_metric_observation_id` is optional and stays in the same series. It records which
-  value a new calculation replaced. It does not decide which observation is current: if a revision
+- `predecessor_metric_observation_id` is optional and stays in the same series. It names the
+  observation stored just before the new one. It does not decide which observation is current: if a revision
   is accepted and later revoked, the earlier observation is valid again and is reused. The serving
   layer decides currency from the inputs.
 

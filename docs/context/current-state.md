@@ -229,7 +229,8 @@ not a changelog and does not make the roadmap executable.
   - `mbm calculate-metrics` calculates it from the current publishable facts, rounds once with exact
     arithmetic, and stores each value with its two source facts in one audited run.
   - A missing or ambiguous input, or deposits that are not positive, produces no value. The run
-    records the reason.
+    records the reason. A bank and month without any input is not reported: expected coverage is
+    PR24 work.
 - The repository still has no real production facts, production metric calculation, backfill, or public v1
   dataset.
 
