@@ -313,8 +313,19 @@ with expected_relations (schema_name, relation_name, expected_kind) as (
             where semantic_namespace.nspname = 'semantic'
               and semantic_relation.relkind in ('r', 'p', 'v', 'm', 'S', 'f')
         )
-        and not exists (
-            select 1
+        and (
+            select
+                count(*) = 7
+                and count(*) filter (where metrics_relation.relkind = 'r') = 6
+                and bool_and(metrics_relation.relname in (
+                  'metric_definitions',
+                  'metric_definition_versions',
+                  'metric_definition_version_inputs',
+                  'calculation_runs',
+                  'metric_observations',
+                  'metric_observation_inputs',
+                  'metric_observations_metric_observation_id_seq'
+                ))
             from pg_catalog.pg_class metrics_relation
             join pg_catalog.pg_namespace metrics_namespace
               on metrics_namespace.oid = metrics_relation.relnamespace
@@ -326,7 +337,7 @@ with expected_relations (schema_name, relation_name, expected_kind) as (
             from pg_catalog.pg_proc semantic_function
             join pg_catalog.pg_namespace semantic_function_namespace
               on semantic_function_namespace.oid = semantic_function.pronamespace
-            where semantic_function_namespace.nspname in ('semantic', 'metrics')
+            where semantic_function_namespace.nspname = 'semantic'
         )
         and pg_catalog.to_regclass('semantic.canonical_observations_v1') is not null
         and (
@@ -777,8 +788,19 @@ with evidence_columns_gate as (
             where semantic_namespace.nspname = 'semantic'
               and semantic_relation.relkind in ('r', 'p', 'v', 'm', 'S', 'f')
         )
-        and not exists (
-            select 1
+        and (
+            select
+                count(*) = 7
+                and count(*) filter (where metrics_relation.relkind = 'r') = 6
+                and bool_and(metrics_relation.relname in (
+                  'metric_definitions',
+                  'metric_definition_versions',
+                  'metric_definition_version_inputs',
+                  'calculation_runs',
+                  'metric_observations',
+                  'metric_observation_inputs',
+                  'metric_observations_metric_observation_id_seq'
+                ))
             from pg_catalog.pg_class metrics_relation
             join pg_catalog.pg_namespace metrics_namespace
               on metrics_namespace.oid = metrics_relation.relnamespace
@@ -790,7 +812,7 @@ with evidence_columns_gate as (
             from pg_catalog.pg_proc semantic_function
             join pg_catalog.pg_namespace semantic_function_namespace
               on semantic_function_namespace.oid = semantic_function.pronamespace
-            where semantic_function_namespace.nspname in ('semantic', 'metrics')
+            where semantic_function_namespace.nspname = 'semantic'
         )
         and pg_catalog.to_regclass('semantic.canonical_observations_v1') is not null
         and (
@@ -2802,7 +2824,7 @@ with pr14_extension_gate as (
         and pg_catalog.to_regclass('semantic.concept_mappings') is not null
         and pg_catalog.to_regclass('semantic.concept_mapping_versions') is not null
         and pg_catalog.to_regclass('semantic.canonical_observations_v1') is not null
-        and pg_catalog.to_regclass('metrics.metric_definitions') is null
+        and pg_catalog.to_regclass('metrics.metric_definitions') is not null
         and pg_catalog.to_regclass('serving.current_publishable_facts') is not null
         and pg_catalog.to_regclass('audit.quality_issues') is null
         and pg_catalog.to_regclass('audit.review_decisions') is not null
@@ -3847,7 +3869,7 @@ with pr15_columns_gate as (
         and pg_catalog.to_regclass('semantic.concept_mappings') is not null
         and pg_catalog.to_regclass('semantic.concept_mapping_versions') is not null
         and pg_catalog.to_regclass('semantic.canonical_observations_v1') is not null
-        and pg_catalog.to_regclass('metrics.metric_definitions') is null
+        and pg_catalog.to_regclass('metrics.metric_definitions') is not null
         and pg_catalog.to_regclass('public.regulatory_bank_metrics_v1') is null as valid
 )
 select
@@ -4294,14 +4316,14 @@ with pr15a_columns_gate as (
         and pg_catalog.to_regclass('semantic.concept_mappings') is not null
         and pg_catalog.to_regclass('semantic.concept_mapping_versions') is not null
         and pg_catalog.to_regclass('semantic.canonical_observations_v1') is not null
-        and pg_catalog.to_regclass('metrics.metric_definitions') is null
+        and pg_catalog.to_regclass('metrics.metric_definitions') is not null
         and pg_catalog.to_regclass('public.regulatory_bank_metrics_v1') is null
         and not exists (
             select 1
             from pg_catalog.pg_proc function
             join pg_catalog.pg_namespace namespace
               on namespace.oid = function.pronamespace
-            where namespace.nspname in ('semantic', 'metrics')
+            where namespace.nspname = 'semantic'
         )
         and (
             select count(*) = 2
@@ -7716,8 +7738,19 @@ with pr16_relation_gate as (
             where semantic_namespace.nspname = 'semantic'
               and semantic_relation.relkind in ('r', 'p', 'v', 'm', 'S', 'f')
         )
-        and not exists (
-            select 1
+        and (
+            select
+                count(*) = 7
+                and count(*) filter (where metrics_relation.relkind = 'r') = 6
+                and bool_and(metrics_relation.relname in (
+                  'metric_definitions',
+                  'metric_definition_versions',
+                  'metric_definition_version_inputs',
+                  'calculation_runs',
+                  'metric_observations',
+                  'metric_observation_inputs',
+                  'metric_observations_metric_observation_id_seq'
+                ))
             from pg_catalog.pg_class metrics_relation
             join pg_catalog.pg_namespace metrics_namespace
               on metrics_namespace.oid = metrics_relation.relnamespace
@@ -7729,7 +7762,7 @@ with pr16_relation_gate as (
             from pg_catalog.pg_proc function
             join pg_catalog.pg_namespace namespace
               on namespace.oid = function.pronamespace
-            where namespace.nspname in ('semantic', 'metrics')
+            where namespace.nspname = 'semantic'
         )
         and pg_catalog.to_regclass('audit.quality_issues') is null
         and pg_catalog.to_regclass('semantic.canonical_concepts') is not null
@@ -7738,8 +7771,8 @@ with pr16_relation_gate as (
         and pg_catalog.to_regclass('semantic.concept_mappings') is not null
         and pg_catalog.to_regclass('semantic.concept_mapping_versions') is not null
         and pg_catalog.to_regclass('semantic.canonical_observations_v1') is not null
-        and pg_catalog.to_regclass('metrics.metric_definitions') is null
-        and pg_catalog.to_regclass('metrics.metric_observations') is null
+        and pg_catalog.to_regclass('metrics.metric_definitions') is not null
+        and pg_catalog.to_regclass('metrics.metric_observations') is not null
         and pg_catalog.to_regclass('public.regulatory_bank_metrics_v1') is null
         and not exists (
             select 1
@@ -9269,16 +9302,36 @@ with pr17_inventory_gate as (
         and pg_catalog.to_regclass('audit.quality_issues') is null
         and pg_catalog.to_regclass('semantic.canonical_observations_v1') is not null
         and pg_catalog.to_regclass('public.regulatory_bank_metrics_v1') is null
-        and not exists (
-            select 1
+        and (
+            select
+                count(*) = 7
+                and count(*) filter (where relation.relkind = 'r') = 6
+                and bool_and(relation.relname in (
+                  'metric_definitions',
+                  'metric_definition_versions',
+                  'metric_definition_version_inputs',
+                  'calculation_runs',
+                  'metric_observations',
+                  'metric_observation_inputs',
+                  'metric_observations_metric_observation_id_seq'
+                ))
             from pg_catalog.pg_class relation
             join pg_catalog.pg_namespace namespace
               on namespace.oid = relation.relnamespace
             where namespace.nspname = 'metrics'
               and relation.relkind in ('r', 'p', 'v', 'm', 'S', 'f')
         )
-        and not exists (
-            select 1
+        and (
+            select
+                count(*) = 6
+                and bool_and(function.proname in (
+                  'verify_metric_definition_inputs',
+                  'enforce_calculation_run_lifecycle',
+                  'enforce_metric_observation_insert',
+                  'enforce_metric_observation_input_insert',
+                  'verify_metric_observation_inputs',
+                  'reject_metric_mutation'
+                ))
             from pg_catalog.pg_proc function
             join pg_catalog.pg_namespace namespace
               on namespace.oid = function.pronamespace

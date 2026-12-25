@@ -118,6 +118,7 @@ def test_migration_validation_pins_cli_and_fails_fast() -> None:
     assert "host=127.0.0.1" in integration_step["env"]["MBM_TEST_DATABASE_ADMIN_URL"]
     assert "tests/test_definitions_publisher.py" in integration_step["run"]
     assert "tests/test_regulatory_slice.py" in integration_step["run"]
+    assert "tests/test_metric_schema.py" in integration_step["run"]
     assert integration_step.get("continue-on-error") is not True
 
     cleanup_step = named_steps["Stop local database"]
@@ -505,9 +506,9 @@ def test_pr17_repository_configuration_records_mapping_schema() -> None:
     migrations = sorted((REPOSITORY_ROOT / "supabase" / "migrations").glob("*.sql"))
 
     assert "- Status: Accepted" in adr
-    assert len(migrations) == 10
-    assert migrations[-1].name == "20261002140000_canonical_observation_view.sql"
-    assert migrations[-2].name == "20260926093000_semantic_mapping_schema.sql"
+    assert len(migrations) == 11
+    assert migrations[-2].name == "20261002140000_canonical_observation_view.sql"
+    assert migrations[-3].name == "20260926093000_semantic_mapping_schema.sql"
     for required_token in (
         "pr17_inventory_gate",
         "pr17_columns_gate",
@@ -537,8 +538,8 @@ def test_pr18_repository_configuration_records_canonical_observation_view() -> N
     migrations = sorted((REPOSITORY_ROOT / "supabase" / "migrations").glob("*.sql"))
 
     assert "- Status: Accepted" in adr
-    assert len(migrations) == 10
-    assert migrations[-1].name == "20261002140000_canonical_observation_view.sql"
+    assert len(migrations) == 11
+    assert migrations[-2].name == "20261002140000_canonical_observation_view.sql"
     for required_token in (
         "PR18 B1",
         "PR18 ML2",

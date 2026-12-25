@@ -23,7 +23,8 @@ not a changelog and does not make the roadmap executable.
   `semantic.canonical_observations_v1`. PR19 `feat/cnbv-release-discovery` is
   MERGED / COMPLETE. NO PRODUCTION DEPLOYMENT REQUIRED. NO DATABASE MIGRATION. PR20
   `feat/cnbv-three-period-parser` is MERGED / COMPLETE. PR21 `feat/cnbv-regulatory-slice` is
-  IMPLEMENTED / NOT RUN IN PRODUCTION.
+  MERGED / NOT RUN IN PRODUCTION. PR22 `feat/versioned-metric-engine-schema` is IMPLEMENTED /
+  NOT DEPLOYED.
 
 ## Implemented now
 
@@ -134,8 +135,8 @@ not a changelog and does not make the roadmap executable.
   Semantic effectiveness rules remain those frozen in ADR 0008. The
   definitions publisher that this gate required is implemented by PR21.
 - The deployed PR18 canonical observation view is MERGED / COMPLETE; production deployment
-  is COMPLETE / VERIFIED. Repository migrations: 10. Production migrations: 10. Pending
-  production migrations: 0. No pending production migration remains. ADR 0009 is Accepted.
+  is COMPLETE / VERIFIED. Repository migrations: 11. Production migrations: 10.
+  Pending production migrations: 1. The pending migration belongs to PR22. ADR 0009 is Accepted.
   Production contains one private ordinary
   `security_invoker` view, `semantic.canonical_observations_v1`, with exactly 21 columns.
   The sole fact input is `serving.current_publishable_facts`. `institution_id` comes from
@@ -216,7 +217,15 @@ not a changelog and does not make the roadmap executable.
     `MBM_TEST_DATABASE_ADMIN_URL`; CI runs them on its ephemeral Supabase database.
   - A local run over the full retained snapshot stored 72 facts, accepted 72, and produced 36
     canonical observations. The repeated run ended as `no_change` with zero new facts.
-- The repository still has no real production facts, metric engine, backfill, or public v1 dataset.
+- PR22 `feat/versioned-metric-engine-schema` implements ADR 0013 with one migration,
+  `20261225210000_versioned_metric_engine_schema.sql`:
+  - Six private tables in `metrics`: definitions, versions, declared inputs, calculation runs,
+    observations, and observation inputs.
+  - The database itself refuses mixed scopes, inputs outside the declared contract, incomplete
+    inputs, false input hashes, and values outside the exact decimal domain.
+  - No metric is published or calculated yet. PR23 adds the first one.
+- The repository still has no real production facts, metric calculation, backfill, or public v1
+  dataset.
 
 ## Architecture status
 
@@ -231,7 +240,7 @@ PR17 PRODUCTION DEPLOYMENT COMPLETE / VERIFIED; PR18 MERGED / COMPLETE;
 PR18 PRODUCTION DEPLOYMENT COMPLETE / VERIFIED; PR19 MERGED / COMPLETE;
 PR19 NO PRODUCTION DEPLOYMENT REQUIRED; PR19 NO DATABASE MIGRATION;
 PR20 MERGED / COMPLETE; PR20 NO DATABASE MIGRATION;
-PR21 IMPLEMENTED / NOT RUN IN PRODUCTION`
+PR21 MERGED / NOT RUN IN PRODUCTION; PR22 IMPLEMENTED / NOT DEPLOYED`
 
 Architecture ADRs 0003–0007 are accepted and frozen on `main`. They establish separate institution
 and registration identity, temporal/review and supersession semantics, controlled reporting scope,
@@ -240,7 +249,8 @@ and frozen on `main`. ADR 0009 is Accepted.
 ADR 0007 remains unchanged. Semantic effectiveness rules remain those frozen in ADR 0008.
 ADR 0010 is Accepted and frozen on `main`.
 ADRs 0003–0009 remain unchanged. ADR 0010 remains unchanged.
-ADR 0011 is Accepted and frozen on `main`. ADR 0012 is Accepted. ADR 0011 is the durable PR20
+ADR 0011 is Accepted and frozen on `main`. ADR 0012 is Accepted. ADR 0013 is
+Accepted. ADR 0011 is the durable PR20
 parsing contract. This summary does not replace it.
 
 - PR20 is MERGED / COMPLETE through GitHub PR #34 at
@@ -288,13 +298,13 @@ parsing contract. This summary does not replace it.
 - Schemas `core`, `ops`, and `analytics` are legacy and frozen for the v1 transition.
 - `public.bank_metrics` is an existing legacy derived surface.
 - The legacy initial migration remains immutable.
-- The repository contains exactly ten migrations. They define the seven v1 responsibility
+- The repository contains exactly eleven migrations. They define the seven v1 responsibility
   schemas, the three deployed PR10 registry primitives, the five deployed PR11 evidence catalog
   relations, the deployed PR13 audit ingestion lifecycle, the deployed PR14 institution
   identity/taxonomy schema, the deployed PR15 reported-fact schema, the deployed PR15a
   review-decision schema, and the deployed PR16 fact current/as-of query surfaces,
   and the deployed PR17 semantic mapping schema, and the deployed PR18 canonical observation
-  view. Production has exactly ten migrations. No pending production migration remains.
+  view, and the pending PR22 metric engine schema. Production has exactly ten migrations. The pending migration belongs to PR22.
   Production contains `semantic.canonical_observations_v1`. Production contains the five empty
   PR17 semantic tables. No v1 public contract exists, and there is no dual-write.
 - `public.regulatory_bank_metrics_v1` remains absent.
@@ -317,8 +327,9 @@ parsing contract. This summary does not replace it.
   - `20260922120000 / fact_current_as_of_queries`
   - `20260926093000 / semantic_mapping_schema`
   - `20261002140000 / canonical_observation_view`
-- This repository snapshot contains exactly ten migrations and production has exactly ten
-  migrations. Pending production migrations: 0. No pending production migration remains.
+- This repository snapshot contains exactly eleven migrations and production has exactly ten
+  migrations. Pending production migrations: 1. The pending migration is
+  `20261225210000_versioned_metric_engine_schema.sql`.
   Production contains `semantic.canonical_observations_v1`. Production state remains
   unchanged from PR18: zero real CNBV artifacts, zero evidence rows, zero reported facts,
   zero review decisions, and zero canonical observations. PR19 required no database
@@ -439,8 +450,8 @@ parsing contract. This summary does not replace it.
   remain present.
 - GitHub PR #32 merged PR19 at `e5d828abc3ad7204f6c5198aa4b6f258795ed4ca`. Post-merge main
   CI run `37190054915` passed. PR19 required no database migration and no production
-  deployment. Repository migrations: 10. Production migrations: 10. Pending production
-  migrations: 0. Production state remains unchanged from PR18.
+  deployment. Repository migrations: 11. Production migrations: 10.
+  Pending production migrations: 1. Production state remains unchanged from PR18.
 - The Vault-free production deployment hotfix is complete on `main`.
 - PR10 v1 responsibility schemas, measurement units, and reporting scopes are merged, deployed,
   and verified in production.
@@ -500,7 +511,10 @@ parsing contract. This summary does not replace it.
   NO DATABASE MIGRATION.
 - `PR20 feat/cnbv-three-period-parser` — MERGED / COMPLETE. NO PRODUCTION DEPLOYMENT REQUIRED.
   NO DATABASE MIGRATION.
-- `PR21 feat/cnbv-regulatory-slice` — IMPLEMENTED / NOT RUN IN PRODUCTION. NO DATABASE MIGRATION.
+- `PR21 feat/cnbv-regulatory-slice` — MERGED / NOT RUN IN PRODUCTION. NO DATABASE MIGRATION.
+  GitHub PR #35 merged it at `c48d9f88a998c7c77321bba11b15b6e54bfb2c49`.
+- `PR22 feat/versioned-metric-engine-schema` — IMPLEMENTED / NOT DEPLOYED. ONE DATABASE MIGRATION.
+  The next schema PR waits until this one is merged, deployed, and verified.
 - Regulatory Data Core v1 schema work — STARTED / PR10 AND PR11 DEPLOYED / VERIFIED; PR12 MERGED /
   COMPLETE with production Storage PROVISIONED / VERIFIED; PR13 MERGED / COMPLETE with production
   deployment COMPLETE / VERIFIED; PR14 MERGED / COMPLETE with production deployment COMPLETE /
