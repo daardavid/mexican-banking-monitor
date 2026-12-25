@@ -17,6 +17,7 @@ from pydantic import BaseModel
 from mx_bank_monitor.config.models import (
     ConfigBundle,
     InstitutionDefinition,
+    MetricDefinition,
     SourceDefinition,
     normalize_institution_alias,
 )
@@ -25,7 +26,10 @@ type DatabaseConnection = psycopg.Connection[tuple[object, ...]]
 
 # Reviewed constants: the YAML names these codes but does not define them.
 _REGULATOR: Final = ("cnbv", "Comisión Nacional Bancaria y de Valores", "MX")
-_UNIT: Final = ("MXN", "currency", "MXN", Decimal(1))
+_UNITS: Final = (
+    ("MXN", "currency", "MXN", Decimal(1)),
+    ("ratio", "dimensionless", None, Decimal(1)),
+)
 
 
 class DefinitionPublishError(RuntimeError):
@@ -159,20 +163,23 @@ def _publish_constants(publisher: _Publisher) -> UUID:
         (code,),
         (name, country),
     )
-    unit = publisher.one(
-        "select unit_code, dimension, currency_code, multiplier "
-        "from registry.measurement_units where unit_code = %s",
-        (_UNIT[0],),
-    )
-    if unit is None:
-        publisher.rows(
-            "insert into registry.measurement_units "
-            "(unit_code, dimension, currency_code, multiplier) "
-            "values (%s, %s, %s, %s) returning unit_code",
-            _UNIT,
+    for expected in _UNITS:
+        unit = publisher.one(
+            "select unit_code, dimension, currency_code, multiplier "
+            "from registry.measurement_units where unit_code = %s",
+            expected[:1],
         )
-    elif unit != _UNIT:
-        raise DefinitionPublishError(f"unit {_UNIT[0]} is published with different attributes")
+        if unit is None:
+            publisher.rows(
+                "insert into registry.measurement_units "
+                "(unit_code, dimension, currency_code, multiplier) "
+                "values (%s, %s, %s, %s) returning unit_code",
+                expected,
+            )
+        elif unit != expected:
+            raise DefinitionPublishError(
+                f"unit {expected[0]} is published with different attributes"
+            )
     return regulator_id
 
 
@@ -612,6 +619,88 @@ def _publish_mappings(
         )
 
 
+def _publish_metrics(
+    publisher: _Publisher,
+    bundle: ConfigBundle,
+    scopes: Mapping[str, UUID],
+    canonical: Mapping[str, tuple[UUID, UUID, int]],
+) -> None:
+    current: dict[object, int] = {}
+    for item in bundle.metrics.metrics:
+        current[item.code] = max(current.get(item.code, 0), item.definition_version)
+    _require_current(
+        "metric",
+        publisher.rows(
+            "select d.metric_code, max(v.definition_version) from metrics.metric_definitions d "
+            "join metrics.metric_definition_versions v using (metric_definition_id) group by 1"
+        ),
+        current,
+    )
+    for metric in sorted(bundle.metrics.metrics, key=lambda item: item.definition_version):
+        label = f"metric {metric.code}"
+        metric_id = publisher.identity(
+            label,
+            "select metric_definition_id from metrics.metric_definitions where metric_code = %s",
+            "insert into metrics.metric_definitions (metric_code) values (%s) "
+            "returning metric_definition_id",
+            (metric.code,),
+        )
+        # The YAML contract guarantees one shared scope under the only rule, `exact`.
+        scope_id = scopes[metric.inputs[0].reporting_scope_code]
+        version_id, inserted = publisher.version(
+            label,
+            metric.definition_version,
+            _snapshot(metric),
+            publisher.rows(
+                "select definition_version, definition_hash, metric_definition_version_id "
+                "from metrics.metric_definition_versions where metric_definition_id = %s",
+                (metric_id,),
+            ),
+            "insert into metrics.metric_definition_versions "
+            "(metric_definition_id, label, methodology_description, lifecycle, "
+            "implementation_key, reporting_scope_rule, reporting_scope_id, frequency, "
+            "output_unit_code, display_format, display_decimal_places, rounding_mode, "
+            "calculation_decimal_places, input_count, "
+            "definition_version, definition_snapshot, definition_hash, git_sha) "
+            "values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+            "returning metric_definition_version_id",
+            (
+                metric_id,
+                metric.label,
+                metric.methodology_description,
+                metric.lifecycle.value,
+                metric.implementation_key,
+                metric.reporting_scope_rule.value,
+                scope_id,
+                metric.frequency.value,
+                metric.output.unit_code,
+                metric.output.display_format.value,
+                metric.output.display_decimal_places,
+                metric.rounding.mode.value,
+                metric.rounding.calculation_decimal_places,
+                len(metric.inputs),
+            ),
+        )
+        if inserted:
+            for declared in metric.inputs:
+                publisher.rows(
+                    "insert into metrics.metric_definition_version_inputs "
+                    "(metric_definition_version_id, input_role, canonical_concept_id, "
+                    "reporting_scope_id) values (%s, %s, %s, %s) returning input_role",
+                    (
+                        version_id,
+                        declared.role,
+                        canonical[declared.canonical_concept_code][0],
+                        scope_id,
+                    ),
+                )
+
+
+def metric_definition_hash(metric: MetricDefinition) -> str:
+    """Return the hash that publishing this metric definition stores."""
+    return definition_hash(_snapshot(metric))
+
+
 def source_config_hash(source: SourceDefinition) -> str:
     """Return the hash that publishing this source definition stores."""
     return definition_hash(_snapshot(source))
@@ -620,10 +709,7 @@ def source_config_hash(source: SourceDefinition) -> str:
 def publish_definitions(
     connection: DatabaseConnection, bundle: ConfigBundle, *, git_sha: str
 ) -> PublishReport:
-    """Publish every reviewed definition in one transaction, or publish nothing.
-
-    Metric definitions are not published here: their schema does not exist yet.
-    """
+    """Publish every reviewed definition in one transaction, or publish nothing."""
     if connection.info.transaction_status != pq.TransactionStatus.IDLE:
         raise DefinitionPublishError("publishing needs a connection without an open transaction")
     publisher = _Publisher(connection, git_sha)
@@ -639,6 +725,7 @@ def publish_definitions(
             regulatory = _publish_regulatory_concepts(publisher, bundle, sources, scopes)
             canonical = _publish_canonical_concepts(publisher, bundle, scopes)
             _publish_mappings(publisher, bundle, scopes, regulatory, canonical)
+            _publish_metrics(publisher, bundle, scopes, canonical)
     except psycopg.Error as error:
         raise DefinitionPublishError(
             "the database rejected the definitions; nothing was published "

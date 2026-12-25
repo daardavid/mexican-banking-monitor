@@ -872,9 +872,10 @@ def test_pr22_state_and_adr_0013_are_recorded() -> None:
     adr = _flattened(_contract(13))
 
     for statement in (
-        "`PR22 feat/versioned-metric-engine-schema` — IMPLEMENTED / NOT DEPLOYED.",
+        "`PR22 feat/versioned-metric-engine-schema` — MERGED / NOT DEPLOYED.",
+        "`PR23 feat/metric-loans-to-deposits` — IMPLEMENTED / NOT RUN IN PRODUCTION.",
         "`20261225210000_versioned_metric_engine_schema.sql`",
-        "The next schema PR waits until this one is merged, deployed, and verified.",
+        "The next schema PR waits until this one is deployed and verified.",
     ):
         assert statement in current_state
     for statement in (

@@ -13,7 +13,7 @@ from pydantic import SecretStr
 
 from mx_bank_monitor import __version__
 from mx_bank_monitor.config import ConfigValidationError, load_config_bundle
-from mx_bank_monitor.config.models import ConfigBundle
+from mx_bank_monitor.config.models import ConfigBundle, DefinitionLifecycle
 from mx_bank_monitor.ingestion.artifacts import (
     ArtifactStore,
     LocalArtifactStore,
@@ -22,6 +22,7 @@ from mx_bank_monitor.ingestion.artifacts import (
 from mx_bank_monitor.ingestion.cnbv_portfolio import CnbvPortfolioAdapter, cnbv_ssl_context
 from mx_bank_monitor.ingestion.http import HttpArtifactClient
 from mx_bank_monitor.persistence.definitions import DefinitionPublishError, publish_definitions
+from mx_bank_monitor.persistence.metric_runs import MetricRunError, calculate_metric
 from mx_bank_monitor.persistence.postgres import DatabasePreflightError, PostgresRepository
 from mx_bank_monitor.persistence.regulatory_slice import (
     RegulatorySliceError,
@@ -179,6 +180,36 @@ def ingest_cnbv_slice(
         f"accepted={report.facts_accepted} pending={report.facts_pending} "
         f"unchanged={report.facts_unchanged}"
     )
+
+
+@app.command("calculate-metrics")
+def calculate_metrics(config_dir: Path = Path("config")) -> None:
+    """Calculate every active metric from the current publishable facts."""
+    database_url = _require_database(get_settings())
+    bundle, git_sha = _load_reviewed_bundle(config_dir)
+    latest = {
+        item.code: item
+        for item in sorted(bundle.metrics.metrics, key=lambda item: item.definition_version)
+    }
+    failed = False
+    for metric in latest.values():
+        if metric.lifecycle is not DefinitionLifecycle.ACTIVE:
+            continue
+        try:
+            with PostgresRepository(database_url).connection() as connection:
+                report = calculate_metric(connection, metric, git_sha=git_sha)
+        except (DatabasePreflightError, MetricRunError) as error:
+            typer.echo(f"metric {metric.code} failed: {error}", err=True)
+            failed = True
+            continue
+        typer.echo(
+            f"metric {metric.code} {report.status}: run={report.calculation_run_id} "
+            f"created={report.created} reused={report.reused} skipped={len(report.skipped)}"
+        )
+        for item in report.skipped:
+            typer.echo(f"  no value for {item.institution_code} {item.period_end}: {item.reason}")
+    if failed:
+        raise typer.Exit(code=1)
 
 
 @app.command("review-fact")
