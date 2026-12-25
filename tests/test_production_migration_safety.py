@@ -37,6 +37,7 @@ PR16_MIGRATION_NAME = "20260922120000_fact_current_as_of_queries.sql"
 PR17_MIGRATION_NAME = "20260926093000_semantic_mapping_schema.sql"
 PR18_MIGRATION_NAME = "20261002140000_canonical_observation_view.sql"
 PR18_MIGRATION_SHA256 = "fbcaecdcf941461d6d5834199dddfb7831403dcc0ea664ae640a3c7ecd004fed"
+PR22_MIGRATION_NAME = "20261225210000_versioned_metric_engine_schema.sql"
 HistoryRow = MIGRATION_SAFETY.HistoryRow
 Migration = MIGRATION_SAFETY.Migration
 MigrationValidationError = MIGRATION_SAFETY.MigrationValidationError
@@ -109,8 +110,11 @@ def test_repository_migrations_are_valid_and_legacy_is_immutable() -> None:
         PR16_MIGRATION_NAME,
         PR17_MIGRATION_NAME,
         PR18_MIGRATION_NAME,
+        PR22_MIGRATION_NAME,
     ]
-    assert len(migrations) == 10
+    pr22_text = migrations[10].path.read_text(encoding="utf-8")
+    assert "create table metrics.metric_observations" in pr22_text
+    assert forbidden_operations(pr22_text) == []
     assert hashlib.sha256(pr18_content).hexdigest() == PR18_MIGRATION_SHA256
     assert legacy_sha256(content) == LEGACY_MIGRATION_SHA256
     assert legacy_sha256(content.replace(b"\n", b"\r\n")) == LEGACY_MIGRATION_SHA256
@@ -148,7 +152,8 @@ def test_migration_smoke_fails_closed_and_allows_only_approved_audit_relations()
         assert "do $$" in failure_branch
         assert "raise exception" in failure_branch
 
-    assert "where namespace.nspname in ('semantic', 'metrics')" in normalized
+    assert "where namespace.nspname in ('semantic', 'metrics')" not in normalized
+    assert "'verify_metric_observation_inputs'" in normalized
     assert "where namespace.nspname in ('semantic', 'metrics', 'serving')" not in normalized
     assert "('reported_fact_revision_ancestry', 'v')" in normalized
     assert "('current_observed_facts', 'v')" in normalized
