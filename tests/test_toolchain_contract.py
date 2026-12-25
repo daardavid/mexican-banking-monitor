@@ -40,7 +40,7 @@ def test_linux_and_windows_ci_use_the_exact_toolchain() -> None:
         (REPOSITORY_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     )
 
-    for job_name in ("quality", "powershell"):
+    for job_name in ("quality", "migration-validation", "powershell"):
         setup_steps = [
             step
             for step in workflow["jobs"][job_name]["steps"]

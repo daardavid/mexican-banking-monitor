@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import pytest
 from pydantic import SecretStr
 from typer.testing import CliRunner
 
@@ -72,3 +73,50 @@ def test_doctor_database_connection_failure_is_secret_safe(monkeypatch) -> None:
     assert "database preflight failed" in result.output
     assert SECRET_MARKER not in result.output
     assert DATABASE_URL not in result.output
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ["publish-definitions"],
+        ["ingest-cnbv-slice", "--store", "local"],
+        ["review-fact", "1", "ACCEPT", "--actor", "reviewer", "--reason", "Checked."],
+    ],
+)
+def test_writing_commands_reject_missing_database(monkeypatch, arguments: list[str]) -> None:
+    monkeypatch.setattr(cli, "get_settings", lambda: Settings(_env_file=None))
+
+    result = runner.invoke(cli.app, arguments)
+
+    assert result.exit_code != 0
+    assert "MBM_DATABASE_URL is not configured" in result.output
+
+
+def test_ingestion_refuses_laptop_only_evidence_for_a_shared_database(monkeypatch) -> None:
+    def no_network(*_: object, **__: object) -> None:
+        raise AssertionError("the refusal must come before any retrieval")
+
+    settings = Settings(_env_file=None, database_url=DATABASE_URL)
+    monkeypatch.setattr(cli, "get_settings", lambda: settings)
+    monkeypatch.setattr(cli, "resolve_git_sha", lambda _root: "a" * 40)
+    monkeypatch.setattr(cli, "HttpArtifactClient", no_network)
+
+    result = runner.invoke(cli.app, ["ingest-cnbv-slice", "--store", "local"])
+
+    assert result.exit_code != 0
+    assert "requires a local database" in result.output
+    assert SECRET_MARKER not in result.output
+
+
+def test_publishing_stops_when_the_commit_is_not_reviewed(monkeypatch) -> None:
+    def dirty(_root: object) -> str:
+        raise cli.ProvenanceError("reviewed files have uncommitted changes")
+
+    settings = Settings(_env_file=None, database_url=DATABASE_URL)
+    monkeypatch.setattr(cli, "get_settings", lambda: settings)
+    monkeypatch.setattr(cli, "resolve_git_sha", dirty)
+
+    result = runner.invoke(cli.app, ["publish-definitions"])
+
+    assert result.exit_code == 1
+    assert "uncommitted changes" in result.output

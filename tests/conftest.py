@@ -47,10 +47,11 @@ def _migrated_template() -> Iterator[tuple[str, str]]:
                 "select 1 from pg_roles where rolname = %s", (role,)
             ).fetchone()
             if exists is None:
-                connection.execute(sql.SQL("create role {} nologin").format(sql.Identifier(role)))
-        if _is_superuser(connection):
-            # Supabase gives service_role BYPASSRLS; a plain server needs it stated.
-            connection.execute("alter role service_role bypassrls")
+                # Supabase provides these roles, and its service_role has BYPASSRLS.
+                attributes = " nologin bypassrls" if role == "service_role" else " nologin"
+                connection.execute(
+                    sql.SQL("create role {}").format(sql.Identifier(role)) + sql.SQL(attributes)
+                )
         connection.execute(
             sql.SQL("create database {} template template0").format(sql.Identifier(template))
         )
@@ -63,13 +64,6 @@ def _migrated_template() -> Iterator[tuple[str, str]]:
         yield admin_url, template
     finally:
         _drop(admin_url, template)
-
-
-def _is_superuser(connection: psycopg.Connection[tuple[object, ...]]) -> bool:
-    row = connection.execute(
-        "select rolsuper from pg_roles where rolname = current_user"
-    ).fetchone()
-    return row is not None and row[0] is True
 
 
 @pytest.fixture

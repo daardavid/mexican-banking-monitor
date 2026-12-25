@@ -64,6 +64,20 @@ jobs:
           --set=ON_ERROR_STOP=1
           --file=supabase/tests/migration_smoke.sql
 
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          version: "0.12.6"
+          python-version: "3.12.14"
+          enable-cache: true
+
+      - name: Run database integration tests
+        env:
+          MBM_TEST_DATABASE_ADMIN_URL: host=127.0.0.1 port=54322 user=postgres password=postgres dbname=postgres
+        run: |
+          uv sync --locked --all-groups
+          uv run --no-sync pytest -rs tests/test_definitions_publisher.py tests/test_regulatory_slice.py
+
       - name: Stop local database
         if: ${{ always() }}
         continue-on-error: true

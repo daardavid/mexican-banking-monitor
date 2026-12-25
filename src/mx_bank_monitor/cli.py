@@ -1,14 +1,33 @@
 from __future__ import annotations
 
 import platform
+from enum import StrEnum
 from pathlib import Path
+from typing import Annotated, NoReturn
 
 import typer
+from psycopg.conninfo import conninfo_to_dict
+from pydantic import SecretStr
 
 from mx_bank_monitor import __version__
 from mx_bank_monitor.config import ConfigValidationError, load_config_bundle
+from mx_bank_monitor.config.models import ConfigBundle
+from mx_bank_monitor.ingestion.artifacts import (
+    ArtifactStore,
+    LocalArtifactStore,
+    SupabaseArtifactStore,
+)
+from mx_bank_monitor.ingestion.cnbv_portfolio import CnbvPortfolioAdapter, cnbv_ssl_context
+from mx_bank_monitor.ingestion.http import HttpArtifactClient
+from mx_bank_monitor.persistence.definitions import DefinitionPublishError, publish_definitions
 from mx_bank_monitor.persistence.postgres import DatabasePreflightError, PostgresRepository
-from mx_bank_monitor.settings import get_settings
+from mx_bank_monitor.persistence.regulatory_slice import (
+    RegulatorySliceError,
+    ingest_regulatory_slice,
+    record_human_decision,
+)
+from mx_bank_monitor.provenance import ProvenanceError, resolve_git_sha
+from mx_bank_monitor.settings import Settings, get_settings
 
 app = typer.Typer(no_args_is_help=True, help="Mexico Banking Monitor command line.")
 
@@ -58,6 +77,123 @@ def validate_config(config_dir: Path = Path("config")) -> None:
         f"mappings={len(bundle.mappings.mappings)} "
         f"metrics={len(bundle.metrics.metrics)}"
     )
+
+
+class StoreChoice(StrEnum):
+    LOCAL = "local"
+    SUPABASE = "supabase"
+
+
+class HumanDecision(StrEnum):
+    ACCEPT = "ACCEPT"
+    REJECT = "REJECT"
+    REVOKE = "REVOKE"
+
+
+_LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def _require_database(settings: Settings) -> SecretStr:
+    if not settings.database_configured or settings.database_url is None:
+        raise typer.BadParameter("MBM_DATABASE_URL is not configured")
+    return settings.database_url
+
+
+def _load_reviewed_bundle(config_dir: Path) -> tuple[ConfigBundle, str]:
+    try:
+        return load_config_bundle(config_dir), resolve_git_sha(config_dir.resolve().parent)
+    except (ConfigValidationError, ProvenanceError) as error:
+        _fail("reviewed configuration unavailable", error)
+
+
+def _fail(label: str, error: Exception) -> NoReturn:
+    typer.echo(f"{label}: {error}", err=True)
+    raise typer.Exit(code=1) from None
+
+
+def _artifact_store(
+    choice: StoreChoice, settings: Settings, database_url: SecretStr
+) -> ArtifactStore:
+    if choice is StoreChoice.SUPABASE:
+        if not settings.supabase_url or not settings.supabase_secret_key:
+            raise typer.BadParameter("Supabase Storage credentials are not configured")
+        return SupabaseArtifactStore(
+            supabase_url=settings.supabase_url, secret_key=settings.supabase_secret_key
+        )
+    # A shared database must never point at evidence that exists on one laptop only.
+    if conninfo_to_dict(database_url.get_secret_value()).get("host") not in _LOCAL_HOSTS:
+        raise typer.BadParameter("the local artifact store requires a local database")
+    return LocalArtifactStore()
+
+
+@app.command("publish-definitions")
+def publish_definitions_command(config_dir: Path = Path("config")) -> None:
+    """Publish the reviewed YAML definitions as immutable database versions."""
+    database_url = _require_database(get_settings())
+    bundle, git_sha = _load_reviewed_bundle(config_dir)
+    try:
+        with PostgresRepository(database_url).connection() as connection:
+            report = publish_definitions(connection, bundle, git_sha=git_sha)
+    except (DatabasePreflightError, DefinitionPublishError) as error:
+        _fail("definition publishing failed", error)
+    typer.echo(f"definitions published: inserted={report.inserted} reused={report.reused}")
+
+
+@app.command("ingest-cnbv-slice")
+def ingest_cnbv_slice(
+    store: Annotated[
+        StoreChoice, typer.Option(help="Where the exact source files are kept.")
+    ],
+    config_dir: Path = Path("config"),
+) -> None:
+    """Observe the CNBV package once and persist the reviewed three-period slice."""
+    settings = get_settings()
+    database_url = _require_database(settings)
+    bundle, git_sha = _load_reviewed_bundle(config_dir)
+    source = next(item for item in bundle.sources.sources if item.code == "cnbv_portfolio")
+    artifact_store = _artifact_store(store, settings, database_url)
+    with HttpArtifactClient(verify=cnbv_ssl_context()) as client:
+        outcome = CnbvPortfolioAdapter(source).observe(client)
+    try:
+        with PostgresRepository(database_url).connection() as connection:
+            report = ingest_regulatory_slice(
+                connection, outcome, artifact_store, source=source, git_sha=git_sha
+            )
+    except (DatabasePreflightError, RegulatorySliceError) as error:
+        _fail("slice ingestion failed", error)
+    typer.echo(
+        f"slice ingestion {report.status}: run={report.ingestion_run_id} "
+        f"release={report.release_identity_hash} inserted={report.facts_inserted} "
+        f"accepted={report.facts_accepted} pending={report.facts_pending} "
+        f"unchanged={report.facts_unchanged}"
+    )
+
+
+@app.command("review-fact")
+def review_fact(
+    reported_fact_id: int,
+    decision: HumanDecision,
+    actor: str = typer.Option(..., help="Stable reviewer key, for example an initials code."),
+    reason: str = typer.Option(...),
+    expected_head: int | None = typer.Option(
+        None, help="Decision id this review extends. Omit it only for a fact without decisions."
+    ),
+) -> None:
+    """Record one human review decision for a stored fact."""
+    database_url = _require_database(get_settings())
+    try:
+        with PostgresRepository(database_url).connection() as connection:
+            decision_id = record_human_decision(
+                connection,
+                reported_fact_id=reported_fact_id,
+                decision=decision.value,
+                actor_key=actor,
+                reason=reason,
+                expected_head_decision_id=expected_head,
+            )
+    except (DatabasePreflightError, RegulatorySliceError) as error:
+        _fail("review decision failed", error)
+    typer.echo(f"review decision recorded: {decision_id}")
 
 
 if __name__ == "__main__":
