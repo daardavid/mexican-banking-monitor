@@ -73,8 +73,8 @@ not in the list creates an issue.
 The issue is stored in the same transaction as its fact or as the final status of its run.
 
 A metric also reports an institution with no input at all. The expected institutions are those with
-a regulatory registration valid at the period. The periods are those for which any institution has an
-input. The same open gap is not repeated by later runs, and the policy `metric_gap_closed` resolves
+a regulatory registration valid at the period. The periods are those with any input, any stored
+value of the metric, or an open gap, so a month that loses all its data is reported too. The same open gap is not repeated by later runs, and the policy `metric_gap_closed` resolves
 it when the gap no longer exists.
 
 ## Invariants
