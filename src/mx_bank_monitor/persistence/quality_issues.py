@@ -174,10 +174,6 @@ def flag_fact(
         with connection.transaction():
             connection.execute("set transaction isolation level read committed")
             connection.execute("set local role service_role")
-            connection.execute(
-                "select pg_catalog.pg_advisory_xact_lock(%s)",
-                (reported_fact_id,),
-            )
             fact_row = connection.execute(
                 """
                 select 1
@@ -189,6 +185,7 @@ def flag_fact(
             if fact_row is None:
                 raise QualityIssueError("fact_not_found", "Reported fact was not found.")
 
+            # The insert locks the fact, so the effective decision read below cannot change.
             issue_id = insert_issue(
                 connection,
                 code=code,

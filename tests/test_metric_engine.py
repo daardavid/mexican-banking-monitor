@@ -121,6 +121,7 @@ def test_value_that_cannot_be_stored_is_skipped_with_its_reason(
         metric,
         METRIC_IMPLEMENTATIONS["loans_to_deposits"],
         [_input("denominator", "EXACT", deposits), _input("numerator", "EXACT", loans)],
+        [],
     )
     assert observations == []
     assert [item.reason for item in skipped] == [reason]
@@ -130,7 +131,7 @@ def test_two_candidates_for_one_role_give_no_value(metric: MetricDefinition) -> 
     group = [_input("denominator", "EXACT"), _input("numerator", "EXACT")]
     implementation = METRIC_IMPLEMENTATIONS["loans_to_deposits"]
     observations, skipped = metric_runs._calculate(
-        metric, implementation, [*group, _input("numerator", "PROXY")]
+        metric, implementation, [*group, _input("numerator", "PROXY")], []
     )
     assert observations == []
     assert [item.reason for item in skipped] == ["ambiguous_input"]
@@ -147,6 +148,7 @@ def test_result_has_the_weakest_input_comparability(
         metric,
         METRIC_IMPLEMENTATIONS["loans_to_deposits"],
         [_input("denominator", first), _input("numerator", second)],
+        [],
     )
     assert [item.comparability for item in observations] == [expected]
 

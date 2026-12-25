@@ -145,12 +145,14 @@ as $$
 declare
     issue_severity text;
     issue_fact_id bigint;
+    issue_detected_at timestamptz;
     decision_kind text;
     decision_fact_id bigint;
     decision_actor_kind text;
+    decision_decided_at timestamptz;
 begin
-    select issue.severity, issue.reported_fact_id
-    into issue_severity, issue_fact_id
+    select issue.severity, issue.reported_fact_id, issue.detected_at
+    into issue_severity, issue_fact_id, issue_detected_at
     from audit.quality_issues as issue
     where issue.quality_issue_id = new.quality_issue_id;
 
@@ -159,8 +161,12 @@ begin
     end if;
 
     if new.review_decision_id is not null then
-        select decision_event.decision, decision_event.reported_fact_id, decision_event.actor_kind
-        into decision_kind, decision_fact_id, decision_actor_kind
+        select
+            decision_event.decision,
+            decision_event.reported_fact_id,
+            decision_event.actor_kind,
+            decision_event.decided_at
+        into decision_kind, decision_fact_id, decision_actor_kind, decision_decided_at
         from audit.review_decisions as decision_event
         where decision_event.review_decision_id = new.review_decision_id;
 
@@ -168,15 +174,13 @@ begin
             or decision_kind not in ('ACCEPT', 'REJECT')
             or decision_actor_kind is distinct from 'HUMAN'
             or decision_fact_id is distinct from issue_fact_id
+            or decision_decided_at < issue_detected_at
         then
             raise exception
-                'only a human ACCEPT or REJECT of the same fact may settle a REVIEW issue';
+                'only a later human ACCEPT or REJECT of the same fact may settle a REVIEW issue';
         end if;
     end if;
 
-    if issue_fact_id is not null then
-        perform pg_catalog.pg_advisory_xact_lock(issue_fact_id);
-    end if;
     new.resolved_at := pg_catalog.clock_timestamp();
     return new;
 end;

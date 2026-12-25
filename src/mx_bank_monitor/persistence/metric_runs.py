@@ -392,7 +392,9 @@ def _sync_quality_issues(
                 "insert into audit.quality_issue_resolutions ("
                 "quality_issue_id, actor_kind, human_actor_key, policy_implementation_key, "
                 "policy_implementation_version, policy_git_sha, reason, review_decision_id"
-                ") values (%s, 'SYSTEM_POLICY', null, %s, %s, %s, %s, null)",
+                ") values (%s, 'SYSTEM_POLICY', null, %s, %s, %s, %s, null) "
+                # A person may resolve the same warning meanwhile.
+                "on conflict (quality_issue_id) do nothing",
                 (
                     issue_id,
                     _GAP_CLOSED_POLICY_KEY,

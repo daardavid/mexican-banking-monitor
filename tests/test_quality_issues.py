@@ -317,7 +317,7 @@ def test_sql_decision_of_another_fact_or_wrong_kind_cannot_settle(
         with (
             pytest.raises(
                 errors.RaiseException,
-                match="only a human ACCEPT or REJECT of the same fact may settle a REVIEW issue",
+                match="only a later human ACCEPT or REJECT",
             ),
             connection.transaction(),
         ):
@@ -356,7 +356,7 @@ def test_sql_decision_of_another_fact_or_wrong_kind_cannot_settle(
         with (
             pytest.raises(
                 errors.RaiseException,
-                match="only a human ACCEPT or REJECT of the same fact may settle a REVIEW issue",
+                match="only a later human ACCEPT or REJECT",
             ),
             connection.transaction(),
         ):
@@ -387,7 +387,7 @@ def test_sql_decision_of_another_fact_or_wrong_kind_cannot_settle(
         with (
             pytest.raises(
                 errors.RaiseException,
-                match="only a human ACCEPT or REJECT of the same fact may settle a REVIEW issue",
+                match="only a later human ACCEPT or REJECT",
             ),
             connection.transaction(),
         ):
@@ -491,6 +491,182 @@ def test_sql_issue_without_any_link_is_refused(migrated_database_url: str) -> No
             severity="WARNING",
             details={},
         )
+
+
+def _settle(connection: psycopg.Connection[tuple[object, ...]], issue: int, decision: int) -> None:
+    with connection.transaction():
+        connection.execute("set local role service_role")
+        connection.execute(
+            "insert into audit.quality_issue_resolutions "
+            "(quality_issue_id, actor_kind, human_actor_key, reason, review_decision_id) "
+            "values (%s, 'HUMAN', 'analyst_one', 'Settled.', %s)",
+            (issue, decision),
+        )
+
+
+def test_sql_earlier_or_policy_decisions_cannot_settle(
+    migrated_database_url: str, store: LocalArtifactStore
+) -> None:
+    accepted, pending = _ingest_pending_package(migrated_database_url, store)[:2]
+    match = "only a later human ACCEPT or REJECT"
+    with psycopg.connect(migrated_database_url) as connection:
+        earlier = record_human_decision(
+            connection,
+            reported_fact_id=accepted,
+            decision="ACCEPT",
+            actor_key="analyst_one",
+            reason="Reviewed.",
+            expected_head_decision_id=None,
+        )
+        issue = flag_fact(
+            connection,
+            reported_fact_id=accepted,
+            severity="REVIEW",
+            code="late_problem",
+            actor_key="analyst_one",
+            reason="Found later.",
+        )
+        with pytest.raises(errors.RaiseException, match=match):
+            _settle(connection, issue, earlier)
+
+        row = connection.execute(
+            "insert into audit.review_decisions (reported_fact_id, decision, decided_at, "
+            "actor_kind, policy_implementation_key, policy_implementation_version, "
+            "policy_git_sha, reason) values (%s, 'REJECT', clock_timestamp(), 'SYSTEM_POLICY', "
+            "'auto_reject', '1', %s, 'Automatic.') returning review_decision_id",
+            (pending, GIT_SHA),
+        ).fetchone()
+        connection.commit()
+        assert row is not None and isinstance(row[0], int)
+        issue_row = connection.execute(
+            "select quality_issue_id from audit.open_quality_issues where reported_fact_id = %s",
+            (pending,),
+        ).fetchone()
+        connection.commit()
+        assert issue_row is not None and isinstance(issue_row[0], int)
+        with pytest.raises(errors.RaiseException, match=match):
+            _settle(connection, issue_row[0], row[0])
+
+
+def test_reject_settles_review_but_leaves_the_blocker_open(
+    migrated_database_url: str, store: LocalArtifactStore
+) -> None:
+    fact_id = _ingest_pending_package(migrated_database_url, store)[0]
+    with psycopg.connect(migrated_database_url) as connection:
+        blocker = flag_fact(
+            connection,
+            reported_fact_id=fact_id,
+            severity="BLOCKER",
+            code="wrong_unit",
+            actor_key="analyst_one",
+            reason="Unit looks wrong.",
+        )
+        record_human_decision(
+            connection,
+            reported_fact_id=fact_id,
+            decision="REJECT",
+            actor_key="analyst_one",
+            reason="Not usable.",
+            expected_head_decision_id=None,
+        )
+        assert [
+            item.id for item in list_open_issues(connection) if item.reported_fact_id == fact_id
+        ] == [blocker]
+
+
+def test_open_warning_does_not_prevent_acceptance(
+    migrated_database_url: str, store: LocalArtifactStore
+) -> None:
+    fact_id = _ingest_pending_package(migrated_database_url, store)[0]
+    with psycopg.connect(migrated_database_url) as connection:
+        with connection.transaction():
+            warning = insert_issue(
+                connection, code="note", severity="WARNING", details={}, reported_fact_id=fact_id
+            )
+        record_human_decision(
+            connection,
+            reported_fact_id=fact_id,
+            decision="ACCEPT",
+            actor_key="analyst_one",
+            reason="Reviewed.",
+            expected_head_decision_id=None,
+        )
+        assert warning in {item.id for item in list_open_issues(connection)}
+
+
+def test_sql_issue_waits_for_a_concurrent_decision_on_the_same_fact(
+    migrated_database_url: str, store: LocalArtifactStore
+) -> None:
+    fact_id = _ingest_pending_package(migrated_database_url, store)[0]
+    with (
+        psycopg.connect(migrated_database_url) as reviewer,
+        psycopg.connect(migrated_database_url) as writer,
+    ):
+        reviewer.execute(
+            "insert into audit.review_decisions (reported_fact_id, decision, decided_at, "
+            "actor_kind, human_actor_key, reason) "
+            "values (%s, 'REJECT', clock_timestamp(), 'HUMAN', 'analyst_one', 'Rejected.')",
+            (fact_id,),
+        )
+        writer.execute("set lock_timeout = '200ms'")
+        with pytest.raises(errors.LockNotAvailable):
+            insert_issue(
+                writer, code="note", severity="REVIEW", details={}, reported_fact_id=fact_id
+            )
+
+
+def test_database_sets_the_times_and_enables_row_security(
+    migrated_database_url: str, store: LocalArtifactStore
+) -> None:
+    fact_id = _ingest_pending_package(migrated_database_url, store)[0]
+    with psycopg.connect(migrated_database_url) as connection:
+        issue = connection.execute(
+            "insert into audit.quality_issues (issue_code, severity, reported_fact_id, "
+            "detected_at) values ('note', 'WARNING', %s, '2020-01-01') "
+            "returning quality_issue_id, detected_at > now() - interval '1 minute'",
+            (fact_id,),
+        ).fetchone()
+        assert issue is not None and issue[1] is True
+        resolution = connection.execute(
+            "insert into audit.quality_issue_resolutions (quality_issue_id, actor_kind, "
+            "human_actor_key, reason, resolved_at) "
+            "values (%s, 'HUMAN', 'analyst_one', 'Seen.', '2020-01-01') "
+            "returning resolved_at > now() - interval '1 minute'",
+            (issue[0],),
+        ).fetchone()
+        assert resolution == (True,)
+        assert connection.execute(
+            "select relrowsecurity from pg_class where oid in "
+            "('audit.quality_issues'::regclass, 'audit.quality_issue_resolutions'::regclass)"
+        ).fetchall() == [(True,), (True,)]
+
+
+def test_gap_policy_leaves_unrelated_warnings_open(
+    migrated_database_url: str, store: LocalArtifactStore, metric: MetricDefinition
+) -> None:
+    _ingest(migrated_database_url, store)
+    run_id = _calculate(migrated_database_url, metric).calculation_run_id
+    fact_id = _loans_fact(migrated_database_url)
+    with psycopg.connect(migrated_database_url) as connection:
+        with connection.transaction():
+            unrelated = {
+                insert_issue(
+                    connection,
+                    code="missing_input",
+                    severity="WARNING",
+                    details={"metric_code": "another_metric", "period_end": "2026-06-30"},
+                    calculation_run_id=run_id,
+                ),
+                insert_issue(
+                    connection,
+                    code="note",
+                    severity="WARNING",
+                    details={"metric_code": metric.code},
+                    reported_fact_id=fact_id,
+                ),
+            }
+        _calculate(migrated_database_url, metric)
+        assert {item.id for item in list_open_issues(connection)} == unrelated
 
 
 def test_flag_fact_successor_revokes_and_restores_predecessor_with_as_of_history(
@@ -964,6 +1140,28 @@ def test_month_that_loses_every_input_stays_reported(
         assert len(report.skipped) == 4
         with psycopg.connect(migrated_database_url) as connection:
             assert len(list_open_issues(connection)) == 4
+    assert _scalar(
+        migrated_database_url, "select count(*) from audit.quality_issue_resolutions"
+    ) == 0
+
+
+def test_open_gap_survives_when_its_remaining_inputs_disappear(
+    migrated_database_url: str,
+    store: LocalArtifactStore,
+    metric: MetricDefinition,
+) -> None:
+    _ingest(migrated_database_url, store)
+    for concept in ("gross_loans", None):
+        # June never gets a value: it first loses the loans and then everything else.
+        for (fact_id,) in _rows(
+            migrated_database_url,
+            "select reported_fact_id from semantic.canonical_observations_v1 "
+            "where period_end = '2026-06-30' and concept_code = coalesce(%s, concept_code)",
+            (concept,),
+        ):
+            assert isinstance(fact_id, int)
+            _decide(migrated_database_url, fact_id, "REVOKE")
+        assert len(_calculate(migrated_database_url, metric).skipped) == 4
     assert _scalar(
         migrated_database_url, "select count(*) from audit.quality_issue_resolutions"
     ) == 0

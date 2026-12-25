@@ -80,8 +80,9 @@ it when the gap no longer exists.
 ## Invariants
 
 - No fact stores a review or quality status.
-- An issue and a review decision on the same fact are serialized by the same advisory lock, and both
-  require a `READ COMMITTED` transaction.
+- An issue and a review decision on the same fact are serialized by the same advisory lock. A
+  `BLOCKER` or `REVIEW` issue and an `ACCEPT` also require a `READ COMMITTED` transaction.
+- A decision taken before an issue was detected cannot settle it.
 - Every pending fact created by the slice writer has an open issue that explains it.
 
 ## Consequences
