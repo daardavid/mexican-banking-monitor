@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import zlib
 from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 
 from mx_bank_monitor.config.loader import load_config_bundle
 from mx_bank_monitor.config.models import SourceFormat
-from mx_bank_monitor.ingestion.cnbv_historical_series import SourceNumber
 from mx_bank_monitor.ingestion.cnbv_portfolio import (
     CONCEPT_CATALOG_HEADER,
     HISTORICAL_SERIES_HEADER,
@@ -27,6 +28,8 @@ from mx_bank_monitor.ingestion.http import DownloadedArtifact
 FIXTURE_DIR = Path(__file__).resolve().parent / "fixtures" / "cnbv" / "pr20"
 SOURCE_RELEASE = "d9d182a99f26b3c37254f345552e43acf5febf85996ffb9ff49d043fef57ae00"
 SOURCE_ZIP_SHA256 = "33b0bd2e92b801f796b326d176ca9ddc75118a2024b290d319d3315bea773b5a"
+SOURCE_CONCEPT_SHA256 = "2d79847658d9cdd0cb9d63f1c56e454cdde487253e3832fc01e3e67a74f4e0f9"
+SOURCE_INSTITUTION_SHA256 = "b80c2cc8d5c4760b589d307c0a581f6418d829e44d5e83e82b4861062bf229a8"
 OBSERVED_AT = datetime(2026, 10, 4, 18, 36, 20, tzinfo=UTC)
 HEADERS = {
     "sh_datos_40.fixture.csv": HISTORICAL_SERIES_HEADER.encode("ascii"),
@@ -113,6 +116,8 @@ def test_pr20_fixture_bytes_match_the_manifest() -> None:
     assert manifest["source_release_identity_hash"] == SOURCE_RELEASE
     assert manifest["source_identity_scheme"] == "cnbv_portfolio.observed_artifact_set.v1"
     assert manifest["source_historical_zip_sha256"] == SOURCE_ZIP_SHA256
+    assert manifest["source_concept_catalog_sha256"] == SOURCE_CONCEPT_SHA256
+    assert manifest["source_institution_catalog_sha256"] == SOURCE_INSTITUTION_SHA256
     assert manifest["source_historical_member_name"] == "sh_datos_40.csv"
     assert manifest["source_historical_data_row_count"] == 13964445
     assert manifest["source_period_min"] == "200012"
@@ -152,6 +157,7 @@ def test_pr20_fixture_parse_matches_the_full_source_selection() -> None:
     assert result.historical_scan.data_row_count == 79
     member = (FIXTURE_DIR / "sh_datos_40.fixture.csv").read_bytes()
     assert result.historical_scan.stream_result.decompressed_size == len(member)
+    assert result.historical_scan.stream_result.crc32 == zlib.crc32(member) & 0xFFFFFFFF
     assert result.historical_scan.stream_result.member_name == "sh_datos_40.csv"
     assert result.source_period_min.raw == "200012"
     assert result.source_period_max.raw == "202607"
@@ -171,7 +177,7 @@ def test_pr20_fixture_parse_matches_the_full_source_selection() -> None:
         assert list(parsed.source_identity) == expected["source_identity"]
         assert parsed.valor is not None
         assert parsed.valor.raw == expected["raw_valor"]
-        assert parsed.valor.value == SourceNumber.parse(str(expected["raw_valor"])).value
+        assert parsed.valor.value == Decimal(str(expected["raw_valor"]))
         assert parsed.line_number == expected["fixture_line_number"]
         assert expected["original_source_line_number"] != expected["fixture_line_number"]
         key = (parsed.sector, parsed.idconcepto, parsed.entidad, parsed.periodo.raw)

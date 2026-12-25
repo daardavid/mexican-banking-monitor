@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import hashlib
 import io
 import struct
 import zipfile
@@ -14,11 +15,13 @@ import pytest
 from mx_bank_monitor.ingestion import zip_stream as zip_stream_module
 from mx_bank_monitor.ingestion.cnbv_portfolio import ZIP_MEMBER_MAX_UNCOMPRESSED_BYTES
 from mx_bank_monitor.ingestion.discovery import (
+    ArtifactContentError,
     ArtifactDecompressedSizeError,
     ArtifactMemberIntegrityError,
     SourceLayoutDriftError,
 )
 from mx_bank_monitor.ingestion.zip_stream import (
+    _COMPRESSED_FEED_BYTES,
     _DECOMPRESSED_BLOCK_BYTES,
     ZipMemberStreamResult,
     open_zip_member_stream,
@@ -164,6 +167,40 @@ def _insert_gap(payload: bytes) -> bytes:
     raw = bytearray(payload[:central] + b"GAP!" + payload[central:])
     struct.pack_into("<I", raw, eocd + 4 + 16, central + 4)
     return bytes(raw)
+
+
+def _incompressible_bytes(min_bytes: int) -> bytes:
+    chunks: list[bytes] = []
+    state = b"zip-stream-incompressible-seed"
+    total = 0
+    while total < min_bytes:
+        state = hashlib.sha256(state).digest()
+        chunks.append(state)
+        total += len(state)
+    return b"".join(chunks)
+
+
+class _DecompressorProxy:
+    def __init__(self, inner: zlib._Decompress) -> None:
+        self._inner = inner
+
+    @property
+    def eof(self) -> bool:
+        return self._inner.eof
+
+    @property
+    def unused_data(self) -> bytes:
+        return self._inner.unused_data
+
+    @property
+    def unconsumed_tail(self) -> bytes:
+        return self._inner.unconsumed_tail
+
+    def decompress(self, data: bytes | memoryview, max_length: int = 0) -> bytes:
+        return self._inner.decompress(data, max_length)
+
+    def flush(self) -> bytes:
+        return self._inner.flush()
 
 
 def test_valid_deflated_member_streams_and_checks_size_and_crc() -> None:
@@ -625,12 +662,217 @@ def test_phase1_errors_use_the_frozen_parents_and_codes() -> None:
     size = ArtifactDecompressedSizeError()
     integrity = ArtifactMemberIntegrityError()
 
+    assert issubclass(ArtifactDecompressedSizeError, ArtifactContentError)
+    assert issubclass(ArtifactMemberIntegrityError, ArtifactContentError)
+    assert not issubclass(ArtifactDecompressedSizeError, SourceLayoutDriftError)
+    assert not issubclass(ArtifactMemberIntegrityError, SourceLayoutDriftError)
     assert size.code == "artifact_decompressed_size_exceeded"
     assert integrity.code == "artifact_member_integrity_failed"
     assert size.safe_summary
     assert integrity.safe_summary
     assert "\n" not in size.safe_summary
     assert "\n" not in integrity.safe_summary
+
+
+def test_real_data_descriptor_archive_is_layout_drift() -> None:
+    payload = b"real-data-descriptor-payload"
+    base = _zip(payload)
+    local, central, eocd = _locate(base)
+    crc32, comp_size, uncomp_size = struct.unpack_from("<III", base, central + 16)
+    assert crc32 != 0
+    assert comp_size > 0
+    assert uncomp_size == len(payload)
+    descriptor = struct.pack("<IIII", 0x08074B50, crc32, comp_size, uncomp_size)
+    raw = bytearray(base[:central] + descriptor + base[central:])
+    new_central = central + len(descriptor)
+    new_eocd = eocd + len(descriptor)
+    struct.pack_into("<H", raw, local + 6, 0x0008)
+    struct.pack_into("<III", raw, local + 14, 0, 0, 0)
+    struct.pack_into("<H", raw, new_central + 8, 0x0008)
+    struct.pack_into("<I", raw, new_eocd + 16, new_central)
+    archive = bytes(raw)
+
+    with zipfile.ZipFile(io.BytesIO(archive)) as zf:
+        assert zf.read(MEMBER) == payload
+
+    error, seen = _fail(archive, SourceLayoutDriftError)
+
+    assert seen == []
+    assert type(error) is SourceLayoutDriftError
+    assert error.code == "source_layout_drift"
+    assert "data descriptor" in error.safe_summary
+
+
+@pytest.mark.parametrize("location", ["local", "central"])
+def test_zip64_extra_field_with_normal_sizes_is_layout_drift(location: str) -> None:
+    payload = b"normal-sizes-with-zip64-extra"
+    base = _zip(payload)
+    local, central, eocd = _locate(base)
+    extra = struct.pack("<HHQ", 0x0001, 8, len(payload))
+    if location == "local":
+        name_len, extra_len = struct.unpack_from("<HH", base, local + 26)
+        assert extra_len == 0
+        insert_at = local + 30 + name_len
+        raw = bytearray(base[:insert_at] + extra + base[insert_at:])
+        struct.pack_into("<H", raw, local + 28, len(extra))
+        struct.pack_into("<I", raw, eocd + len(extra) + 16, central + len(extra))
+    else:
+        name_len, extra_len, comment_len = struct.unpack_from("<HHH", base, central + 28)
+        assert extra_len == 0 and comment_len == 0
+        directory_size = struct.unpack_from("<I", base, eocd + 12)[0]
+        insert_at = central + 46 + name_len
+        raw = bytearray(base[:insert_at] + extra + base[insert_at:])
+        struct.pack_into("<H", raw, central + 30, len(extra))
+        struct.pack_into("<I", raw, eocd + len(extra) + 12, directory_size + len(extra))
+
+    error, seen = _fail(bytes(raw), SourceLayoutDriftError)
+
+    assert seen == []
+    assert type(error) is SourceLayoutDriftError
+    assert error.code == "source_layout_drift"
+    assert "ZIP64" in error.safe_summary
+
+
+def test_empty_archive_with_zero_members_is_layout_drift() -> None:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED):
+        pass
+    error, seen = _fail(buffer.getvalue(), SourceLayoutDriftError)
+
+    assert seen == []
+    assert type(error) is SourceLayoutDriftError
+    assert error.code == "source_layout_drift"
+    assert "exactly one" in error.safe_summary
+
+
+@pytest.mark.parametrize("eocd_rel", [4, 6])
+def test_nonzero_eocd_disk_is_layout_drift(eocd_rel: int) -> None:
+    archive = bytearray(_zip(b"disk-check"))
+    _local, _central, eocd = _locate(bytes(archive))
+    struct.pack_into("<H", archive, eocd + eocd_rel, 1)
+    error, seen = _fail(bytes(archive), SourceLayoutDriftError)
+
+    assert seen == []
+    assert type(error) is SourceLayoutDriftError
+    assert error.code == "source_layout_drift"
+    assert "exactly one" in error.safe_summary
+
+
+def test_prefixed_archive_with_shifted_offsets_decompresses() -> None:
+    payload = b"prefixed-archive-body" * 5
+    base = _zip(payload)
+    local, central, eocd = _locate(base)
+    prefix = b"ARCHIVE-PREFIX-BYTES!"
+    shift = len(prefix)
+    raw = bytearray(prefix + base)
+    struct.pack_into("<I", raw, shift + central + 42, local + shift)
+    struct.pack_into("<I", raw, shift + eocd + 16, central + shift)
+
+    blocks, result = _consume(bytes(raw))
+
+    assert b"".join(blocks) == payload
+    assert result.member_name == MEMBER
+    assert result.decompressed_size == len(payload)
+    assert result.crc32 == zlib.crc32(payload) & 0xFFFFFFFF
+
+
+def test_large_incompressible_payload_uses_bounded_feeds_and_max_length(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    payload = _incompressible_bytes(_COMPRESSED_FEED_BYTES + 16 * 1024)
+    archive = _zip(payload)
+    local, _central, _eocd = _locate(archive)
+    compressed_size = struct.unpack_from("<I", archive, local + 18)[0]
+    assert compressed_size > _COMPRESSED_FEED_BYTES
+
+    real_decompressobj = zlib.decompressobj
+    calls: list[tuple[int, int]] = []
+    wbits_seen: list[int] = []
+
+    class RecordingDecompressor(_DecompressorProxy):
+        def decompress(self, data: bytes | memoryview, max_length: int = 0) -> bytes:
+            calls.append((len(data), max_length))
+            return super().decompress(data, max_length)
+
+    def make_decompressor(wbits: int = zlib.MAX_WBITS) -> RecordingDecompressor:
+        wbits_seen.append(wbits)
+        return RecordingDecompressor(real_decompressobj(wbits))
+
+    monkeypatch.setattr(zip_stream_module.zlib, "decompressobj", make_decompressor)
+    blocks, result = _consume(archive)
+
+    assert b"".join(blocks) == payload
+    assert result.decompressed_size == len(payload)
+    assert result.crc32 == zlib.crc32(payload) & 0xFFFFFFFF
+    assert wbits_seen == [-15]
+    assert len(calls) >= 2
+    assert any(feed_len == _COMPRESSED_FEED_BYTES for feed_len, _max_len in calls)
+    assert all(0 <= feed_len <= _COMPRESSED_FEED_BYTES for feed_len, _max_len in calls)
+    assert all(0 < max_len <= _DECOMPRESSED_BLOCK_BYTES for _feed_len, max_len in calls)
+
+
+def test_unfed_trailing_compressed_byte_fails_not_fully_consumed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(zip_stream_module, "_COMPRESSED_FEED_BYTES", 1)
+    archive = _append_compressed_byte(_zip(b"trailing-byte-unfed"))
+    error, _seen = _fail(archive, ArtifactMemberIntegrityError)
+
+    assert type(error) is ArtifactMemberIntegrityError
+    assert error.code == "artifact_member_integrity_failed"
+    assert "not fully consumed" in error.safe_summary
+
+
+def test_flush_returning_bytes_fails_integrity(monkeypatch: pytest.MonkeyPatch) -> None:
+    real_decompressobj = zlib.decompressobj
+
+    class RetainedOutputDecompressor(_DecompressorProxy):
+        def flush(self) -> bytes:
+            super().flush()
+            return b"x"
+
+    def make_decompressor(wbits: int = zlib.MAX_WBITS) -> RetainedOutputDecompressor:
+        return RetainedOutputDecompressor(real_decompressobj(wbits))
+
+    monkeypatch.setattr(zip_stream_module.zlib, "decompressobj", make_decompressor)
+    error, _seen = _fail(_zip(b"flush-output"), ArtifactMemberIntegrityError)
+
+    assert type(error) is ArtifactMemberIntegrityError
+    assert error.code == "artifact_member_integrity_failed"
+    assert "retained output" in error.safe_summary
+
+
+def test_flush_raising_zlib_error_fails_integrity(monkeypatch: pytest.MonkeyPatch) -> None:
+    real_decompressobj = zlib.decompressobj
+
+    class FailingFlushDecompressor(_DecompressorProxy):
+        def flush(self) -> bytes:
+            raise zlib.error("flush failed")
+
+    def make_decompressor(wbits: int = zlib.MAX_WBITS) -> FailingFlushDecompressor:
+        return FailingFlushDecompressor(real_decompressobj(wbits))
+
+    monkeypatch.setattr(zip_stream_module.zlib, "decompressobj", make_decompressor)
+    error, _seen = _fail(_zip(b"flush-error"), ArtifactMemberIntegrityError)
+
+    assert type(error) is ArtifactMemberIntegrityError
+    assert error.code == "artifact_member_integrity_failed"
+    assert "DEFLATE stream is invalid" in error.safe_summary
+
+
+def test_writable_memoryview_and_bytearray_raise_type_error() -> None:
+    mutable = bytearray(_zip(b"mutable"))
+    with pytest.raises(TypeError):
+        open_zip_member_stream(mutable, member_name=MEMBER)  # type: ignore[arg-type]
+    with pytest.raises(TypeError):
+        open_zip_member_stream(memoryview(mutable), member_name=MEMBER)
+
+
+@pytest.mark.parametrize("member_name", ["", "a/b", "caf\u00e9.csv"])
+def test_invalid_member_name_raises_value_error(member_name: str) -> None:
+    archive = _zip(b"name-validation")
+    with pytest.raises(ValueError):
+        open_zip_member_stream(archive, member_name=member_name)
 
 
 def test_zip_stream_module_stays_inside_the_phase1_boundary() -> None:

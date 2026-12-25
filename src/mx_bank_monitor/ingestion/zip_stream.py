@@ -12,10 +12,13 @@ is no partial success object.
 
 Unsupported method, flags, ZIP64, and member layout raise ``SourceLayoutDriftError``.
 ZIP64 sentinels and ZIP64 extra fields are classified before local/central equality.
-A disagreement between the two headers raises ``ArtifactMemberIntegrityError``.
-The agreed layout is checked only after the headers agree. The compressed range is
-then required to end at the central directory. An advertised size above the cap
-raises ``ArtifactDecompressedSizeError`` before a decompressor is created.
+Local and central agreement on member name, compression method, and flags is checked
+first (raising ``ArtifactMemberIntegrityError`` on disagreement), then the agreed
+name, method, and flags are checked for unsupported layout drift, and then local and
+central CRC-32 and sizes are compared (raising ``ArtifactMemberIntegrityError`` on
+disagreement). The compressed range is then required to end at the central directory.
+An advertised size above the cap raises ``ArtifactDecompressedSizeError`` before a
+decompressor is created.
 
 The decompressor is ``zlib.decompressobj(-15)``. ``ZipExtFile`` is not used.
 ``ZipInfo.file_size`` is only the early advertised-size guard. The runtime counter
@@ -263,7 +266,7 @@ def _read_local(archive: memoryview, offset: int, central_offset: int) -> _Local
     )
 
 
-def _require_agreement(local: _Header, central: _Header) -> None:
+def _require_layout_agreement(local: _Header, central: _Header) -> None:
     if local.name != central.name:
         raise ArtifactMemberIntegrityError("The ZIP local and central member names disagree.")
     if local.method != central.method:
@@ -272,6 +275,9 @@ def _require_agreement(local: _Header, central: _Header) -> None:
         )
     if local.flags != central.flags:
         raise ArtifactMemberIntegrityError("The ZIP local and central flags disagree.")
+
+
+def _require_data_agreement(local: _Header, central: _Header) -> None:
     if local.crc32 != central.crc32:
         raise ArtifactMemberIntegrityError("The ZIP local and central CRC-32 values disagree.")
     if local.compressed_size != central.compressed_size:
@@ -324,8 +330,9 @@ def _resolve_member(
     _reject_zip64_header(central.header, central.local_offset)
     local = _read_local(archive, central.local_offset, directory_offset)
     _reject_zip64_header(local.header)
-    _require_agreement(local.header, central.header)
+    _require_layout_agreement(local.header, central.header)
     _reject_unsupported(central.header, name_bytes)
+    _require_data_agreement(local.header, central.header)
     data_start = local.data_start
     data_end = data_start + central.header.compressed_size
     if data_start > len(archive) or data_end < data_start or data_end > len(archive):

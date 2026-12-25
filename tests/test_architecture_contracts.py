@@ -841,17 +841,18 @@ def _flattened(text: str) -> str:
     return " ".join(text.split())
 
 
-def test_pr20_design_is_frozen_and_implementation_in_progress() -> None:
+def test_pr20_implementation_is_complete_and_reviewed() -> None:
     current_state = _flattened(
         (REPOSITORY_ROOT / "docs" / "context" / "current-state.md").read_text(encoding="utf-8")
     )
     adr = _flattened(_contract(11))
 
     assert (
-        "`PR20 feat/cnbv-three-period-parser` — DESIGN FROZEN / IMPLEMENTATION IN PROGRESS."
+        "`PR20 feat/cnbv-three-period-parser` — IMPLEMENTATION COMPLETE / REVIEWED."
         in current_state
     )
-    assert "PR20 DESIGN FROZEN / IMPLEMENTATION IN PROGRESS" in current_state
+    assert "PR20 IMPLEMENTATION COMPLETE / REVIEWED" in current_state
+    assert "DESIGN FROZEN / IMPLEMENTATION IN PROGRESS" not in current_state
     assert (
         "Phase 1 is complete: it implements the bounded raw-DEFLATE member stream locally"
         in current_state
@@ -868,14 +869,14 @@ def test_pr20_design_is_frozen_and_implementation_in_progress() -> None:
         "independent review:"
     ) in current_state
     assert "Phase 4 selector tests use synthetic offline data." in current_state
-    assert "Phase 5 is implemented locally and is pending independent review:" in current_state
+    assert "Phase 5 is complete, including independent review:" in current_state
     assert "full retained observed snapshot" in current_state
     assert "tiny real-derived parser-compatibility fixture" in current_state
     assert "That fixture is not publication evidence" in current_state
     assert "docs/context/pr20-phase5-local-integration.md" in current_state
     assert "The real-derived fixture (Phase 5) is not started." not in current_state
     assert "tested only with synthetic offline data." not in current_state
-    assert "The final complete PR20 implementation review is pending." in current_state
+    assert "The final complete PR20 implementation review is complete." in current_state
     proof = _flattened(
         (
             REPOSITORY_ROOT / "docs" / "context" / "pr20-phase5-local-integration.md"
@@ -915,7 +916,7 @@ def test_pr20_design_is_frozen_and_implementation_in_progress() -> None:
     ) in current_state
     assert "Catalog parsing is not implemented." not in current_state
     assert "Phase 2 still awaits independent review of that correction." not in current_state
-    assert "No push or pull request has been opened." in current_state
+    assert "No push or pull request has been opened." not in current_state
     zip_stream = (
         REPOSITORY_ROOT / "src" / "mx_bank_monitor" / "ingestion" / "zip_stream.py"
     ).read_text(encoding="utf-8")
@@ -946,8 +947,8 @@ def test_pr20_design_is_frozen_and_implementation_in_progress() -> None:
         "72 raw rows",
         "PR20_FULL_ZIP_STREAM_CAP_DESIGN_RESOLVED",
         "1 GiB (1,073,741,824-byte) cap",
-        "The runtime gate is not satisfied until the reviewed implementation and the complete "
-        "PR20 test suite pass.",
+        "The reviewed implementation and the complete PR20 test suite pass, so the runtime gate "
+        "is satisfied when PR20 merges.",
         "Reporting scope, source units, and `period_end` remain unresolved and are deferred to "
         "PR21.",
         "PR21 `saldo` gate",
@@ -1302,7 +1303,7 @@ def test_pr20_phase4_target_selection_lives_only_in_the_use_case_module() -> Non
     for path in sorted((REPOSITORY_ROOT / "config").rglob("*")):
         if path.is_file():
             text = path.read_text(encoding="utf-8")
-            for literal in _PR20_TARGET_LITERALS[:7]:
+            for literal in _PR20_TARGET_LITERALS:
                 assert literal not in text, f"{literal} leaked into {path.name}"
 
 

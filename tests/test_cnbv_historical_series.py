@@ -8,6 +8,7 @@ import re
 import struct
 import zipfile
 import zlib
+from dataclasses import fields
 from decimal import Decimal, getcontext
 from pathlib import Path
 
@@ -74,6 +75,14 @@ _REJECTED_NUMBERS = (
     "-0.0",
     "-0.00",
     '"1.0"',
+    "1.50",
+    "0.00",
+    "-1.20",
+    "1.0e-05",
+    "1.20e-05",
+    "0e-05",
+    "10e-05",
+    "1e-005",
 )
 _ACCEPTED_PERIODS = (
     ("100001", 1000, 1),
@@ -345,21 +354,40 @@ def test_wrong_header_is_layout_drift() -> None:
     assert "value" not in raised.value.safe_summary
 
 
+def test_wrong_header_with_space_inside_column_name_is_layout_drift() -> None:
+    wrong = HISTORICAL_SERIES_HEADER.replace("sector", "sec tor").encode("ascii") + b"\r\n"
+    with pytest.raises(SourceLayoutDriftError) as raised:
+        _parse(wrong + _row())
+
+    assert type(raised.value) is SourceLayoutDriftError
+    assert not isinstance(raised.value, SourceRowInvalidError)
+    assert raised.value.code == "source_layout_drift"
+
+
 @pytest.mark.parametrize(
     ("payload", "reason"),
     [
         (_document(_row(valor="1.0,9")), "extra_column"),
         (_document(b'40,00000042,"000123","200012",130\r\n'), "missing_column"),
         (_document(b'"40",00000042,"000123","200012",130,1.0\r\n'), "quoting"),
+        (_document(b'40,"00000042","000123","200012",130,1.0\r\n'), "quoting"),
+        (_document(b'40,00000042,000123,"200012",130,1.0\r\n'), "quoting"),
+        (_document(b'40,00000042,"000123",200012,130,1.0\r\n'), "quoting"),
+        (_document(b'40,00000042,"000123","200012","130",1.0\r\n'), "quoting"),
+        (_document(_row(valor='"1.0"')), "quoted_value"),
         (_document(_row(valor="1.0,")), "trailing_delimiter"),
+        (_document(b'40,00000042,"000123","200012",130,\r\n'), "trailing_delimiter"),
         (_document(b' 40,00000042,"000123","200012",130,1.0\r\n'), "whitespace"),
         (_document(_row(valor="1.0 ")), "whitespace"),
-        (_document(_row(valor='"1.0"')), "quoted_value"),
         (_document(_row(saldo="999", valor="62516525208.00001")), "unknown_saldo"),
         (_document(_row(valor="-0.0")), "negative_zero"),
         (_document(b'41,00000042,"000123","200012",130,1.0\r\n'), "sector"),
         (_document(b'40,0000042,"000123","200012",130,1.0\r\n'), "idconcepto"),
+        (_document(b'40,000000042,"000123","200012",130,1.0\r\n'), "idconcepto"),
+        (_document(b'40,0000004a,"000123","200012",130,1.0\r\n'), "idconcepto"),
         (_document(b'40,00000042,"0001234","200012",130,1.0\r\n'), "entidad"),
+        (_document(b'40,00000042,"","200012",130,1.0\r\n'), "entidad"),
+        (_document(b'40,00000042,"00012a","200012",130,1.0\r\n'), "entidad"),
         (_document(b'40,00000042,"000123","202613",130,1.0\r\n'), "periodo"),
     ],
 )
@@ -416,7 +444,13 @@ def test_source_number_preserves_raw_and_exact_decimal(token: str) -> None:
     assert number.raw == token
     assert type(number.value) is Decimal
     assert number.value == Decimal(token)
+    assert number.value.as_tuple() == Decimal(token).as_tuple()
     assert number == SourceNumber(token, Decimal(token))
+
+
+def test_source_number_rejects_inconsistent_value() -> None:
+    with pytest.raises(ValueError):
+        SourceNumber("1.0", Decimal("2.0"))
 
 
 @pytest.mark.parametrize("token", _REJECTED_NUMBERS)
@@ -452,6 +486,19 @@ def test_negative_zero_cannot_be_constructed() -> None:
         SourceNumber("-0.0", Decimal("-0.0"))
     with pytest.raises(ValueError):
         SourceNumber("0.0", Decimal("-0.0"))
+
+
+def test_historical_row_and_period_field_sets_are_frozen() -> None:
+    assert tuple(field.name for field in fields(HistoricalSeriesRow)) == (
+        "line_number",
+        "sector",
+        "idconcepto",
+        "entidad",
+        "periodo",
+        "saldo",
+        "valor",
+    )
+    assert tuple(field.name for field in fields(SourcePeriod)) == ("raw", "year", "month")
 
 
 def test_quoted_empty_valor_is_retained_and_identity_excludes_valor() -> None:
@@ -571,6 +618,19 @@ def test_row_failure_inside_a_zip_does_not_return_a_scan() -> None:
     assert returned is None
 
 
+def test_empty_zip_member_is_layout_drift_not_row_invalid() -> None:
+    returned = None
+    with open_zip_member_stream(_zip(b""), member_name=MEMBER) as stream:
+        with pytest.raises(SourceLayoutDriftError) as raised:
+            returned = _scan_historical_series(stream, on_row=lambda _row: None)
+        assert stream.result is not None
+
+    assert returned is None
+    assert type(raised.value) is SourceLayoutDriftError
+    assert not isinstance(raised.value, SourceRowInvalidError)
+    assert raised.value.code == "source_layout_drift"
+
+
 def test_internal_consumer_exception_propagates_unchanged() -> None:
     class ApplicationFailure(RuntimeError):
         pass
@@ -595,7 +655,7 @@ def test_production_parser_does_not_accumulate_or_normalize() -> None:
     assert "quantize(" not in source
     assert "round(" not in source
     assert "create_decimal(" not in source
-    assert "csv" not in source
+    assert re.search(r"^\s*(?:import|from)\s+csv\b", source, re.MULTILINE) is None
     for literal in (
         "040012",
         "040072",

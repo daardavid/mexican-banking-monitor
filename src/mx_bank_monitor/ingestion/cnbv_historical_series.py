@@ -40,6 +40,7 @@ _MAX_PHYSICAL_LINE_BYTES: Final = 256
 _MAX_CONTENT_BYTES: Final = _MAX_PHYSICAL_LINE_BYTES - 2
 _CR: Final = 0x0D
 _LF: Final = 0x0A
+_MEMBER_NAME: Final = "sh_datos_40.csv"
 _HEADER: Final = b'"sector","idconcepto","entidad","periodo","saldo","valor"'
 _SALDO_130: Final = b"130"
 _SALDO_133: Final = b"133"
@@ -357,10 +358,6 @@ class HistoricalSeriesReader:
             content = line[:-2]
             if content == b"":
                 raise _invalid(line_number, "blank_line")
-            if _WHITESPACE.search(content) is not None:
-                raise _invalid(line_number, "whitespace")
-            if _LINE_BREAK.search(content) is not None:
-                raise _invalid(line_number, "row_grammar")
             if not self._header_seen:
                 if content != _HEADER:
                     raise SourceLayoutDriftError(
@@ -368,6 +365,10 @@ class HistoricalSeriesReader:
                     )
                 self._header_seen = True
                 continue
+            if _WHITESPACE.search(content) is not None:
+                raise _invalid(line_number, "whitespace")
+            if _LINE_BREAK.search(content) is not None:
+                raise _invalid(line_number, "row_grammar")
             row = _parse_row(content, line_number)
             self._data_row_count += 1
             yield row
@@ -450,8 +451,8 @@ def _decode_catalog(content: bytes, role: str) -> str:
         raise _catalog_invalid(role, content.count(b"\n", 0, nul) + 1, "nul")
     try:
         return content.decode("utf-8")
-    except UnicodeError:
-        raise _catalog_invalid(role, 1, "utf8") from None
+    except UnicodeDecodeError as exc:
+        raise _catalog_invalid(role, content.count(b"\n", 0, exc.start) + 1, "utf8") from None
 
 
 def _catalog_records(content: bytes, role: str) -> tuple[tuple[int, str], ...]:
@@ -845,13 +846,15 @@ def _historical_catalog_closure(
         raise SourceContractError(
             "required artifact role historical_series_data was not observed in its format"
         )
+    if structure.member_name != _MEMBER_NAME:
+        raise SourceLayoutDriftError("The ZIP member is not the expected historical member.")
     scratch = _ClosureScratch(concept_catalog, institution_catalog)
 
     def on_row(row: HistoricalSeriesRow) -> None:
         scratch.observe(row)
         observe(row)
 
-    with open_zip_member_stream(historical.content, member_name=structure.member_name) as stream:
+    with open_zip_member_stream(historical.content, member_name=_MEMBER_NAME) as stream:
         scan = _scan_historical_series(stream, on_row)
     return HistoricalCatalogClosure(
         concept_catalog=concept_catalog,

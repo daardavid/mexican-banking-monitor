@@ -539,7 +539,7 @@ def _catalog_subset(
 
 def _historical_fixture(
     rows: tuple[tuple[int, bytes, tuple[str, ...]], ...],
-) -> tuple[bytes, tuple[dict[str, object], ...]]:
+) -> tuple[bytes, tuple[dict[str, object], ...], set[tuple[str, str]], set[tuple[str, str]]]:
     body = bytearray(HISTORICAL_SERIES_HEADER.encode("ascii") + b"\r\n")
     manifest_rows: list[dict[str, object]] = []
     concept_keys: set[tuple[str, str]] = set()

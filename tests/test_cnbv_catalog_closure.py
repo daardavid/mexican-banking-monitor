@@ -7,6 +7,7 @@ import io
 import struct
 import zipfile
 import zlib
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from hashlib import sha256
 from types import MappingProxyType
@@ -22,6 +23,7 @@ from mx_bank_monitor.ingestion.cnbv_historical_series import (
 )
 from mx_bank_monitor.ingestion.cnbv_portfolio import (
     CONCEPT_CATALOG_HEADER,
+    HISTORICAL_MEMBER_NAME,
     INSTITUTION_CATALOG_HEADER,
 )
 from mx_bank_monitor.ingestion.discovery import (
@@ -53,6 +55,14 @@ _CONCEPT_GRAMMAR = (
     ('40,1,00000001,"Alpha",2,3,4,9', "extra_column"),
     ('40,1,00000001,"Alpha",2,3,4,', "trailing_delimiter"),
     ('40,1,00000001,"Alpha,2,3,4', "quoting"),
+    ('"40",1,00000001,"Alpha",2,3,4', "quoting"),
+    ('40,"1",00000001,"Alpha",2,3,4', "quoting"),
+    ('40,1,"00000001","Alpha",2,3,4', "quoting"),
+    ('40,1,00000001,"Alpha","2",3,4', "quoting"),
+    ('40,1,00000001,"Alpha",2,"3",4', "quoting"),
+    ('40,1,00000001,"Alpha",2,3,"4"', "quoting"),
+    ('40,1,00000001,"Al"pha",2,3,4', "quoting"),
+    ('40,1,00000001,"Al""pha",2,3,4', "quoting"),
 )
 _INSTITUTION_GRAMMAR = (
     ('40,000123,"Alfa",7,"Grupo",1', "quoting"),
@@ -60,6 +70,15 @@ _INSTITUTION_GRAMMAR = (
     ('40,"000123","Alfa",7,"Grupo",1,9', "extra_column"),
     ('40,"000123","Alfa",7,"Grupo",1,', "trailing_delimiter"),
     ('40,"000123","Alfa,7,"Grupo",1', "quoting"),
+    ('"40","000123","Alfa",7,"Grupo",1', "quoting"),
+    ('40,"000123",Alfa,7,"Grupo",1', "quoting"),
+    ('40,"000123","Alfa","7","Grupo",1', "quoting"),
+    ('40,"000123","Alfa",7,Grupo,1', "quoting"),
+    ('40,"000123","Alfa",7,"Grupo","1"', "quoting"),
+    ('40,"000123","Al"fa",7,"Grupo",1', "quoting"),
+    ('40,"000123","Al""fa",7,"Grupo",1', "quoting"),
+    ('40,"000123","Alfa",7,"Gru"po",1', "quoting"),
+    ('40,"000123","Alfa",7,"Gru""po",1', "quoting"),
 )
 
 
@@ -86,6 +105,39 @@ def _institution_line(
     orden: str = "1",
 ) -> str:
     return f'{sector},"{entidad}","{nombre_entidad}",{grupo},"{nombre_grupo}",{orden}'
+
+
+_UNQUOTED_CORRUPTIONS: tuple[str, ...] = ("a", "\uff11", " ", "-")
+_CONCEPT_UNQUOTED_TOKENS: dict[str, str] = {
+    "sector": "40",
+    "idtema": "1",
+    "idconcepto": "00000001",
+    "nivel": "2",
+    "indicador": "3",
+    "orden": "4",
+}
+_INSTITUTION_UNQUOTED_TOKENS: dict[str, str] = {
+    "sector": "40",
+    "grupo": "7",
+    "orden": "1",
+}
+
+
+def _corrupted_grammar(
+    builder: Callable[..., str], tokens: Mapping[str, str]
+) -> tuple[tuple[str, str], ...]:
+    cases: list[tuple[str, str]] = []
+    for column, token in tokens.items():
+        for corruption in _UNQUOTED_CORRUPTIONS:
+            values = {**tokens, column: token + corruption}
+            cases.append((builder(**values), column))
+    return tuple(cases)
+
+
+_CONCEPT_GRAMMAR += _corrupted_grammar(_concept_line, _CONCEPT_UNQUOTED_TOKENS)
+_INSTITUTION_GRAMMAR += _corrupted_grammar(
+    _institution_line, _INSTITUTION_UNQUOTED_TOKENS
+)
 
 
 def _concept_bytes(*lines: str, header: str = CONCEPT_CATALOG_HEADER) -> bytes:
@@ -118,10 +170,10 @@ def _historical_bytes(*rows: str) -> bytes:
     return ("\r\n".join((header, *rows)) + "\r\n").encode("ascii")
 
 
-def _zip(payload: bytes) -> bytes:
+def _zip(payload: bytes, member_name: str = MEMBER) -> bytes:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        archive.writestr(MEMBER, payload)
+        archive.writestr(member_name, payload)
     return buffer.getvalue()
 
 
@@ -141,11 +193,12 @@ def _artifact(
     *,
     filename: str | None = None,
     uncompressed: int | None = None,
+    member_name: str = MEMBER,
 ) -> ValidatedArtifact:
     artifact_format = FORMATS[role]
     if artifact_format is SourceFormat.ZIP:
         structure: ZipMemberStructure | CsvTextStructure = ZipMemberStructure(
-            member_name=MEMBER,
+            member_name=member_name,
             member_uncompressed_size=len(content) if uncompressed is None else uncompressed,
             header_sha256="d" * 64,
         )
@@ -221,8 +274,11 @@ def _observe(
     *,
     archive: bytes | None = None,
     roles: tuple[str, ...] | None = None,
+    member_name: str = MEMBER,
 ) -> ObservedRelease:
-    archive_bytes = _zip(historical_payload) if archive is None else archive
+    archive_bytes = (
+        _zip(historical_payload, member_name=member_name) if archive is None else archive
+    )
     contents = {
         "concept_catalog": concept,
         "institution_catalog": institution,
@@ -234,6 +290,7 @@ def _observe(
             role,
             contents[role],
             uncompressed=len(historical_payload) if role == "historical_series_data" else None,
+            member_name=member_name,
         )
         for role in selected
     ]
@@ -387,6 +444,26 @@ def test_concept_quoting_and_columns(line: str, reason: str) -> None:
 def test_institution_quoting_and_columns(line: str, reason: str) -> None:
     error = _invalid("institution_catalog", _institution_bytes(line))
     assert reason in error.safe_summary
+
+
+@pytest.mark.parametrize("role", ["concept_catalog", "institution_catalog"])
+def test_invalid_utf8_on_a_later_catalog_line_names_that_line(role: str) -> None:
+    token = b"Alpha" if role == "concept_catalog" else b"Alfa"
+    content = _valid(role).replace(token, token[:2] + b"\xff" + token[2:])
+    error = _invalid(role, content)
+
+    assert "line 2" in error.safe_summary
+    assert "utf8" in error.safe_summary
+
+
+@pytest.mark.parametrize("role", ["concept_catalog", "institution_catalog"])
+def test_empty_catalog_bytes_are_layout_drift_not_row_invalid(role: str) -> None:
+    with pytest.raises(SourceLayoutDriftError) as raised:
+        historical._catalog_records(b"", role)
+
+    assert type(raised.value) is SourceLayoutDriftError
+    assert not isinstance(raised.value, SourceRowInvalidError)
+    assert raised.value.code == "source_layout_drift"
 
 
 def test_duplicate_catalog_keys_fail_without_a_winner() -> None:
@@ -632,6 +709,25 @@ def test_historical_row_syntax_returns_no_closure() -> None:
 
     assert result is None
     assert "1.0" not in raised.value.safe_summary
+
+
+def test_historical_member_name_matches_the_frozen_portfolio_constant() -> None:
+    assert historical._MEMBER_NAME == HISTORICAL_MEMBER_NAME
+
+
+@pytest.mark.parametrize("member_name", ["other.csv", "../sh_datos_40.csv"])
+def test_historical_member_name_must_be_the_frozen_member(member_name: str) -> None:
+    concept, institution = _closure_catalogs()
+    payload = _historical_bytes(*_closure_rows())
+    result = None
+    with pytest.raises(SourceLayoutDriftError) as raised:
+        result = parse_historical_catalog_closure(
+            _observe(concept, institution, payload, member_name=member_name)
+        )
+
+    assert result is None
+    assert type(raised.value) is SourceLayoutDriftError
+    assert not isinstance(raised.value, SourceRowInvalidError)
 
 
 def test_closure_scratch_is_bounded_by_catalog_keys() -> None:

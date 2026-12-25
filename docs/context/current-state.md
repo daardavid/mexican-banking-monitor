@@ -22,7 +22,7 @@ not a changelog and does not make the roadmap executable.
   production deployment is COMPLETE / VERIFIED. Production contains
   `semantic.canonical_observations_v1`. PR19 `feat/cnbv-release-discovery` is
   MERGED / COMPLETE. NO PRODUCTION DEPLOYMENT REQUIRED. NO DATABASE MIGRATION. PR20
-  `feat/cnbv-three-period-parser` is DESIGN FROZEN / IMPLEMENTATION IN PROGRESS.
+  `feat/cnbv-three-period-parser` is IMPLEMENTATION COMPLETE / REVIEWED.
 
 ## Implemented now
 
@@ -223,7 +223,7 @@ PR16 PRODUCTION DEPLOYMENT COMPLETE / VERIFIED; PR17 MERGED / COMPLETE;
 PR17 PRODUCTION DEPLOYMENT COMPLETE / VERIFIED; PR18 MERGED / COMPLETE;
 PR18 PRODUCTION DEPLOYMENT COMPLETE / VERIFIED; PR19 MERGED / COMPLETE;
 PR19 NO PRODUCTION DEPLOYMENT REQUIRED; PR19 NO DATABASE MIGRATION;
-PR20 DESIGN FROZEN / IMPLEMENTATION IN PROGRESS`
+PR20 IMPLEMENTATION COMPLETE / REVIEWED`
 
 Architecture ADRs 0003–0007 are accepted and frozen on `main`. They establish separate institution
 and registration identity, temporal/review and supersession semantics, controlled reporting scope,
@@ -236,7 +236,7 @@ ADR 0011 is Accepted on the PR20 feature branch `feat/cnbv-three-period-parser` 
 frozen on `main`. ADR 0011 is the durable PR20 parsing contract. This summary does not replace
 it.
 
-- PR20 is DESIGN FROZEN / IMPLEMENTATION IN PROGRESS. Phase 1 is complete: it implements
+- PR20 is IMPLEMENTATION COMPLETE / REVIEWED. Phase 1 is complete: it implements
   the bounded raw-DEFLATE member stream locally, including the authoritative runtime
   decompressed-byte counter and the 1 GiB cap. Phase 2 is complete, including its
   corrective commit and independent review: bounded physical-line reading, strict
@@ -249,17 +249,18 @@ it.
   selector, the reviewed three-period source selection, five-field identity enforcement
   over retained rows, and the exact 72-row slice result whose `source_period_min` and
   `source_period_max` span every row of the historical member, built in one historical
-  pass. Phase 4 selector tests use synthetic offline data. Phase 5 is implemented
-  locally and is pending independent review: the production parser passed against the
+  pass. Phase 4 selector tests use synthetic offline data. Phase 5 is complete,
+  including independent review: the production parser passed against the
   full retained observed snapshot, and a tiny real-derived parser-compatibility fixture
   is committed. That fixture is not publication evidence, and the full historical ZIP,
   the decompressed historical CSV, and the full catalogs are not stored in the
   repository. The local integration proof is recorded in
   `docs/context/pr20-phase5-local-integration.md`. The final complete PR20
-  implementation review is pending. No push or pull request has been opened. ADR 0011
-  remains frozen on the feature branch `feat/cnbv-three-period-parser` and is not yet
-  frozen on `main`. The runtime gate is not satisfied until the reviewed implementation
-  and the complete PR20 test suite pass.
+  implementation review is complete. Its corrections cover data-descriptor and header
+  drift classification, the frozen historical member name, and the reported line of
+  invalid catalog UTF-8, with added contract tests. After those corrections the parser
+  was run again on the full retained snapshot and reproduced the committed fixture byte
+  for byte. ADR 0011 becomes frozen on `main` when PR20 merges.
 - The PR20 source spike reviewed the same snapshot as PR19 (release identity unchanged). The
   historical member has 13,964,445 data rows.
 - Source row identity is the five-field key `(sector, idconcepto, entidad, periodo.raw, saldo)`.
@@ -488,7 +489,8 @@ it.
   VERIFIED.
 - `PR19 feat/cnbv-release-discovery` — MERGED / COMPLETE. NO PRODUCTION DEPLOYMENT REQUIRED.
   NO DATABASE MIGRATION.
-- `PR20 feat/cnbv-three-period-parser` — DESIGN FROZEN / IMPLEMENTATION IN PROGRESS.
+- `PR20 feat/cnbv-three-period-parser` — IMPLEMENTATION COMPLETE / REVIEWED. NO DATABASE
+  MIGRATION.
 - Regulatory Data Core v1 schema work — STARTED / PR10 AND PR11 DEPLOYED / VERIFIED; PR12 MERGED /
   COMPLETE with production Storage PROVISIONED / VERIFIED; PR13 MERGED / COMPLETE with production
   deployment COMPLETE / VERIFIED; PR14 MERGED / COMPLETE with production deployment COMPLETE /
@@ -546,8 +548,8 @@ it.
   reads only enough bytes to verify the header and does not discharge this gate. The design
   is resolved in ADR 0011 as `PR20_FULL_ZIP_STREAM_CAP_DESIGN_RESOLVED`: the runtime counter
   is authoritative, the cap is 1 GiB, and `ZipInfo.file_size` is only an early guard. The
-  runtime gate is not satisfied until the reviewed implementation and the complete PR20 test
-  suite pass.
+  reviewed implementation and the complete PR20 test suite pass, so the runtime gate is
+  satisfied when PR20 merges.
 - The roadmap phrase "June 2026 release" cannot currently be interpreted as a retrievable
   distinct monthly artifact. The current official cumulative file already extends beyond
   June 2026. Before PR21 depends on that phrase operationally, interpret the vertical slice
