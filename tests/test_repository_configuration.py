@@ -114,6 +114,12 @@ def test_migration_validation_pins_cli_and_fails_fast() -> None:
     assert smoke_step["run"].endswith("--file=supabase/tests/migration_smoke.sql")
     assert "--host=127.0.0.1" in smoke_step["run"]
 
+    integration_step = named_steps["Run database integration tests"]
+    assert "host=127.0.0.1" in integration_step["env"]["MBM_TEST_DATABASE_ADMIN_URL"]
+    assert "tests/test_definitions_publisher.py" in integration_step["run"]
+    assert "tests/test_regulatory_slice.py" in integration_step["run"]
+    assert integration_step.get("continue-on-error") is not True
+
     cleanup_step = named_steps["Stop local database"]
     assert cleanup_step["if"] == "${{ always() }}"
     assert cleanup_step["run"] == (

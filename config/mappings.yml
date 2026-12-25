@@ -1,5 +1,68 @@
 schema_version: 2
 
-# Regulatory concepts and mappings stay empty until exact CNBV taxonomy evidence is curated.
-regulatory_concepts: []
-mappings: []
+# Codes are exact CNBV historical series concept codes and labels are verbatim catalog labels.
+regulatory_concepts:
+  - source_code: cnbv_portfolio
+    code: "40100185"
+    definition_version: 1
+    label: Cartera de crédito con riesgo de crédito
+    definition: Total loan portfolio with credit risk before allowances, covering stages 1, 2, and 3 and loans measured at fair value.
+    reporting_scope_codes: [individual_legal_entity, bank_with_sofom_er]
+    lifecycle: active
+    valid_from: 2000-12-01
+  - source_code: cnbv_portfolio
+    code: "40100085"
+    definition_version: 1
+    label: Captación tradicional
+    definition: Traditional funding balance as defined by CNBV, including issued debt securities.
+    reporting_scope_codes: [individual_legal_entity, bank_with_sofom_er]
+    lifecycle: active
+    valid_from: 2000-12-01
+  - source_code: cnbv_portfolio
+    code: "40100013"
+    definition_version: 1
+    label: Resultado neto
+    definition: Net income accumulated from 1 January through the end of the reported month.
+    reporting_scope_codes: [individual_legal_entity, bank_with_sofom_er]
+    lifecycle: active
+    valid_from: 2000-12-01
+
+# Validity starts with the reviewed fiscal year. CNBV states that January 2022 broke comparability,
+# so earlier periods need their own reviewed mapping versions.
+mappings:
+  - source_code: cnbv_portfolio
+    regulatory_concept_code: "40100185"
+    regulatory_concept_definition_version: 1
+    canonical_concept_code: gross_loans
+    reporting_scope_code: individual_legal_entity
+    definition_version: 1
+    transformation_key: null
+    comparability: EXACT
+    lifecycle: active
+    methodology_notes: CNBV reports this total before "Cartera de crédito (neto)". Deferred items and loan-loss allowances sit outside it.
+    provenance: ADR 0011 reviewed source selection and ADR 0012.
+    valid_from: 2026-01-01
+  - source_code: cnbv_portfolio
+    regulatory_concept_code: "40100085"
+    regulatory_concept_definition_version: 1
+    canonical_concept_code: traditional_deposits
+    reporting_scope_code: individual_legal_entity
+    definition_version: 1
+    transformation_key: null
+    comparability: EXACT
+    lifecycle: active
+    methodology_notes: The canonical concept follows the CNBV line, which includes issued debt securities.
+    provenance: ADR 0011 reviewed source selection and ADR 0012.
+    valid_from: 2026-01-01
+  - source_code: cnbv_portfolio
+    regulatory_concept_code: "40100013"
+    regulatory_concept_definition_version: 1
+    canonical_concept_code: net_income_ytd
+    reporting_scope_code: individual_legal_entity
+    definition_version: 1
+    transformation_key: null
+    comparability: EXACT
+    lifecycle: active
+    methodology_notes: The source value is already cumulative for the fiscal year. No conversion is applied.
+    provenance: ADR 0011 reviewed source selection and ADR 0012.
+    valid_from: 2026-01-01

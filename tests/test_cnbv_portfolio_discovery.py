@@ -466,7 +466,7 @@ def test_d1_repository_config_constructs_the_adapter() -> None:
     release = adapter.discover()
 
     assert release.source_code == "cnbv_portfolio"
-    assert release.source_definition_version == 1
+    assert release.source_definition_version == 2
     assert release.identity_scheme == IDENTITY_SCHEME
     assert release.release_family_key == RELEASE_FAMILY_KEY
     assert [item.original_url for item in release.artifacts] == [

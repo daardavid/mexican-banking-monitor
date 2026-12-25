@@ -378,9 +378,8 @@ def test_pr15a_is_recorded_as_merged_and_production_verified() -> None:
         in current_state
     )
     assert (
-        "`PR21 feat/cnbv-regulatory-slice` is the\n  first roadmap PR expected to discharge "
-        "this gate."
-        in current_state
+        "PR21 discharges this gate: a policy decision commits in the same transaction as its new "
+        "fact" in _flattened(current_state)
     )
     assert (
         "Sibling successor arbitration is enforced by the deployed PR16 fail-closed accepted "
@@ -820,7 +819,7 @@ def test_pr19_is_recorded_as_merged_and_complete() -> None:
     )
     assert "package consistency" in current_state
     assert "publication eligibility" in current_state
-    assert "PR19 intentionally defines no arbitrary quiet window." in current_state
+    assert "PR19 intentionally defines no arbitrary quiet window." in _flattened(current_state)
     assert "PR20_FULL_ZIP_STREAM_CAP_REQUIRED" in current_state
     assert "ZipInfo.file_size" in current_state
     assert 'roadmap phrase "June 2026 release"' in current_state
@@ -841,17 +840,42 @@ def _flattened(text: str) -> str:
     return " ".join(text.split())
 
 
-def test_pr20_implementation_is_complete_and_reviewed() -> None:
+def test_pr21_state_and_adr_0012_are_recorded() -> None:
+    current_state = _flattened(
+        (REPOSITORY_ROOT / "docs" / "context" / "current-state.md").read_text(encoding="utf-8")
+    )
+    adr = _flattened(_contract(12))
+
+    for statement in (
+        "`PR21 feat/cnbv-regulatory-slice` — IMPLEMENTED / NOT RUN IN PRODUCTION.",
+        "ADR 0012 is Accepted.",
+        "`130` is `individual_legal_entity` and `133` is `bank_with_sofom_er`.",
+        "remains an approved inference, not a CNBV statement about the series.",
+        "Production still has zero published definitions.",
+        "it needs the Storage solution above and an explicit authorization",
+    ):
+        assert statement in current_state
+    for statement in (
+        "Inference, approved by the project owner on 2026-12-25",
+        "`133` is never labelled `consolidated`.",
+        "A successor is never accepted automatically.",
+        "no production run may happen until a separately reviewed capacity or transport solution "
+        "exists.",
+    ):
+        assert statement in adr
+
+
+def test_pr20_is_recorded_as_merged_and_complete() -> None:
     current_state = _flattened(
         (REPOSITORY_ROOT / "docs" / "context" / "current-state.md").read_text(encoding="utf-8")
     )
     adr = _flattened(_contract(11))
 
     assert (
-        "`PR20 feat/cnbv-three-period-parser` — IMPLEMENTATION COMPLETE / REVIEWED."
+        "`PR20 feat/cnbv-three-period-parser` — MERGED / COMPLETE."
         in current_state
     )
-    assert "PR20 IMPLEMENTATION COMPLETE / REVIEWED" in current_state
+    assert "PR20 MERGED / COMPLETE" in current_state
     assert "DESIGN FROZEN / IMPLEMENTATION IN PROGRESS" not in current_state
     assert (
         "Phase 1 is complete: it implements the bounded raw-DEFLATE member stream locally"
@@ -930,10 +954,7 @@ def test_pr20_implementation_is_complete_and_reviewed() -> None:
         "class HistoricalSeriesRow",
     ):
         assert absent not in zip_stream
-    assert (
-        "ADR 0011 is Accepted on the PR20 feature branch `feat/cnbv-three-period-parser` "
-        "and is not yet frozen on `main`."
-    ) in current_state
+    assert "ADR 0011 is Accepted and frozen on `main`." in current_state
     assert "ADR 0010 is Accepted and frozen on `main`." in current_state
     assert "ADR 0010 remains unchanged." in current_state
     for statement in (
@@ -941,20 +962,15 @@ def test_pr20_implementation_is_complete_and_reviewed() -> None:
         "13,964,445 data rows",
         "`(sector, idconcepto, entidad, periodo.raw, saldo)`",
         "The four-field key without `saldo` is not unique.",
-        "`saldo` codes `130` and `133` are preserved as an opaque source dimension.",
-        "The meaning of `saldo` is unresolved.",
-        "PR20 asserts no reporting scope.",
+        "PR20 preserves `saldo` codes `130` and `133` as an opaque source dimension and asserts no "
+        "reporting scope.",
         "72 raw rows",
         "PR20_FULL_ZIP_STREAM_CAP_DESIGN_RESOLVED",
         "1 GiB (1,073,741,824-byte) cap",
-        "The reviewed implementation and the complete PR20 test suite pass, so the runtime gate "
-        "is satisfied when PR20 merges.",
-        "Reporting scope, source units, and `period_end` remain unresolved and are deferred to "
-        "PR21.",
+        "The reviewed implementation is merged, so the runtime gate is satisfied.",
         "PR21 `saldo` gate",
-        "PR20 does not discharge them either.",
         "PR21 package-consistency gate",
-        "PR21 must define and prove package consistency and publication eligibility.",
+        "ADR 0012 defines package consistency and publication eligibility",
         "PR20_FULL_ZIP_STREAM_CAP_REQUIRED",
         "first observed cumulative snapshot containing Apr\u2013Jun 2026",
     ):
@@ -1095,7 +1111,6 @@ def test_pr20_implementation_is_complete_and_reviewed() -> None:
 
     for document in (current_state, adr):
         for false_state in (
-            "PR20 MERGED",
             "PR20 CLOSED",
             "PR20 DEPLOYED",
             "PR20 IMPLEMENTED",
@@ -1111,9 +1126,7 @@ def test_pr20_implementation_is_complete_and_reviewed() -> None:
             "PR20 fact ingestion complete",
             "PR20_FULL_ZIP_STREAM_CAP_REQUIRED SATISFIED",
             "IMPLEMENTATION NOT STARTED",
-            "ADR 0011 is Accepted and frozen on `main`",
             "Storage capacity fixed",
-            "PR21 started",
         ):
             assert false_state not in document
         lowered = document.lower()
@@ -1300,8 +1313,10 @@ def test_pr20_phase4_target_selection_lives_only_in_the_use_case_module() -> Non
         text = path.read_text(encoding="utf-8")
         for literal in _PR20_TARGET_LITERALS:
             assert literal not in text, f"{literal} leaked into {path.name}"
+    # ADR 0012 makes these two files the editorial authority for the reviewed codes.
+    curated = {"institutions.yml", "mappings.yml"}
     for path in sorted((REPOSITORY_ROOT / "config").rglob("*")):
-        if path.is_file():
+        if path.is_file() and path.name not in curated:
             text = path.read_text(encoding="utf-8")
             for literal in _PR20_TARGET_LITERALS:
                 assert literal not in text, f"{literal} leaked into {path.name}"

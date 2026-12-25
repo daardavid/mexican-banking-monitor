@@ -5,5 +5,11 @@ reporting_scopes:
     definition_version: 1
     label: Individual legal entity
     definition: Facts reported for one regulated legal entity without an inferred consolidation perimeter.
-    rationale: Approved Regulatory Data Core v1 baseline; no additional CNBV scope is yet evidenced.
+    rationale: Approved Regulatory Data Core v1 baseline; the CNBV historical series reports it as saldo 130 (ADR 0012).
+    lifecycle: active
+  - code: bank_with_sofom_er
+    definition_version: 1
+    label: Bank with its SOFOM E.R.
+    definition: Facts for one bank consolidated only with its regulated SOFOM (SOFOM E.R.) subsidiaries, not with its other subsidiaries.
+    rationale: The CNBV historical series reports it as saldo 133 (ADR 0012).
     lifecycle: active

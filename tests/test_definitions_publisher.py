@@ -1,0 +1,299 @@
+"""Definitions publisher tests against a disposable migrated database."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from copy import deepcopy
+from pathlib import Path
+from typing import Any, LiteralString
+
+import psycopg
+import pytest
+from psycopg import sql
+
+from mx_bank_monitor.config.loader import load_config_bundle
+from mx_bank_monitor.config.models import ConfigBundle
+from mx_bank_monitor.persistence.definitions import (
+    DefinitionPublishError,
+    PublishReport,
+    canonical_json,
+    definition_hash,
+    publish_definitions,
+)
+
+CONFIG = Path(__file__).resolve().parents[1] / "config"
+SHA_1 = "1" * 40
+SHA_2 = "2" * 40
+TABLES = (
+    ("evidence", "regulators"),
+    ("evidence", "sources"),
+    ("evidence", "source_definition_versions"),
+    ("registry", "measurement_units"),
+    ("registry", "reporting_scopes"),
+    ("registry", "reporting_scope_versions"),
+    ("registry", "institutions"),
+    ("registry", "institution_definition_versions"),
+    ("registry", "regulatory_registrations"),
+    ("registry", "institution_aliases"),
+    ("registry", "institution_cohorts"),
+    ("registry", "regulatory_concepts"),
+    ("registry", "regulatory_concept_scopes"),
+    ("semantic", "canonical_concepts"),
+    ("semantic", "canonical_concept_versions"),
+    ("semantic", "canonical_concept_version_scopes"),
+    ("semantic", "concept_mappings"),
+    ("semantic", "concept_mapping_versions"),
+)
+type Documents = dict[str, Any]
+
+
+def _bundle(edit: Callable[[Documents], None] | None = None) -> ConfigBundle:
+    bundle = load_config_bundle(CONFIG)
+    if edit is None:
+        return bundle
+    documents = deepcopy(bundle.model_dump(exclude_unset=True))
+    edit(documents)
+    return ConfigBundle.model_validate(documents)
+
+
+def _editable(items: tuple[dict[str, Any], ...], code: str) -> dict[str, Any]:
+    return next(item for item in items if item["code"] == code)
+
+
+def _publish(url: str, bundle: ConfigBundle, git_sha: str = SHA_1) -> PublishReport:
+    with psycopg.connect(url) as connection:
+        return publish_definitions(connection, bundle, git_sha=git_sha)
+
+
+def _counts(url: str) -> dict[str, int]:
+    with psycopg.connect(url) as connection:
+        counts = {}
+        for schema, table in TABLES:
+            row = connection.execute(
+                sql.SQL("select count(*) from {}").format(sql.Identifier(schema, table))
+            ).fetchone()
+            assert row is not None
+            counts[f"{schema}.{table}"] = row[0]
+        return counts
+
+
+def _rows(url: str, statement: str) -> list[tuple[Any, ...]]:
+    with psycopg.connect(url) as connection:
+        return connection.execute(statement.encode()).fetchall()
+
+
+def test_hash_ignores_key_order_and_keeps_exact_text() -> None:
+    assert definition_hash({"b": 1, "a": "é"}) == definition_hash({"a": "é", "b": 1})
+    assert definition_hash({"a": "é"}) != definition_hash({"a": "e"})
+    assert canonical_json({"b": 1, "a": "é"}) == '{"a":"é","b":1}'
+
+
+def test_first_publish_projects_the_reviewed_definitions(migrated_database_url: str) -> None:
+    report = _publish(migrated_database_url, _bundle())
+
+    assert report == PublishReport(inserted=18, reused=0)
+    assert _rows(
+        migrated_database_url,
+        "select i.institution_code, r.registration_code, r.valid_from::text, r.valid_to "
+        "from registry.regulatory_registrations r join registry.institutions i "
+        "using (institution_id) order by 1",
+    ) == [
+        ("banco_azteca", "040127", "2002-10-01", None),
+        ("banorte", "040072", "2000-12-01", None),
+        ("banregio", "040058", "2000-12-01", None),
+        ("bbva_mexico", "040012", "2000-12-01", None),
+    ]
+    assert _rows(
+        migrated_database_url,
+        "select r.external_code, s.scope_code, c.concept_code, cv.definition_version, "
+        "mv.comparability from semantic.concept_mapping_versions mv "
+        "join semantic.concept_mappings m using (concept_mapping_id) "
+        "join registry.regulatory_concepts r using (regulatory_concept_id) "
+        "join registry.reporting_scopes s on s.reporting_scope_id = m.reporting_scope_id "
+        "join semantic.canonical_concepts c on c.canonical_concept_id = m.canonical_concept_id "
+        "join semantic.canonical_concept_versions cv using (canonical_concept_version_id) "
+        "order by 1",
+    ) == [
+        ("40100013", "individual_legal_entity", "net_income_ytd", 1, "EXACT"),
+        ("40100085", "individual_legal_entity", "traditional_deposits", 1, "EXACT"),
+        ("40100185", "individual_legal_entity", "gross_loans", 1, "EXACT"),
+    ]
+    assert _counts(migrated_database_url)["registry.regulatory_concept_scopes"] == 6
+    assert _rows(
+        migrated_database_url, "select unit_code, multiplier::text from registry.measurement_units"
+    ) == [("MXN", "1")]
+
+
+_VERSIONS = """
+select 'source', source_definition_version_id, definition_snapshot, config_hash, git_sha
+from evidence.source_definition_versions
+union all select 'scope', reporting_scope_version_id, definition_snapshot, definition_hash, git_sha
+from registry.reporting_scope_versions
+union all select 'institution', institution_definition_version_id, definition_snapshot,
+    definition_hash, git_sha
+from registry.institution_definition_versions
+union all select 'regulatory', regulatory_concept_id, definition_snapshot, definition_hash, git_sha
+from registry.regulatory_concepts
+union all select 'canonical', canonical_concept_version_id, definition_snapshot, definition_hash,
+    git_sha
+from semantic.canonical_concept_versions
+union all select 'mapping', concept_mapping_version_id, definition_snapshot, definition_hash,
+    git_sha
+from semantic.concept_mapping_versions
+order by 1, 2
+"""
+
+
+def test_stored_snapshots_reproduce_their_hashes(migrated_database_url: str) -> None:
+    _publish(migrated_database_url, _bundle())
+
+    stored = _rows(migrated_database_url, _VERSIONS)
+    assert len(stored) == 18
+    for kind, _, snapshot, digest, git_sha in stored:
+        assert definition_hash(snapshot) == digest
+        assert git_sha == SHA_1
+        if kind == "mapping":
+            assert snapshot["canonical_concept_definition_version"] == 1
+
+
+def test_republish_changes_nothing(migrated_database_url: str) -> None:
+    _publish(migrated_database_url, _bundle())
+    before = _counts(migrated_database_url), _rows(migrated_database_url, _VERSIONS)
+
+    assert _publish(migrated_database_url, _bundle(), SHA_2) == PublishReport(0, 18)
+    assert (_counts(migrated_database_url), _rows(migrated_database_url, _VERSIONS)) == before
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "insert into evidence.regulators (regulator_code, name, country) "
+        "values ('cnbv', 'Other name', 'MX')",
+        "insert into registry.measurement_units (unit_code, dimension, currency_code, multiplier) "
+        "values ('MXN', 'currency', 'MXN', 1000)",
+    ],
+)
+def test_conflicting_constants_publish_nothing(
+    migrated_database_url: str, statement: LiteralString
+) -> None:
+    with psycopg.connect(migrated_database_url) as connection:
+        connection.execute(statement)
+    before = _counts(migrated_database_url)
+
+    with pytest.raises(DefinitionPublishError, match="different attributes"):
+        _publish(migrated_database_url, _bundle())
+    assert _counts(migrated_database_url) == before
+
+
+def _reword_scope(documents: Documents) -> None:
+    documents["reporting_scopes"]["reporting_scopes"][0]["definition"] = "Other text."
+
+
+def _drop_institution(documents: Documents) -> None:
+    documents["institutions"]["institutions"] = documents["institutions"]["institutions"][1:]
+
+
+def _drop_mapping(documents: Documents) -> None:
+    documents["mappings"]["mappings"] = documents["mappings"]["mappings"][1:]
+
+
+def _downgrade_source(documents: Documents) -> None:
+    _editable(documents["sources"]["sources"], "cnbv_portfolio")["definition_version"] = 1
+
+
+def _bump_canonical(documents: Documents) -> None:
+    _editable(documents["concepts"]["concepts"], "gross_loans")["definition_version"] = 2
+
+
+def _change_data_nature(documents: Documents) -> None:
+    concept = _editable(documents["concepts"]["concepts"], "gross_loans")
+    concept["definition_version"] = 2
+    concept["data_nature"] = "flow_ytd"
+    concept["period_kind"] = "duration"
+
+
+def _change_registration(documents: Documents) -> None:
+    institution = _editable(documents["institutions"]["institutions"], "banorte")
+    institution["definition_version"] = 2
+    institution["registrations"][0]["valid_from"] = institution["aliases"][0]["valid_from"]
+
+
+@pytest.mark.parametrize(
+    ("edit", "message"),
+    [
+        (_reword_scope, "published with other content"),
+        (_drop_institution, "institution missing from YAML: bbva_mexico"),
+        (_drop_mapping, "mapping missing from YAML"),
+        (_downgrade_source, "version 2 is published"),
+        (_bump_canonical, "mapping .*published with other content"),
+        (_change_data_nature, "different attributes"),
+        (_change_registration, "registrations change or drop a published row"),
+    ],
+)
+def test_conflicting_yaml_publishes_nothing(
+    migrated_database_url: str, edit: Callable[[Documents], None], message: str
+) -> None:
+    _publish(migrated_database_url, _bundle())
+    before = _counts(migrated_database_url)
+
+    with pytest.raises(DefinitionPublishError, match=message):
+        _publish(migrated_database_url, _bundle(edit), SHA_2)
+
+    assert _counts(migrated_database_url) == before
+
+
+def test_new_canonical_version_needs_and_accepts_a_new_mapping_pin(
+    migrated_database_url: str,
+) -> None:
+    def edit(documents: Documents) -> None:
+        _bump_canonical(documents)
+        for mapping in documents["mappings"]["mappings"]:
+            if mapping["canonical_concept_code"] == "gross_loans":
+                mapping["definition_version"] = 2
+
+    _publish(migrated_database_url, _bundle())
+
+    assert _publish(migrated_database_url, _bundle(edit), SHA_2) == PublishReport(2, 16)
+    assert _rows(
+        migrated_database_url,
+        "select mv.definition_version, cv.definition_version "
+        "from semantic.concept_mapping_versions mv "
+        "join semantic.canonical_concept_versions cv using (canonical_concept_version_id) "
+        "join semantic.canonical_concepts c on c.canonical_concept_id = cv.canonical_concept_id "
+        "where c.concept_code = 'gross_loans' order by 1",
+    ) == [(1, 1), (2, 2)]
+
+
+def test_new_institution_version_keeps_its_registration(migrated_database_url: str) -> None:
+    def edit(documents: Documents) -> None:
+        institution = _editable(documents["institutions"]["institutions"], "banorte")
+        institution["definition_version"] = 2
+        institution["canonical_label"] = "Banorte"
+
+    _publish(migrated_database_url, _bundle())
+    before = _counts(migrated_database_url)
+
+    assert _publish(migrated_database_url, _bundle(edit), SHA_2) == PublishReport(1, 17)
+    after = _counts(migrated_database_url)
+    assert after.pop("registry.institution_definition_versions") == 5
+    assert before.pop("registry.institution_definition_versions") == 4
+    assert after == before
+
+
+def test_runtime_role_cannot_publish(migrated_database_url: str) -> None:
+    with psycopg.connect(migrated_database_url) as connection:
+        connection.execute("set role service_role")
+        connection.commit()
+        with pytest.raises(DefinitionPublishError, match="nothing was published"):
+            publish_definitions(connection, _bundle(), git_sha=SHA_1)
+        # Committing here would keep any row that the publisher failed to roll back itself.
+        connection.commit()
+
+    assert set(_counts(migrated_database_url).values()) == {0}
+
+
+def test_publishing_refuses_an_open_transaction(migrated_database_url: str) -> None:
+    with psycopg.connect(migrated_database_url) as connection:
+        connection.execute("select 1")
+        with pytest.raises(DefinitionPublishError, match="without an open transaction"):
+            publish_definitions(connection, _bundle(), git_sha=SHA_1)

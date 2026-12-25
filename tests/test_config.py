@@ -229,17 +229,32 @@ def test_repository_config_bundle_is_valid_and_deterministic() -> None:
 
     assert first.model_dump(mode="json") == second.model_dump(mode="json")
     assert len(first.sources.sources) == 3
-    assert first.institutions.institutions == ()
+    assert {
+        item.code: (item.registrations[0].registration_code, item.registrations[0].valid_from)
+        for item in first.institutions.institutions
+    } == {
+        "bbva_mexico": ("040012", date(2000, 12, 1)),
+        "banorte": ("040072", date(2000, 12, 1)),
+        "banco_azteca": ("040127", date(2002, 10, 1)),
+        "banregio": ("040058", date(2000, 12, 1)),
+    }
     assert [scope.code for scope in first.reporting_scopes.reporting_scopes] == [
-        "individual_legal_entity"
+        "individual_legal_entity",
+        "bank_with_sofom_er",
     ]
     assert [concept.code for concept in first.concepts.concepts] == [
         "gross_loans",
         "traditional_deposits",
         "net_income_ytd",
     ]
-    assert first.mappings.regulatory_concepts == ()
-    assert first.mappings.mappings == ()
+    assert {
+        item.regulatory_concept_code: (item.canonical_concept_code, item.reporting_scope_code)
+        for item in first.mappings.mappings
+    } == {
+        "40100185": ("gross_loans", "individual_legal_entity"),
+        "40100085": ("traditional_deposits", "individual_legal_entity"),
+        "40100013": ("net_income_ytd", "individual_legal_entity"),
+    }
     assert [metric.code for metric in first.metrics.metrics] == ["loans_to_deposits"]
     assert "formula:" not in (repository_root / "config" / "metrics.yml").read_text(
         encoding="utf-8"
@@ -547,11 +562,14 @@ def test_repository_cnbv_portfolio_artifact_contract() -> None:
         "https://portafolioinfdoctos.cnbv.gob.mx/Documentacion/minfo/CSV/series_historicas/BM/"
     )
 
-    assert portfolio.definition_version == 1
+    assert portfolio.definition_version == 2
     assert portfolio.adapter_key == "cnbv_portfolio"
     assert portfolio.methodological_role.value == "primary"
-    assert portfolio.reporting_scope_codes == ("individual_legal_entity",)
-    assert portfolio.lifecycle.value == "draft"
+    assert portfolio.reporting_scope_codes == (
+        "individual_legal_entity",
+        "bank_with_sofom_er",
+    )
+    assert portfolio.lifecycle.value == "active"
     assert [item.value for item in portfolio.formats] == ["csv", "zip"]
     assert "xlsx" not in {item.value for item in portfolio.formats}
     assert [
