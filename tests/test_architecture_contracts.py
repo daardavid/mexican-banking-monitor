@@ -1,3 +1,4 @@
+import ast
 import re
 from pathlib import Path
 
@@ -824,8 +825,6 @@ def test_pr19_is_recorded_as_merged_and_complete() -> None:
     assert "ZipInfo.file_size" in current_state
     assert 'roadmap phrase "June 2026 release"' in current_state
     assert "first observed cumulative snapshot containing Apr\u2013Jun 2026" in current_state
-    assert "PR20 has not started." in current_state
-    assert "`PR20 feat/cnbv-three-period-parser` — NOT STARTED." in current_state
     assert "Repository migrations: 10." in current_state
     assert "Production migrations: 10." in current_state
     assert "Pending production migrations: 0." in current_state
@@ -836,3 +835,578 @@ def test_pr19_is_recorded_as_merged_and_complete() -> None:
     assert "zero review decisions, and zero canonical observations." in current_state
     assert "PR19 does not discharge these semantic gates." in current_state
     assert "ADRs 0003\u20130009 remain unchanged." in current_state
+
+
+def _flattened(text: str) -> str:
+    return " ".join(text.split())
+
+
+def test_pr20_implementation_is_complete_and_reviewed() -> None:
+    current_state = _flattened(
+        (REPOSITORY_ROOT / "docs" / "context" / "current-state.md").read_text(encoding="utf-8")
+    )
+    adr = _flattened(_contract(11))
+
+    assert (
+        "`PR20 feat/cnbv-three-period-parser` — IMPLEMENTATION COMPLETE / REVIEWED."
+        in current_state
+    )
+    assert "PR20 IMPLEMENTATION COMPLETE / REVIEWED" in current_state
+    assert "DESIGN FROZEN / IMPLEMENTATION IN PROGRESS" not in current_state
+    assert (
+        "Phase 1 is complete: it implements the bounded raw-DEFLATE member stream locally"
+        in current_state
+    )
+    assert (
+        "Phase 2 is complete, including its corrective commit and independent review:"
+        in current_state
+    )
+    assert "`SourcePeriod`, `SourceNumber`, and `HistoricalSeriesRow`." in current_state
+    assert "Phase 3 is complete, including its independent review:" in current_state
+    assert "full historical referential closure." in current_state
+    assert (
+        "Phase 4 is complete, including its full-member source-period range correction and "
+        "independent review:"
+    ) in current_state
+    assert "Phase 4 selector tests use synthetic offline data." in current_state
+    assert "Phase 5 is complete, including independent review:" in current_state
+    assert "full retained observed snapshot" in current_state
+    assert "tiny real-derived parser-compatibility fixture" in current_state
+    assert "That fixture is not publication evidence" in current_state
+    assert "docs/context/pr20-phase5-local-integration.md" in current_state
+    assert "The real-derived fixture (Phase 5) is not started." not in current_state
+    assert "tested only with synthetic offline data." not in current_state
+    assert "The final complete PR20 implementation review is complete." in current_state
+    proof = _flattened(
+        (
+            REPOSITORY_ROOT / "docs" / "context" / "pr20-phase5-local-integration.md"
+        ).read_text(encoding="utf-8")
+    )
+    for statement in (
+        "local integration proof against the retained observed snapshot",
+        "d9d182a99f26b3c37254f345552e43acf5febf85996ffb9ff49d043fef57ae00",
+        "13,964,445",
+        "200012",
+        "202607",
+        "72 selected rows",
+        "175.398 seconds",
+        "parser compatibility fixture",
+        "not publication evidence",
+        "No network retrieval was performed.",
+        "636cab34598579d4c2e6e2b7c093cd0ab53b2d7f438e721f7b49def3a1a7ea94",
+    ):
+        assert statement in proof
+    for false_claim in (
+        "PR20 COMPLETE",
+        "PR20 MERGED",
+        "PR20 DEPLOYED",
+        "publication eligibility is established",
+    ):
+        assert false_claim not in proof
+    for stale in (
+        "Phase 3 is implemented locally and pending independent review:",
+        "Phase 4 is implemented locally and pending independent review:",
+        "The selector is not implemented.",
+        "The 72-row use case is not implemented.",
+    ):
+        assert stale not in current_state
+    assert (
+        "Provisional ZIP-level row delivery is internal to the historical parser and is not a "
+        "public artifact API."
+    ) in current_state
+    assert "Catalog parsing is not implemented." not in current_state
+    assert "Phase 2 still awaits independent review of that correction." not in current_state
+    assert "No push or pull request has been opened." not in current_state
+    zip_stream = (
+        REPOSITORY_ROOT / "src" / "mx_bank_monitor" / "ingestion" / "zip_stream.py"
+    ).read_text(encoding="utf-8")
+    assert "zlib.decompressobj(-15)" in zip_stream
+    assert "ZIP_MEMBER_MAX_UNCOMPRESSED_BYTES" in zip_stream
+    for absent in (
+        "HistoricalSeriesRow",
+        "SourcePeriod",
+        "SourceNumber",
+        "reporting_scope",
+        "class HistoricalSeriesRow",
+    ):
+        assert absent not in zip_stream
+    assert (
+        "ADR 0011 is Accepted on the PR20 feature branch `feat/cnbv-three-period-parser` "
+        "and is not yet frozen on `main`."
+    ) in current_state
+    assert "ADR 0010 is Accepted and frozen on `main`." in current_state
+    assert "ADR 0010 remains unchanged." in current_state
+    for statement in (
+        "same snapshot as PR19",
+        "13,964,445 data rows",
+        "`(sector, idconcepto, entidad, periodo.raw, saldo)`",
+        "The four-field key without `saldo` is not unique.",
+        "`saldo` codes `130` and `133` are preserved as an opaque source dimension.",
+        "The meaning of `saldo` is unresolved.",
+        "PR20 asserts no reporting scope.",
+        "72 raw rows",
+        "PR20_FULL_ZIP_STREAM_CAP_DESIGN_RESOLVED",
+        "1 GiB (1,073,741,824-byte) cap",
+        "The reviewed implementation and the complete PR20 test suite pass, so the runtime gate "
+        "is satisfied when PR20 merges.",
+        "Reporting scope, source units, and `period_end` remain unresolved and are deferred to "
+        "PR21.",
+        "PR21 `saldo` gate",
+        "PR20 does not discharge them either.",
+        "PR21 package-consistency gate",
+        "PR21 must define and prove package consistency and publication eligibility.",
+        "PR20_FULL_ZIP_STREAM_CAP_REQUIRED",
+        "first observed cumulative snapshot containing Apr\u2013Jun 2026",
+    ):
+        assert statement in current_state
+
+    assert "# ADR 0011: CNBV historical series parsing contract" in adr
+    assert "- Status: Accepted" in adr
+    assert (
+        "accepted and frozen on the PR20 feature branch `feat/cnbv-three-period-parser`. "
+        "It is not yet frozen on `main`"
+    ) in adr
+    assert (
+        adr.index("## Context")
+        < adr.index("## Decision")
+        < adr.index("## Observed evidence")
+        < adr.index("## Unresolved semantics")
+        < adr.index("## Invariants")
+        < adr.index("## Consequences")
+        < adr.index("## Rejected alternatives")
+    )
+    for label in ("NORMATIVE CONTRACT", "OBSERVED EVIDENCE", "UNRESOLVED SEMANTICS"):
+        assert label in adr
+
+    normative = adr[adr.index("## Decision") : adr.index("## Observed evidence")]
+    for statement in (
+        "validated provenance: yes",
+        "validated source row identity: yes",
+        "validated source dimension code: yes",
+        "validated reporting scope: no",
+        "PR20 asserts no reporting scope.",
+        "The three-period use case accepts an `ObservedRelease`.",
+        "Each role parser accepts a `ValidatedArtifact` for its role.",
+        "PR20 adds no Storage or seekable-stream abstraction.",
+        "`zlib.decompressobj(-15)`",
+        "The decompressed-byte cap is 1,073,741,824 bytes (1 GiB).",
+        "The runtime decompressed-byte counter is authoritative.",
+        "`ZipInfo.file_size` (the advertised size) is only an early guard",
+        "A decompressed count equal to the cap passes.",
+        "no partial successful result escapes",
+        "`PR20_FULL_ZIP_STREAM_CAP_DESIGN_RESOLVED`",
+        "The runtime gate is not operationally satisfied until the implementation and its tests "
+        "exist.",
+        '`"sector","idconcepto","entidad","periodo","saldo","valor"`',
+        "A physical line, including its CRLF, is at most 256 bytes.",
+        "PR20 does not use a permissive generic CSV dialect parser.",
+        "`SourcePeriod(raw, year, month)`",
+        "[1-9][0-9]{3}(0[1-9]|1[0-2])",
+        "PR20 creates no `period_end`, `economic_date`, or `period_start`.",
+        "`source_period_min` and `source_period_max`",
+        "`SourceNumber(raw: str, value: Decimal)`",
+        "Parsing never uses `float`, never rounds, and never quantizes.",
+        'The quoted empty token `""` means `None`. It is not zero, and the row is not skipped.',
+        "Negative zero fails closed.",
+        r"-?(0|[1-9][0-9]*)\.(0|[0-9]*[1-9])",
+        r"-?[1-9](\.[0-9]*[1-9])?e-[0-9]{2}",
+        'The reviewed allowed set is `{"130", "133"}`.',
+        "Any other code fails closed as source layout drift",
+        "Both codes are preserved.",
+        "The semantic meaning of `saldo` is unresolved",
+        "`valor: SourceNumber | None`",
+        "Only `valor` can be absent.",
+        "`(sector, idconcepto, entidad, periodo.raw, saldo)`",
+        "The four-field key `(sector, idconcepto, entidad, periodo)` is explicitly not unique",
+        "`valor` is measurement data, not part of identity.",
+        "PR20 never deduplicates rows and never chooses a winner.",
+        "This is referential closure only.",
+        "Labels are never identity.",
+        "The low-level parser contains no target institutions, concepts, or periods.",
+        "The selector accepts explicit sets of exact source identities",
+        '`("40", "040012")`',
+        '`("40", "040072")`',
+        '`("40", "040127")`',
+        '`("40", "040058")`',
+        '`("40", "40100185")`',
+        '`("40", "40100085")`',
+        '`("40", "40100013")`',
+        "36 target combinations",
+        "The expected raw slice is therefore 72 rows",
+        "There is no partial public iterator",
+        "The parser and the selector preserve source order.",
+        "Any sorted projection must be explicit.",
+        "keeps `DiscoveryError` unchanged",
+        "parser fixture, not publication evidence",
+    ):
+        assert statement in normative
+
+    errors = (
+        (
+            "ArtifactDecompressedSizeError",
+            "ArtifactContentError",
+            "artifact_decompressed_size_exceeded",
+        ),
+        (
+            "ArtifactMemberIntegrityError",
+            "ArtifactContentError",
+            "artifact_member_integrity_failed",
+        ),
+        ("SourceLayoutDriftError", "ArtifactContentError", "source_layout_drift"),
+        ("SourceRowInvalidError", "SourceLayoutDriftError", "source_row_invalid"),
+        (
+            "SourceRowIdentityAmbiguousError",
+            "ArtifactContentError",
+            "source_row_identity_ambiguous",
+        ),
+        ("CatalogJoinError", "ArtifactContentError", "source_catalog_join_failed"),
+        ("SourceSliceError", "DiscoveryError", "source_slice_invalid"),
+        ("SourceSliceIncompleteError", "SourceSliceError", "source_slice_incomplete"),
+    )
+    for error_name, parent, code in errors:
+        assert re.search(rf"`{error_name}`[\s-]+Parent and code: `{parent}`, `{code}`", normative)
+        assert re.fullmatch(r"[a-z][a-z0-9_]{0,63}", code)
+    assert "never for catalog keys" in normative
+
+    unresolved = adr[adr.index("## Unresolved semantics") : adr.index("## Invariants")]
+    for deferral in (
+        "the meaning of `saldo` `130`;",
+        "the meaning of `saldo` `133`;",
+        "mapping either code to a reporting scope;",
+        "the `individual_legal_entity` scope for this source's rows;",
+        "`period_end`, `economic_date`, and registration-period behavior;",
+        "source units and currency interpretation;",
+        "formal YTD semantics",
+        "canonical concept mapping",
+        "institution and legal registration mapping;",
+        "package consistency and publication eligibility;",
+        "the definitions publisher;",
+        "reported facts, fact identity, and fact locators;",
+        "review decisions, canonical observations, and revisions;",
+        "the January 2022 comparability break;",
+        "Storage upload.",
+        "first observed cumulative snapshot containing Apr\u2013Jun 2026",
+        "It is not an official June 2026 release.",
+        "68,899,653",
+        "52,428,800",
+        "16,470,853",
+    ):
+        assert deferral in unresolved
+
+    for document in (current_state, adr):
+        for false_state in (
+            "PR20 MERGED",
+            "PR20 CLOSED",
+            "PR20 DEPLOYED",
+            "PR20 IMPLEMENTED",
+            "PR20 COMPLETE",
+            "PR20 is merged",
+            "PR20 is closed",
+            "PR20 is deployed",
+            "PR20 is implemented",
+            "PR20 is complete",
+            "PR20 has not started",
+            "PR20 NOT STARTED",
+            "`PR20 feat/cnbv-three-period-parser` — NOT STARTED",
+            "PR20 fact ingestion complete",
+            "PR20_FULL_ZIP_STREAM_CAP_REQUIRED SATISFIED",
+            "IMPLEMENTATION NOT STARTED",
+            "ADR 0011 is Accepted and frozen on `main`",
+            "Storage capacity fixed",
+            "PR21 started",
+        ):
+            assert false_state not in document
+        lowered = document.lower()
+        for scope_claim in (
+            "saldo 130 = individual",
+            "saldo 133 = consolidated",
+            "`130` = individual",
+            "`133` = consolidated",
+            "130 means individual",
+            "133 means consolidated",
+            "saldo 130 is individual",
+            "saldo 133 is consolidated",
+        ):
+            assert scope_claim not in lowered
+
+
+def test_pr20_phase2_historical_parser_stays_inside_its_boundary() -> None:
+    path = (
+        REPOSITORY_ROOT
+        / "src"
+        / "mx_bank_monitor"
+        / "ingestion"
+        / "cnbv_historical_series.py"
+    )
+    source = path.read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    imported: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            imported.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module is not None:
+            imported.add(node.module)
+        elif (isinstance(node, ast.Name) and node.id == "float") or (
+            isinstance(node, ast.Attribute) and node.attr == "float"
+        ):
+            raise AssertionError("historical parser must not reference float")
+
+    for name in sorted(imported):
+        assert not name.startswith(
+            (
+                "httpx",
+                "socket",
+                "ssl",
+                "supabase",
+                "pandas",
+                "csv",
+                "mx_bank_monitor.persistence",
+                "mx_bank_monitor.ingestion.artifacts",
+                "mx_bank_monitor.ingestion.http",
+                "mx_bank_monitor.ingestion.cnbv_portfolio",
+                "mx_bank_monitor.cli",
+                "mx_bank_monitor.dashboard",
+            )
+        )
+    assert "mx_bank_monitor.ingestion.discovery" in imported
+    assert "mx_bank_monitor.ingestion.zip_stream" in imported
+    assert re.search(r"\bfloat\b", source) is None
+    assert "quantize(" not in source
+    assert "round(" not in source
+    assert "create_decimal(" not in source
+    assert "b''.join" not in source
+    assert 'b"".join' not in source
+    assert '"sector","idconcepto","entidad","periodo","saldo","valor"' in source
+    for literal in (
+        "040012",
+        "040072",
+        "040127",
+        "040058",
+        "40100185",
+        "40100085",
+        "40100013",
+        "202604",
+        "202605",
+        "202606",
+    ):
+        assert literal not in source
+    for later in (
+        "SourceRowIdentityAmbiguousError",
+        "SourceSliceIncompleteError",
+        "SourceSliceError",
+        "reporting_scope",
+        "period_end",
+        "economic_date",
+        "institution_id",
+    ):
+        assert later not in source
+    assert "130" in source
+    assert "133" in source
+    module_functions = {
+        node.name
+        for node in tree.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
+    assigned = {
+        target.id
+        for node in tree.body
+        if isinstance(node, ast.Assign)
+        for target in node.targets
+        if isinstance(target, ast.Name)
+    }
+    assert "_scan_historical_series" in module_functions
+    assert "scan_historical_series" not in module_functions
+    assert "scan_historical_series" not in assigned
+    assert "CatalogJoinError" in source
+
+
+def test_pr20_phase3_catalog_closure_stays_inside_its_boundary() -> None:
+    path = (
+        REPOSITORY_ROOT
+        / "src"
+        / "mx_bank_monitor"
+        / "ingestion"
+        / "cnbv_historical_series.py"
+    )
+    source = path.read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    functions = {
+        node.name: node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef)
+    }
+    closure = functions["parse_historical_catalog_closure"]
+    assert [arg.arg for arg in closure.args.args] == ["release"]
+    assert closure.args.kwonlyargs == []
+    assert closure.args.vararg is None
+    assert "parse_concept_catalog" in functions
+    assert "parse_institution_catalog" in functions
+    assert [arg.arg for arg in functions["parse_concept_catalog"].args.args] == ["artifact"]
+    assert [arg.arg for arg in functions["parse_institution_catalog"].args.args] == ["artifact"]
+    assert "scan_historical_series" not in functions
+    assert "_scan_historical_series" in functions
+    assert "SourceRowIdentityAmbiguousError" not in source
+    assert "CatalogJoinError" in source
+    for literal in (
+        "040012",
+        "040072",
+        "040127",
+        "040058",
+        "40100185",
+        "40100085",
+        "40100013",
+        "202604",
+        "202605",
+        "202606",
+        "gross_loans",
+        "traditional_deposits",
+        "net_income",
+        "reporting_scope",
+        "period_end",
+        "institution_id",
+        "legal_entity_id",
+        "registration_code",
+        "pandas",
+        "httpx",
+        "supabase",
+        "psycopg",
+    ):
+        assert literal not in source
+
+
+_PR20_TARGET_LITERALS = (
+    "040012",
+    "040072",
+    "040127",
+    "040058",
+    "40100185",
+    "40100085",
+    "40100013",
+    "202604",
+    "202605",
+    "202606",
+)
+
+
+def test_pr20_phase4_target_selection_lives_only_in_the_use_case_module() -> None:
+    source_root = REPOSITORY_ROOT / "src" / "mx_bank_monitor"
+    use_case = source_root / "ingestion" / "cnbv_three_period_slice.py"
+    use_case_source = use_case.read_text(encoding="utf-8")
+    for literal in _PR20_TARGET_LITERALS:
+        assert use_case_source.count(f'"{literal}"') == 1
+    for path in sorted(source_root.rglob("*.py")):
+        if path == use_case:
+            continue
+        text = path.read_text(encoding="utf-8")
+        for literal in _PR20_TARGET_LITERALS:
+            assert literal not in text, f"{literal} leaked into {path.name}"
+    for path in sorted((REPOSITORY_ROOT / "config").rglob("*")):
+        if path.is_file():
+            text = path.read_text(encoding="utf-8")
+            for literal in _PR20_TARGET_LITERALS:
+                assert literal not in text, f"{literal} leaked into {path.name}"
+
+
+def test_pr20_phase4_slice_stays_inside_its_boundary() -> None:
+    path = (
+        REPOSITORY_ROOT
+        / "src"
+        / "mx_bank_monitor"
+        / "ingestion"
+        / "cnbv_three_period_slice.py"
+    )
+    source = path.read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    imported: set[str] = set()
+    imported_names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            imported.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module is not None:
+            imported.add(node.module)
+            imported_names.update(alias.name for alias in node.names)
+        elif (isinstance(node, ast.Name) and node.id == "float") or (
+            isinstance(node, ast.Attribute) and node.attr == "float"
+        ):
+            raise AssertionError("three-period slice must not reference float")
+    assert imported == {
+        "__future__",
+        "re",
+        "collections.abc",
+        "dataclasses",
+        "itertools",
+        "typing",
+        "mx_bank_monitor.ingestion.cnbv_historical_series",
+        "mx_bank_monitor.ingestion.discovery",
+    }
+    assert "_historical_catalog_closure" in imported_names
+    assert "_scan_historical_series" not in imported_names
+    assert "parse_historical_catalog_closure" not in imported_names
+
+    functions = {
+        node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)
+    }
+    public = sorted(name for name in functions if not name.startswith("_"))
+    assert public == ["parse_three_period_slice"]
+    signature = functions["parse_three_period_slice"].args
+    assert [arg.arg for arg in signature.args] == ["release"]
+    assert signature.kwonlyargs == []
+    assert signature.vararg is None
+    assert signature.kwarg is None
+
+    lowered = source.lower()
+    for forbidden in (
+        "reporting_scope",
+        "individual",
+        "consolidat",
+        "currency",
+        "measurement_unit",
+        "unit_code",
+        "period_end",
+        "economic_date",
+        "covered_period",
+        "period_start",
+        "canonical_concept",
+        "institution_id",
+        "legal_entity",
+        "registration",
+        "gross_loans",
+        "traditional_deposits",
+        "net_income",
+        "publication_eligib",
+        "publishable",
+        "artifact_store",
+        "supabase",
+        "httpx",
+        "pandas",
+        "psycopg",
+        "sources.yml",
+        "append(",
+        "list(",
+    ):
+        assert forbidden not in lowered, forbidden
+
+    generic = (
+        REPOSITORY_ROOT
+        / "src"
+        / "mx_bank_monitor"
+        / "ingestion"
+        / "cnbv_historical_series.py"
+    ).read_text(encoding="utf-8")
+    discovery = (
+        REPOSITORY_ROOT / "src" / "mx_bank_monitor" / "ingestion" / "discovery.py"
+    ).read_text(encoding="utf-8")
+    for error in (
+        "SourceRowIdentityAmbiguousError",
+        "SourceSliceError",
+        "SourceSliceIncompleteError",
+    ):
+        assert f"class {error}(" in discovery
+        assert error not in generic
+    assert "class SourceRowIdentityAmbiguousError(ArtifactContentError):" in discovery
+    assert "class SourceSliceError(DiscoveryError):" in discovery
+    assert "class SourceSliceIncompleteError(SourceSliceError):" in discovery
+    assert "SourceRowIdentityAmbiguousError" in source
+    assert "SourceSliceIncompleteError" in source
+    assert "def _historical_catalog_closure(" in generic
+    assert "def historical_catalog_closure(" not in generic

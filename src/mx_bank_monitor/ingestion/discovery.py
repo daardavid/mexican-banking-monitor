@@ -185,6 +185,41 @@ class SourceLayoutDriftError(ArtifactContentError):
     default_summary = "The artifact structure differs from the frozen source layout."
 
 
+class SourceRowInvalidError(SourceLayoutDriftError):
+    code = "source_row_invalid"
+    default_summary = "The source row is invalid."
+
+
+class ArtifactDecompressedSizeError(ArtifactContentError):
+    code = "artifact_decompressed_size_exceeded"
+    default_summary = "The ZIP member decompressed size exceeds the limit."
+
+
+class ArtifactMemberIntegrityError(ArtifactContentError):
+    code = "artifact_member_integrity_failed"
+    default_summary = "The ZIP member failed integrity validation."
+
+
+class CatalogJoinError(ArtifactContentError):
+    code = "source_catalog_join_failed"
+    default_summary = "The source catalog join failed."
+
+
+class SourceRowIdentityAmbiguousError(ArtifactContentError):
+    code = "source_row_identity_ambiguous"
+    default_summary = "A source row identity occurs more than once."
+
+
+class SourceSliceError(DiscoveryError):
+    code = "source_slice_invalid"
+    default_summary = "The requested source slice is invalid."
+
+
+class SourceSliceIncompleteError(SourceSliceError):
+    code = "source_slice_incomplete"
+    default_summary = "The requested source slice is incomplete."
+
+
 def _require(condition: bool, error: type[DiscoveryError], summary: str) -> None:
     if not condition:
         raise error(summary)

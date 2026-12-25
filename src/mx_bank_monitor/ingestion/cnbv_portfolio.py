@@ -47,6 +47,7 @@ from mx_bank_monitor.ingestion.discovery import (
     sanitize_summary,
 )
 from mx_bank_monitor.ingestion.http import DownloadedArtifact, HttpArtifactClient
+from mx_bank_monitor.ingestion.zip_stream import ZIP_MEMBER_MAX_UNCOMPRESSED_BYTES
 
 IDENTITY_SCHEME: Final = "cnbv_portfolio.observed_artifact_set.v1"
 RELEASE_FAMILY_KEY: Final = "serie_historica_banca_multiple_40"
@@ -62,7 +63,6 @@ _ASCII_WHITESPACE: Final = b" \t\r\n\f\v"
 _HEADER_PROBE_BYTES: Final = 512
 HISTORICAL_SERIES_MAX_BYTES: Final = 128 * 1024 * 1024
 CATALOG_MAX_BYTES: Final = 8 * 1024 * 1024
-ZIP_MEMBER_MAX_UNCOMPRESSED_BYTES: Final = 1024 * 1024 * 1024
 HISTORICAL_MEMBER_NAME: Final = "sh_datos_40.csv"
 HISTORICAL_SERIES_HEADER: Final = '"sector","idconcepto","entidad","periodo","saldo","valor"'
 CONCEPT_CATALOG_HEADER: Final = (

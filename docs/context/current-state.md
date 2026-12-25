@@ -21,7 +21,8 @@ not a changelog and does not make the roadmap executable.
   is COMPLETE / VERIFIED. PR18 `feat/canonical-observation-view` is MERGED / COMPLETE;
   production deployment is COMPLETE / VERIFIED. Production contains
   `semantic.canonical_observations_v1`. PR19 `feat/cnbv-release-discovery` is
-  MERGED / COMPLETE. NO PRODUCTION DEPLOYMENT REQUIRED. NO DATABASE MIGRATION.
+  MERGED / COMPLETE. NO PRODUCTION DEPLOYMENT REQUIRED. NO DATABASE MIGRATION. PR20
+  `feat/cnbv-three-period-parser` is IMPLEMENTATION COMPLETE / REVIEWED.
 
 ## Implemented now
 
@@ -206,7 +207,7 @@ not a changelog and does not make the roadmap executable.
 - Streamlit placeholder dashboard; it does not yet consume regulatory data.
 - A source-format spike document remains. Merged PR19 gives the repository CNBV source
   discovery, secure retrieval, and structural validation on `main`. It still has no full
-  CNBV parser, period parser, concept extraction or matching, institution extraction or
+  CNBV parser, concept extraction or matching, institution extraction or
   matching, fact ingestion, real evidence persistence, definitions publisher, real reported
   facts, metric engine, backfill, or public v1 dataset.
 
@@ -221,7 +222,8 @@ PR15A PRODUCTION DEPLOYMENT COMPLETE / VERIFIED; PR16 MERGED / COMPLETE;
 PR16 PRODUCTION DEPLOYMENT COMPLETE / VERIFIED; PR17 MERGED / COMPLETE;
 PR17 PRODUCTION DEPLOYMENT COMPLETE / VERIFIED; PR18 MERGED / COMPLETE;
 PR18 PRODUCTION DEPLOYMENT COMPLETE / VERIFIED; PR19 MERGED / COMPLETE;
-PR19 NO PRODUCTION DEPLOYMENT REQUIRED; PR19 NO DATABASE MIGRATION`
+PR19 NO PRODUCTION DEPLOYMENT REQUIRED; PR19 NO DATABASE MIGRATION;
+PR20 IMPLEMENTATION COMPLETE / REVIEWED`
 
 Architecture ADRs 0003–0007 are accepted and frozen on `main`. They establish separate institution
 and registration identity, temporal/review and supersession semantics, controlled reporting scope,
@@ -229,7 +231,48 @@ and Git/YAML editorial authority with Python as executable authority. ADR 0008 i
 and frozen on `main`. ADR 0009 is Accepted.
 ADR 0007 remains unchanged. Semantic effectiveness rules remain those frozen in ADR 0008.
 ADR 0010 is Accepted and frozen on `main`.
-ADRs 0003–0009 remain unchanged.
+ADRs 0003–0009 remain unchanged. ADR 0010 remains unchanged.
+ADR 0011 is Accepted on the PR20 feature branch `feat/cnbv-three-period-parser` and is not yet
+frozen on `main`. ADR 0011 is the durable PR20 parsing contract. This summary does not replace
+it.
+
+- PR20 is IMPLEMENTATION COMPLETE / REVIEWED. Phase 1 is complete: it implements
+  the bounded raw-DEFLATE member stream locally, including the authoritative runtime
+  decompressed-byte counter and the 1 GiB cap. Phase 2 is complete, including its
+  corrective commit and independent review: bounded physical-line reading, strict
+  historical row syntax, `SourcePeriod`, `SourceNumber`, and `HistoricalSeriesRow`.
+  Provisional ZIP-level row delivery is internal to the historical parser and is not a
+  public artifact API. Phase 3 is complete, including its independent review: strict
+  concept-catalog and institution-catalog parsing, exact catalog indexes, and full
+  historical referential closure. Phase 4 is complete, including its full-member
+  source-period range correction and independent review: a generic exact-code source
+  selector, the reviewed three-period source selection, five-field identity enforcement
+  over retained rows, and the exact 72-row slice result whose `source_period_min` and
+  `source_period_max` span every row of the historical member, built in one historical
+  pass. Phase 4 selector tests use synthetic offline data. Phase 5 is complete,
+  including independent review: the production parser passed against the
+  full retained observed snapshot, and a tiny real-derived parser-compatibility fixture
+  is committed. That fixture is not publication evidence, and the full historical ZIP,
+  the decompressed historical CSV, and the full catalogs are not stored in the
+  repository. The local integration proof is recorded in
+  `docs/context/pr20-phase5-local-integration.md`. The final complete PR20
+  implementation review is complete. Its corrections cover data-descriptor and header
+  drift classification, the frozen historical member name, and the reported line of
+  invalid catalog UTF-8, with added contract tests. After those corrections the parser
+  was run again on the full retained snapshot and reproduced the committed fixture byte
+  for byte. ADR 0011 becomes frozen on `main` when PR20 merges.
+- The PR20 source spike reviewed the same snapshot as PR19 (release identity unchanged). The
+  historical member has 13,964,445 data rows.
+- Source row identity is the five-field key `(sector, idconcepto, entidad, periodo.raw, saldo)`.
+  The four-field key without `saldo` is not unique. No row is deduplicated, and no winner is
+  chosen.
+- `saldo` codes `130` and `133` are preserved as an opaque source dimension. The meaning of
+  `saldo` is unresolved. PR20 asserts no reporting scope.
+- The reviewed vertical slice has 36 target combinations: 4 institutions × 3 concepts × 3
+  periods. Each combination has both `saldo` codes, so the slice is 72 raw rows.
+- `PR20_FULL_ZIP_STREAM_CAP_DESIGN_RESOLVED`: the design is a raw-DEFLATE member stream with an
+  authoritative runtime decompressed-byte counter and a 1 GiB (1,073,741,824-byte) cap.
+- Reporting scope, source units, and `period_end` remain unresolved and are deferred to PR21.
 
 ## Legacy status
 
@@ -446,7 +489,8 @@ ADRs 0003–0009 remain unchanged.
   VERIFIED.
 - `PR19 feat/cnbv-release-discovery` — MERGED / COMPLETE. NO PRODUCTION DEPLOYMENT REQUIRED.
   NO DATABASE MIGRATION.
-- `PR20 feat/cnbv-three-period-parser` — NOT STARTED.
+- `PR20 feat/cnbv-three-period-parser` — IMPLEMENTATION COMPLETE / REVIEWED. NO DATABASE
+  MIGRATION.
 - Regulatory Data Core v1 schema work — STARTED / PR10 AND PR11 DEPLOYED / VERIFIED; PR12 MERGED /
   COMPLETE with production Storage PROVISIONED / VERIFIED; PR13 MERGED / COMPLETE with production
   deployment COMPLETE / VERIFIED; PR14 MERGED / COMPLETE with production deployment COMPLETE /
@@ -479,9 +523,13 @@ ADRs 0003–0009 remain unchanged.
   roadmap amendment first. The roadmap is not renumbered.
 - Real CNBV publication before PR21 still requires confirmation of the `period_end`
   convention, registration-period behavior, actual dimensional behavior, and source unit
-  behavior. PR19 does not discharge these semantic gates.
+  behavior. PR19 does not discharge these semantic gates. PR20 does not discharge them
+  either.
+- PR21 `saldo` gate: the actual dimensional behavior includes the opaque `saldo` codes `130` and
+  `133`. Their meaning is unresolved, and neither code maps to a reporting scope. Under ADR 0006,
+  PR21 must resolve the meaning before creating facts from this source.
 - PR22 and PR23 metric layers must fail closed on unresolved economic-key collisions.
-- PR25 owns point-in-time semantics. PR20 has not started.
+- PR25 owns point-in-time semantics.
 - Current production effective/default Storage capacity remains 52,428,800 bytes (50 MiB).
   The observed historical ZIP is 68,899,653 bytes. The difference is 16,470,853 bytes over
   the current limit, so current capacity is insufficient for that observed ZIP. The bucket
@@ -497,7 +545,11 @@ ADRs 0003–0009 remain unchanged.
 - `PR20_FULL_ZIP_STREAM_CAP_REQUIRED`: when PR20 performs the full decompressed read of
   `sh_datos_40.csv`, the parser must enforce a runtime decompressed-byte limit while
   streaming. It must not rely solely on `ZipInfo.file_size`. PR19 structural validation
-  reads only enough bytes to verify the header and does not discharge this gate.
+  reads only enough bytes to verify the header and does not discharge this gate. The design
+  is resolved in ADR 0011 as `PR20_FULL_ZIP_STREAM_CAP_DESIGN_RESOLVED`: the runtime counter
+  is authoritative, the cap is 1 GiB, and `ZipInfo.file_size` is only an early guard. The
+  reviewed implementation and the complete PR20 test suite pass, so the runtime gate is
+  satisfied when PR20 merges.
 - The roadmap phrase "June 2026 release" cannot currently be interpreted as a retrievable
   distinct monthly artifact. The current official cumulative file already extends beyond
   June 2026. Before PR21 depends on that phrase operationally, interpret the vertical slice

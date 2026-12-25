@@ -1,0 +1,8 @@
+"sector","idtema","idconcepto","descripcion","nivel","indicador","orden"
+40,1,40100001,"Activo",1,0,1
+40,1,40100185,"Cartera de crédito con riesgo de crédito",2,0,18
+40,1,40100085,"Captación tradicional",2,0,282
+40,2,40100006,"Ingresos por intereses",2,0,305
+40,2,40100013,"Resultado neto",1,0,447
+40,5,40200040,"Entidades gubernamentales",3,1,455
+40,5,40200001,"ROA",1,1,581
