@@ -562,8 +562,9 @@ def test_history_load_is_manual_main_only_and_checks_quality_before_metrics() ->
     database_workflow = yaml.safe_load((folder / "deploy-database.yml").read_text(encoding="utf-8"))
     trigger = workflow.get("on", workflow.get(True))
 
-    assert set(trigger) == {"workflow_dispatch"}
+    assert set(trigger) == {"workflow_dispatch", "workflow_call"}
     assert set(trigger["workflow_dispatch"]["inputs"]) == {"from_month", "to_month"}
+    assert trigger["workflow_dispatch"]["inputs"] == trigger["workflow_call"]["inputs"]
     assert workflow["permissions"] == {"contents": "read"}
     assert workflow["concurrency"] == database_workflow["concurrency"]
     guard_command = workflow["jobs"]["main-guard"]["steps"][0]["run"]
@@ -613,3 +614,78 @@ def test_history_load_is_manual_main_only_and_checks_quality_before_metrics() ->
     assert all("${{" not in command for command in commands)
     assert "continue-on-error" not in text
     assert "|| true" not in text
+
+
+def test_no_workflow_has_a_schedule_trigger() -> None:
+    folder = REPOSITORY_ROOT / ".github" / "workflows"
+    paths = sorted(folder.glob("*.yml"))
+
+    assert paths
+    for path in paths:
+        workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
+        trigger = workflow.get("on", workflow.get(True))
+        if isinstance(trigger, str):
+            triggers = {trigger}
+        elif isinstance(trigger, list):
+            triggers = set(trigger)
+        else:
+            triggers = set(trigger or {})
+        assert "schedule" not in triggers, path.name
+
+
+def test_monthly_update_is_manual_main_only_and_passes_the_closed_window() -> None:
+    folder = REPOSITORY_ROOT / ".github" / "workflows"
+    text = (folder / "monthly-update.yml").read_text(encoding="utf-8")
+    workflow = yaml.safe_load(text)
+    load_workflow = yaml.safe_load((folder / "load-cnbv-history.yml").read_text("utf-8"))
+    trigger = workflow.get("on", workflow.get(True))
+
+    assert trigger == {"workflow_dispatch": None}
+    assert workflow["permissions"] == {"contents": "read"}
+    assert "Not scheduled on purpose" in text
+    assert "separate reviewed change" in text
+    assert "production-database-migrations" not in text
+
+    window = workflow["jobs"]["window"]
+    assert window["runs-on"] == "ubuntu-latest"
+    assert "environment" not in window
+    assert "secrets" not in repr(window).lower()
+    assert window["outputs"] == {
+        "from_month": "${{ steps.window.outputs.from_month }}",
+        "to_month": "${{ steps.window.outputs.to_month }}",
+    }
+
+    steps = window["steps"]
+    guard = steps[0]
+    assert guard["shell"] == "bash"
+    assert '"$GITHUB_REF" != "refs/heads/main"' in guard["run"]
+    assert "exit 1" in guard["run"]
+
+    load_steps = load_workflow["jobs"]["load"]["steps"]
+    assert [step["uses"] for step in steps if "uses" in step] == [
+        step["uses"] for step in load_steps if "uses" in step
+    ]
+    checkout = next(step for step in steps if step.get("uses", "").startswith("actions/checkout@"))
+    assert checkout["with"] == {"persist-credentials": False}
+    setup_uv = next(step for step in steps if "setup-uv@" in step.get("uses", ""))
+    assert setup_uv["with"] == {
+        "version": "0.12.6",
+        "python-version": "3.12.14",
+        "enable-cache": False,
+    }
+
+    commands = [step["run"] for step in steps if "run" in step]
+    assert "uv sync --locked --no-dev" in commands
+    window_step = next(step for step in steps if step.get("id") == "window")
+    assert "mbm closed-months --source cnbv_portfolio --count 13" in window_step["run"]
+    assert "$GITHUB_OUTPUT" in window_step["run"]
+    assert "$GITHUB_STEP_SUMMARY" in window_step["run"]
+
+    load = workflow["jobs"]["load"]
+    assert load["needs"] == "window"
+    assert load["uses"] == "./.github/workflows/load-cnbv-history.yml"
+    assert load["with"] == {
+        "from_month": "${{ needs.window.outputs.from_month }}",
+        "to_month": "${{ needs.window.outputs.to_month }}",
+    }
+    assert load["secrets"] == "inherit"

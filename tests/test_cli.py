@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 import contextlib
+from datetime import UTC, datetime
 
 import pytest
 from pydantic import SecretStr
+from test_regulatory_slice import _build_outcome, _bundle_and_source
 from typer.testing import CliRunner
 
 from mx_bank_monitor import cli
-from mx_bank_monitor.ingestion.cnbv_portfolio import ObservationOutcome
+from mx_bank_monitor.ingestion.cnbv_portfolio import ArtifactFailure, ObservationOutcome
 from mx_bank_monitor.ingestion.discovery import ArtifactRetrievalError
 from mx_bank_monitor.persistence.postgres import DatabaseConnectionError
 from mx_bank_monitor.settings import Settings
@@ -181,3 +183,121 @@ def test_network_failure_without_a_response_still_reaches_the_audit(monkeypatch)
     assert result.exit_code == 1
     assert received[0] is not None
     assert "slice ingestion failed" in result.output
+
+
+def _closed_months_csv(periods: list[str]) -> bytes:
+    header = '"sector","idconcepto","entidad","periodo","saldo","valor"'
+    rows = [f'40,40100001,"040012","{period}",130,100.5' for period in periods]
+    return ("\r\n".join([header, *rows]) + "\r\n").encode("ascii")
+
+
+class _FakeClient:
+    def __init__(self, **_: object) -> None: ...
+
+    def __enter__(self) -> _FakeClient:
+        return self
+
+    def __exit__(self, *_: object) -> None: ...
+
+
+def _run_closed_months(
+    monkeypatch: pytest.MonkeyPatch,
+    periods: list[str],
+    extra_args: tuple[str, ...] = (),
+):
+    _, source = _bundle_and_source()
+    outcome = _build_outcome(source, historical_csv=_closed_months_csv(periods))
+
+    def must_not_run(*_: object, **__: object) -> object:
+        raise AssertionError("closed-months must be read-only and need no database")
+
+    class FakeAdapter:
+        def __init__(self, *_: object, **__: object) -> None: ...
+
+        def observe(self, _client: object) -> ObservationOutcome:
+            return outcome
+
+    monkeypatch.setattr(cli, "HttpArtifactClient", _FakeClient)
+    monkeypatch.setattr(cli, "CnbvPortfolioAdapter", FakeAdapter)
+    monkeypatch.setattr(cli, "get_settings", must_not_run)
+    monkeypatch.setattr(cli, "PostgresRepository", must_not_run)
+    monkeypatch.setattr(cli, "resolve_git_sha", must_not_run)
+    return runner.invoke(
+        cli.app,
+        [
+            "closed-months",
+            "--source",
+            "cnbv_portfolio",
+            *extra_args,
+        ],
+    )
+
+
+@pytest.mark.usefixtures("first_reviewed_banks")
+@pytest.mark.parametrize(
+    ("periods", "extra_args", "expected"),
+    [
+        (["202509", "202610"], (), ["from_month=2025-09", "to_month=2026-09"]),
+        (["202412", "202601"], (), ["from_month=2024-12", "to_month=2025-12"]),
+        (
+            ["202607", "202610"],
+            ("--count", "3"),
+            ["from_month=2026-07", "to_month=2026-09"],
+        ),
+        (["202201", "202202"], (), ["from_month=2022-01", "to_month=2022-01"]),
+        (["202201", "202203"], (), ["from_month=2022-01", "to_month=2022-02"]),
+    ],
+)
+def test_closed_months_prints_the_closed_window(
+    monkeypatch: pytest.MonkeyPatch,
+    periods: list[str],
+    extra_args: tuple[str, ...],
+    expected: list[str],
+) -> None:
+    result = _run_closed_months(monkeypatch, periods, extra_args)
+
+    assert result.exit_code == 0
+    assert result.stdout.splitlines() == expected
+    assert result.stderr == ""
+
+
+@pytest.mark.usefixtures("first_reviewed_banks")
+def test_closed_months_rejects_count_outside_the_range(monkeypatch: pytest.MonkeyPatch) -> None:
+    for count in ("0", "61"):
+        result = _run_closed_months(monkeypatch, ["202610"], ("--count", count))
+
+        assert result.exit_code != 0
+        assert result.stdout == ""
+        assert "closed-months" in result.output
+
+
+@pytest.mark.usefixtures("first_reviewed_banks")
+@pytest.mark.parametrize("kind", ["failure", "exception"])
+def test_closed_months_source_error_is_clear_and_writes_no_stdout(
+    monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    class ErrorAdapter:
+        def __init__(self, *_: object, **__: object) -> None: ...
+
+        def observe(self, _client: object) -> ObservationOutcome:
+            if kind == "exception":
+                raise ArtifactRetrievalError("The source could not be reached.")
+            return ObservationOutcome(
+                release=None,
+                failure=ArtifactFailure(
+                    artifact_role="historical_series_data",
+                    observed_url="https://portafolioinfdoctos.cnbv.gob.mx/x.zip",
+                    error_code="artifact_retrieval_failed",
+                    error_summary="The source could not be reached.",
+                    observed_at=datetime(2026, 10, 4, 18, 36, 20, tzinfo=UTC),
+                ),
+            )
+
+    monkeypatch.setattr(cli, "HttpArtifactClient", _FakeClient)
+    monkeypatch.setattr(cli, "CnbvPortfolioAdapter", ErrorAdapter)
+    result = runner.invoke(cli.app, ["closed-months", "--source", "cnbv_portfolio"])
+
+    assert result.exit_code == 1
+    assert result.stdout == ""
+    assert "closed months failed" in result.stderr
+    assert "The source could not be reached." in result.stderr

@@ -22,8 +22,13 @@ from mx_bank_monitor.ingestion.artifacts import (
 )
 from mx_bank_monitor.ingestion.cnbv_period_window import period_window
 from mx_bank_monitor.ingestion.cnbv_portfolio import CnbvPortfolioAdapter, cnbv_ssl_context
+from mx_bank_monitor.ingestion.discovery import DiscoveryError
 from mx_bank_monitor.ingestion.http import HttpArtifactClient
-from mx_bank_monitor.persistence.backfill import BackfillPeriodReport, run_backfill
+from mx_bank_monitor.persistence.backfill import (
+    BackfillPeriodReport,
+    newest_source_period,
+    run_backfill,
+)
 from mx_bank_monitor.persistence.backfill_report import (
     BackfillReportError,
     build_backfill_report,
@@ -304,6 +309,64 @@ def backfill_command(
     )
     if report.quarantined_periods:
         raise typer.Exit(code=1)
+
+
+def _shift_month(year: int, month: int, delta: int) -> tuple[int, int]:
+    index = year * 12 + (month - 1) + delta
+    return index // 12, index % 12 + 1
+
+
+@app.command("closed-months")
+def closed_months_command(
+    source: Annotated[str, typer.Option("--source", help="Source code to inspect.")],
+    count: Annotated[
+        int,
+        typer.Option("--count", help="Number of months in the window."),
+    ] = 13,
+    config_dir: Path = Path("config"),
+) -> None:
+    """Print the newest closed month window for a source."""
+    if source != "cnbv_portfolio":
+        _fail("closed months failed", ValueError("only cnbv_portfolio is supported"))
+    if count < 1 or count > 60:
+        raise typer.BadParameter("--count must be between 1 and 60")
+    try:
+        bundle = load_config_bundle(config_dir)
+    except ConfigValidationError as error:
+        _fail("closed months failed", error)
+    source_def = next((item for item in bundle.sources.sources if item.code == source), None)
+    if source_def is None:
+        _fail("closed months failed", ValueError(f"source {source} is not configured"))
+    try:
+        with HttpArtifactClient(verify=cnbv_ssl_context()) as client:
+            outcome = CnbvPortfolioAdapter(source_def, clock=lambda: datetime.now(UTC)).observe(
+                client
+            )
+    except DiscoveryError as error:
+        _fail("closed months failed", error)
+    if outcome.failure is not None:
+        _fail("closed months failed", RuntimeError(outcome.failure.error_summary))
+    if outcome.release is None:
+        _fail(
+            "closed months failed",
+            RuntimeError("the source observation returned no release"),
+        )
+    try:
+        newest = newest_source_period(outcome.release)
+    except (DiscoveryError, ValueError) as error:
+        _fail("closed months failed", error)
+
+    closed_year, closed_month = _shift_month(newest.year, newest.month, -1)
+    if (closed_year, closed_month) < (2022, 1):
+        _fail(
+            "closed months failed",
+            ValueError("the newest source month has no closed month since 2022-01"),
+        )
+    start_year, start_month = _shift_month(closed_year, closed_month, -(count - 1))
+    if (start_year, start_month) < (2022, 1):
+        start_year, start_month = 2022, 1
+    typer.echo(f"from_month={start_year:04d}-{start_month:02d}")
+    typer.echo(f"to_month={closed_year:04d}-{closed_month:02d}")
 
 
 @app.command("backfill-report")

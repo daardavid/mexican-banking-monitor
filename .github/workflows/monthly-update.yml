@@ -1,0 +1,59 @@
+name: Monthly CNBV update
+
+# Not scheduled on purpose. The owner must decide when to activate it, and a scheduled
+# run needs a separate reviewed change that adds the trigger.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  window:
+    name: Find the closed month window
+    runs-on: ubuntu-latest
+    outputs:
+      from_month: ${{ steps.window.outputs.from_month }}
+      to_month: ${{ steps.window.outputs.to_month }}
+
+    steps:
+      - name: Reject non-main dispatch
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "The monthly update may only be dispatched from main." >&2
+            exit 1
+          fi
+
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          version: "0.12.6"
+          python-version: "3.12.14"
+          enable-cache: false
+
+      - name: Install locked dependencies
+        run: uv sync --locked --no-dev
+
+      - name: Find the closed window
+        id: window
+        shell: bash
+        run: |
+          output="$(uv run --no-sync mbm closed-months --source cnbv_portfolio --count 13)"
+          printf '%s\n' "$output"
+          printf '%s\n' "$output" >> "$GITHUB_STEP_SUMMARY"
+          printf '%s\n' "$output" >> "$GITHUB_OUTPUT"
+
+  load:
+    name: Load the closed window
+    needs: window
+    uses: ./.github/workflows/load-cnbv-history.yml
+    with:
+      from_month: ${{ needs.window.outputs.from_month }}
+      to_month: ${{ needs.window.outputs.to_month }}
+    secrets: inherit

@@ -309,6 +309,8 @@ not a changelog and does not make the roadmap executable.
   the other banks need one new run of `Load CNBV history` over the whole window (January 2022 to the last closed
   month), which the owner has not authorized yet. Until that run, `mbm backfill-report` shows the loaded months as
   incomplete. Before it, the owner must decide how to treat ratios with a divisor close to zero (same evidence).
+- `feat/monthly-update` prepares a manual workflow that finds the last 13 closed CNBV months and loads them
+  (`docs/operations/monthly-update.md`). It has no schedule: the owner has not activated a monthly update.
 - Production has real facts, calculated metrics, and the public v1 dataset. See "Production data".
 
 ## Architecture status
