@@ -7,19 +7,24 @@ import re
 from collections.abc import Sequence
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from pathlib import Path
 
 import httpx
 import pandas as pd
 import plotly.graph_objects as go  # type: ignore[import-untyped]
 import streamlit as st
 
+from mx_bank_monitor.config.models import PercentileDefinition
 from mx_bank_monitor.dashboard.data import (
+    DEFAULT_ANALYTICS_PATH,
     REQUEST_TIMEOUT_SECONDS,
     DashboardDataError,
     InstitutionSummary,
+    LoadedAnalyticsConfig,
     PublishedMetric,
     SeriesPoint,
     available_months,
+    bank_historical_percentile,
     build_month_csv,
     display_accepted_by_label,
     display_comparability_label,
@@ -31,17 +36,24 @@ from mx_bank_monitor.dashboard.data import (
     format_metric_value,
     format_mexico_city_time,
     format_month_es,
+    format_percentile_definition_es,
+    format_percentile_missing_months_es,
+    format_percentile_summary_es,
     format_source_locator,
+    growth_nominal_note,
     institution_series,
     institutions_for_metric,
+    load_analytics_config,
     load_published_metrics,
     market_share_coverage_sentence,
     metric_codes,
     missing_institutions_for_month,
+    percentile_definition_for_metric,
     rows_for_metric,
     rows_for_month,
     with_unique_labels,
 )
+from mx_bank_monitor.domain.percentiles import HistoricalPercentileResult
 from mx_bank_monitor.settings import get_settings
 
 _PRIMARY_COLOR = "#2a78d6"
@@ -57,6 +69,11 @@ def _load_metrics_cached(
     with httpx.Client(follow_redirects=False, timeout=REQUEST_TIMEOUT_SECONDS) as client:
         read_at = datetime.now(UTC)
         return load_published_metrics(client, base_url, publishable_key), read_at
+
+
+@st.cache_data
+def _load_analytics_cached(path_text: str) -> LoadedAnalyticsConfig:
+    return load_analytics_config(Path(path_text))
 
 
 def _markdown_text(value: str) -> str:
@@ -80,11 +97,15 @@ def _plotly_value(row: PublishedMetric) -> float:
 def _build_bar_chart(rows: Sequence[PublishedMetric]) -> go.Figure:
     ordered = list(reversed(rows))
     labels = [format_metric_value(row) for row in ordered]
+    values = [_plotly_value(row) for row in ordered]
+    has_negative = min(values) < 0
+    # A label outside a negative bar needs room between the bar and the bank name.
+    padding = 0.2 * (max(*values, 0.0) - min(values))
     fig = go.Figure(
         data=[
             go.Bar(
                 orientation="h",
-                x=[_plotly_value(row) for row in ordered],
+                x=values,
                 y=[_plotly_text(row.institution_label) for row in ordered],
                 text=labels,
                 textposition="outside",
@@ -96,6 +117,18 @@ def _build_bar_chart(rows: Sequence[PublishedMetric]) -> go.Figure:
             )
         ]
     )
+    xaxis_layout: dict[str, object] = (
+        {
+            "showticklabels": False,
+            "showgrid": False,
+            "zeroline": True,
+            "zerolinecolor": _GRID_COLOR,
+            "zerolinewidth": 1,
+            "range": [min(values) - padding, max(*values, 0.0) + padding],
+        }
+        if has_negative
+        else {"visible": False}
+    )
     fig.update_layout(
         showlegend=False,
         height=42 * len(ordered) + 60,
@@ -103,7 +136,7 @@ def _build_bar_chart(rows: Sequence[PublishedMetric]) -> go.Figure:
         plot_bgcolor="rgba(0,0,0,0)",
         paper_bgcolor="rgba(0,0,0,0)",
         # Every bar carries its value, so the axis would only repeat it.
-        xaxis={"visible": False},
+        xaxis=xaxis_layout,
         yaxis={"title": None, "showgrid": False},
     )
     return fig
@@ -127,6 +160,7 @@ def _build_line_chart(series: Sequence[SeriesPoint]) -> go.Figure:
     is_percent = any(
         metric is not None and metric.display_format == "percent" for metric in shown
     )
+    has_negative = any(metric is not None and metric.metric_value < 0 for metric in shown)
     fig = go.Figure(
         data=[
             go.Scatter(
@@ -158,6 +192,9 @@ def _build_line_chart(series: Sequence[SeriesPoint]) -> go.Figure:
             "title": None,
             "showgrid": True,
             "gridcolor": _GRID_COLOR,
+            "zeroline": has_negative,
+            "zerolinecolor": _GRID_COLOR,
+            "zerolinewidth": 1,
             "ticksuffix": "%" if is_percent else "",
         },
     )
@@ -256,6 +293,9 @@ def _render_lineage_expander(
     selected_row: PublishedMetric | None,
     bank_label: str,
     selected_month: date,
+    *,
+    percentile_definition: PercentileDefinition | None = None,
+    percentile_result: HistoricalPercentileResult | None = None,
 ) -> None:
     with st.expander("De dónde sale este dato"):
         if selected_row is None:
@@ -263,6 +303,10 @@ def _render_lineage_expander(
                 f"Sin dato publicado para {_markdown_text(bank_label)} "
                 f"en {format_month_es(selected_month)}."
             )
+            if percentile_definition is not None and percentile_result is not None:
+                st.markdown(
+                    format_percentile_definition_es(percentile_definition, percentile_result)
+                )
             return
 
         scope_label = display_scope_label(
@@ -279,9 +323,16 @@ def _render_lineage_expander(
             f"- **Publicado:** {format_mexico_city_time(selected_row.published_at)}"
         )
 
+        if percentile_definition is not None and percentile_result is not None:
+            st.markdown(format_percentile_definition_es(percentile_definition, percentile_result))
+
         has_external_institution = any(
             item.institution_code is not None
             and item.institution_code != selected_row.institution_code
+            for item in selected_row.inputs
+        )
+        has_other_period = any(
+            item.period_end is not None and item.period_end != selected_row.period_end
             for item in selected_row.inputs
         )
         input_columns: dict[str, Sequence[object]] = {
@@ -295,6 +346,11 @@ def _render_lineage_expander(
                 if item.institution_code is None
                 or item.institution_code == selected_row.institution_code
                 else display_institution_label(item.institution_code)
+                for item in selected_row.inputs
+            ]
+        if has_other_period:
+            input_columns["Mes"] = [
+                format_month_es(item.period_end or selected_row.period_end)
                 for item in selected_row.inputs
             ]
         input_columns.update(
@@ -342,9 +398,11 @@ def _render_lineage_expander(
 
 
 def _render_bank_section(
+    selected_code: str,
     metric_rows: Sequence[PublishedMetric],
     month_rows: Sequence[PublishedMetric],
     selected_month: date,
+    analytics_config: LoadedAnalyticsConfig,
 ) -> None:
     st.subheader("Detalle por banco")
     banks = institutions_for_metric(metric_rows)
@@ -371,11 +429,39 @@ def _render_bank_section(
         )
         st.markdown(f"Valores aproximados, no comparables con los demás: {values}.")
 
+    percentile_definition: PercentileDefinition | None = None
+    percentile_result: HistoricalPercentileResult | None = None
+    if analytics_config.error_message is not None:
+        st.warning(analytics_config.error_message)
+    elif analytics_config.document is not None:
+        percentile_definition = percentile_definition_for_metric(
+            analytics_config.document, selected_code
+        )
+        if percentile_definition is not None:
+            percentile_result = bank_historical_percentile(
+                metric_rows,
+                selected_bank_code,
+                selected_month,
+                percentile_definition,
+            )
+            st.markdown(format_percentile_summary_es(percentile_result, percentile_definition))
+            missing_line = format_percentile_missing_months_es(percentile_result)
+            if missing_line is not None:
+                st.markdown(missing_line)
+        else:
+            st.markdown("Este indicador no tiene un percentil histórico definido.")
+
     selected_row = next(
         (row for row in month_rows if row.institution_code == selected_bank_code),
         None,
     )
-    _render_lineage_expander(selected_row, selected_bank_label, selected_month)
+    _render_lineage_expander(
+        selected_row,
+        selected_bank_label,
+        selected_month,
+        percentile_definition=percentile_definition,
+        percentile_result=percentile_result,
+    )
 
 
 def _render_month_table(
@@ -447,9 +533,13 @@ def main() -> None:
         f"Datos consultados: {format_mexico_city_time(read_at)}. "
         "Un cambio puede tardar hasta 10 minutos en verse al recargar."
     )
+    analytics_config = _load_analytics_cached(str(DEFAULT_ANALYTICS_PATH))
     selected_code, metric_rows, selected_month = _select_controls(metrics)
     metric_name = display_metric_label(selected_code, metric_rows[0].metric_label)
     st.subheader(metric_name)
+    nominal_note = growth_nominal_note(selected_code)
+    if nominal_note is not None:
+        st.markdown(nominal_note)
 
     month_rows = rows_for_month(metric_rows, selected_month)
     missing_banks = missing_institutions_for_month(
@@ -459,7 +549,9 @@ def main() -> None:
 
     _render_summary_tiles(month_rows, total_banks, selected_month)
     _render_month_chart(selected_code, month_rows, missing_banks)
-    _render_bank_section(metric_rows, month_rows, selected_month)
+    _render_bank_section(
+        selected_code, metric_rows, month_rows, selected_month, analytics_config
+    )
     _render_month_table(month_rows, selected_code, selected_month)
 
 

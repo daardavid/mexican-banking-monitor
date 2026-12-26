@@ -12,6 +12,10 @@ import pytest
 import streamlit as st
 from streamlit.testing.v1 import AppTest
 
+from mx_bank_monitor.config.loader import load_analytics_document
+from mx_bank_monitor.config.models import percentile_definition_hash
+from mx_bank_monitor.dashboard import data as dashboard_data
+from mx_bank_monitor.dashboard.data import DEFAULT_ANALYTICS_PATH
 from mx_bank_monitor.settings import get_settings
 
 APP_PATH = (
@@ -567,3 +571,168 @@ def test_app_market_share_shows_coverage_sentence_and_denominator_institution(
         "Los bancos cubiertos concentran en conjunto el 35.01% del sistema en este mes."
         in may_md
     )
+
+
+def test_app_growth_negative_values_input_months_and_historical_percentile(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("MBM_SUPABASE_URL", BASE_URL)
+    monkeypatch.setenv("MBM_SUPABASE_PUBLISHABLE_KEY", PUBLISHABLE_KEY)
+
+    def growth_row(
+        *,
+        institution_code: str,
+        institution_label: str,
+        period_end: str,
+        base_period_end: str,
+        observation_id: int,
+        metric_value: str,
+    ) -> dict[str, Any]:
+        row = _row(
+            metric_code="loans_yoy_growth",
+            metric_label="Loan growth, 12 months",
+            institution_code=institution_code,
+            institution_label=institution_label,
+            period_end=period_end,
+            observation_id=observation_id,
+            metric_value=metric_value,
+        )
+        row["methodology_description"] = (
+            "Percentage change in gross loans in nominal pesos, not adjusted for inflation."
+        )
+        row["inputs"][0]["role"] = "base"
+        row["inputs"][0]["concept_code"] = "gross_loans"
+        row["inputs"][0]["institution_code"] = institution_code
+        row["inputs"][0]["period_end"] = base_period_end
+        row["inputs"][1]["role"] = "current"
+        row["inputs"][1]["concept_code"] = "gross_loans"
+        row["inputs"][1]["institution_code"] = institution_code
+        row["inputs"][1]["period_end"] = period_end
+        return row
+
+    # 14 observations for Banco Alfa from Apr 2025 to Jun 2026 with Aug 2025 missing (gap).
+    alpha_months = [
+        ("2025-04-30", "2024-04-30", "0.010000000000000000"),
+        ("2025-05-31", "2024-05-31", "0.020000000000000000"),
+        ("2025-06-30", "2024-06-30", "0.030000000000000000"),
+        ("2025-07-31", "2024-07-31", "0.040000000000000000"),
+        ("2025-09-30", "2024-09-30", "0.050000000000000000"),
+        ("2025-10-31", "2024-10-31", "0.060000000000000000"),
+        ("2025-11-30", "2024-11-30", "0.070000000000000000"),
+        ("2025-12-31", "2024-12-31", "0.080000000000000000"),
+        ("2026-01-31", "2025-01-31", "0.090000000000000000"),
+        ("2026-02-28", "2025-02-28", "0.100000000000000000"),
+        ("2026-03-31", "2025-03-31", "0.110000000000000000"),
+        ("2026-04-30", "2025-04-30", "0.120000000000000000"),
+        ("2026-05-31", "2025-05-31", "0.130000000000000000"),
+        ("2026-06-30", "2025-06-30", "0.140000000000000000"),
+    ]
+    dataset = [
+        growth_row(
+            institution_code="bank_alpha",
+            institution_label="Banco Alfa",
+            period_end=period,
+            base_period_end=base_period,
+            observation_id=index + 1,
+            metric_value=value,
+        )
+        for index, (period, base_period, value) in enumerate(alpha_months)
+    ]
+    dataset.extend(
+        [
+            growth_row(
+                institution_code="bank_beta",
+                institution_label="Banco Beta",
+                period_end="2026-05-31",
+                base_period_end="2025-05-31",
+                observation_id=50,
+                metric_value="0.025000000000000000",
+            ),
+            growth_row(
+                institution_code="bank_beta",
+                institution_label="Banco Beta",
+                period_end="2026-06-30",
+                base_period_end="2025-06-30",
+                observation_id=51,
+                metric_value="-0.052300000000000000",
+            ),
+        ]
+    )
+    _install_mock_http(monkeypatch, lambda req: _json_response(req, dataset))
+
+    at = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
+
+    assert not at.exception
+    assert "Crecimiento anual de cartera" in [el.value for el in at.subheader]
+
+    page_md = "\n".join(el.value for el in at.markdown)
+    assert "Crecimiento nominal" in page_md
+    assert "sin ajuste por inflación" in page_md
+    # 14 observations, target is highest: (13 + 0.5) / 14 * 100 = 96.428... -> 96.4
+    assert "Percentil histórico: 96.4 (14 de 36 meses;" in page_md
+    assert "su propia historia, no con otros bancos" in page_md
+    assert "Meses sin dato dentro de la ventana histórica: agosto 2025." in page_md
+
+    specs = _plotly_specs(at)
+    bar_spec = specs[0]
+    assert bar_spec["data"][0]["y"] == ["Banco Beta", "Banco Alfa"]
+    assert bar_spec["data"][0]["text"] == ["-5.23%", "14.00%"]
+    assert bar_spec["data"][0]["x"][0] < 0
+    assert bar_spec["layout"]["xaxis"]["zeroline"] is True
+    assert bar_spec["layout"]["xaxis"]["range"][0] < min(bar_spec["data"][0]["x"]) - 3
+
+    month_df = at.dataframe[-1].value
+    assert "-5.23%" in list(month_df["Valor"])
+    assert "-0.052300000000000000" in list(month_df["Valor exacto"])
+
+    definition = load_analytics_document(DEFAULT_ANALYTICS_PATH).percentiles[0]
+    expected_hash_prefix = percentile_definition_hash(definition)[:12]
+    expander_md = "\n".join(el.value for el in at.expander[0].markdown)
+    assert f"historical_percentile v1 (hash `{expected_hash_prefix}`)" in expander_md
+    assert "agosto 2025" in expander_md
+
+    inputs_df = at.expander[0].dataframe[0].value
+    assert list(inputs_df["Mes"]) == ["junio 2025", "junio 2026"]
+
+    # Switch to Banco Beta: negative line chart point and not_enough_history percentile text.
+    at.selectbox[1].select("Banco Beta").run()
+    assert not at.exception
+    beta_specs = _plotly_specs(at)
+    assert beta_specs[1]["data"][0]["y"][-1] < 0
+    assert beta_specs[1]["layout"]["yaxis"]["zeroline"] is True
+    beta_md = "\n".join(el.value for el in at.markdown)
+    assert "al menos 13 meses comparables" in beta_md
+    assert "disponibles: 2" in beta_md
+
+
+@pytest.mark.parametrize("case", ["missing", "invalid"])
+def test_app_missing_or_invalid_analytics_config_warns_and_keeps_page_working(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    case: str,
+) -> None:
+    monkeypatch.setenv("MBM_SUPABASE_URL", BASE_URL)
+    monkeypatch.setenv("MBM_SUPABASE_PUBLISHABLE_KEY", PUBLISHABLE_KEY)
+    bad_path = tmp_path / "analytics.yml"
+    if case == "invalid":
+        bad_path.write_text("schema_version: 2\npercentiles: [\n", encoding="utf-8")
+    monkeypatch.setattr(dashboard_data, "DEFAULT_ANALYTICS_PATH", bad_path)
+
+    dataset = [
+        _row(
+            institution_code="bank_alpha",
+            institution_label="Banco Alfa",
+            period_end="2026-06-30",
+            observation_id=1,
+            metric_value="0.95",
+        )
+    ]
+    _install_mock_http(monkeypatch, lambda req: _json_response(req, dataset))
+
+    at = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
+
+    assert not at.exception
+    assert len(at.warning) == 1
+    assert "percentil histórico" in at.warning[0].value
+    assert ("Mes", "junio 2026") in [(m.label, m.value) for m in at.metric]
+    assert len(at.dataframe) >= 1

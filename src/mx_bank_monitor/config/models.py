@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import json
 from datetime import date
 from enum import StrEnum
+from hashlib import sha256
 from typing import Annotated, Self
 
 from pydantic import (
@@ -98,6 +100,10 @@ class ReportingScopeRule(StrEnum):
 
 class RoundingMode(StrEnum):
     HALF_EVEN = "ROUND_HALF_EVEN"
+
+
+class PercentileMethod(StrEnum):
+    MID_RANK = "mid_rank"
 
 
 class ContractModel(BaseModel):
@@ -542,6 +548,66 @@ class MetricsDocument(VersionedDocument):
         return self
 
 
+class PercentileDefinition(ContractModel):
+    code: Identifier
+    definition_version: PositiveVersion
+    label: NonEmptyText
+    lifecycle: DefinitionLifecycle
+    window_months: Annotated[StrictInt, Field(ge=1, le=120)]
+    minimum_observations: Annotated[StrictInt, Field(ge=13)]
+    comparability: tuple[Comparability, ...]
+    method: PercentileMethod
+    methodology_description: NonEmptyText
+    metric_codes: tuple[Identifier, ...]
+
+    @model_validator(mode="after")
+    def validate_contract(self) -> Self:
+        if self.minimum_observations > self.window_months:
+            raise ValueError("minimum_observations must not exceed window_months")
+        if not self.comparability:
+            raise ValueError("comparability must not be empty")
+        _require_unique(
+            tuple(item.value for item in self.comparability), "comparability class"
+        )
+        for item in self.comparability:
+            if item in (Comparability.PROXY, Comparability.NOT_COMPARABLE):
+                raise ValueError(f"percentile comparability cannot include {item.value}")
+        if not self.metric_codes:
+            raise ValueError("metric_codes must not be empty")
+        _require_unique(self.metric_codes, "metric code")
+        return self
+
+
+class AnalyticsDocument(VersionedDocument):
+    percentiles: tuple[PercentileDefinition, ...]
+
+    @model_validator(mode="after")
+    def unique_percentiles(self) -> Self:
+        _require_unique(tuple(item.code for item in self.percentiles), "percentile code")
+        _require_unique(
+            tuple(
+                metric_code
+                for item in self.percentiles
+                if item.lifecycle is DefinitionLifecycle.ACTIVE
+                for metric_code in item.metric_codes
+            ),
+            "metric with an active percentile",
+        )
+        return self
+
+
+def percentile_definition_hash(definition: PercentileDefinition) -> str:
+    """Return the canonical SHA-256 digest of a versioned percentile definition."""
+    payload = json.dumps(
+        definition.model_dump(mode="json"),
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+        allow_nan=False,
+    )
+    return sha256(payload.encode("utf-8")).hexdigest()
+
+
 class ConfigBundle(ContractModel):
     sources: SourcesDocument
     institutions: InstitutionsDocument
@@ -549,6 +615,7 @@ class ConfigBundle(ContractModel):
     concepts: ConceptsDocument
     mappings: MappingsDocument
     metrics: MetricsDocument
+    analytics: AnalyticsDocument
 
     @property
     def schema_version(self) -> int:
@@ -714,4 +781,14 @@ class ConfigBundle(ContractModel):
                         f"{metric_input.reporting_scope_code} unsupported by canonical concept "
                         f"{metric_input.canonical_concept_code}"
                     )
+
+        metric_codes = {item.code for item in self.metrics.metrics}
+        for percentile in self.analytics.percentiles:
+            for metric_code in percentile.metric_codes:
+                require_reference(
+                    "metric",
+                    metric_code,
+                    metric_codes,
+                    f"percentile {percentile.code}",
+                )
         return self

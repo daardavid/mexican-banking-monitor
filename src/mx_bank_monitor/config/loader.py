@@ -8,6 +8,7 @@ from yaml.constructor import ConstructorError
 from yaml.nodes import MappingNode
 
 from mx_bank_monitor.config.models import (
+    AnalyticsDocument,
     ConceptsDocument,
     ConfigBundle,
     DefinitionLifecycle,
@@ -67,6 +68,7 @@ DOCUMENTS: tuple[tuple[str, type[BaseModel]], ...] = (
     ("concepts.yml", ConceptsDocument),
     ("mappings.yml", MappingsDocument),
     ("metrics.yml", MetricsDocument),
+    ("analytics.yml", AnalyticsDocument),
 )
 
 
@@ -102,6 +104,11 @@ def _load_document[DocumentT: BaseModel](path: Path, model: type[DocumentT]) -> 
         return model.model_validate(raw)
     except ValidationError as error:
         raise ConfigValidationError(_format_validation_error(path, error)) from None
+
+
+def load_analytics_document(path: Path) -> AnalyticsDocument:
+    """Load and validate analytics.yml by itself for read-only consumers."""
+    return _load_document(path, AnalyticsDocument)
 
 
 def load_config_bundle(

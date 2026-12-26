@@ -12,6 +12,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation, localcontext
+from pathlib import Path
 from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
@@ -26,6 +27,19 @@ from pydantic import (
     StrictInt,
     StrictStr,
     ValidationError,
+)
+
+from mx_bank_monitor.config.loader import ConfigValidationError, load_analytics_document
+from mx_bank_monitor.config.models import (
+    AnalyticsDocument,
+    DefinitionLifecycle,
+    PercentileDefinition,
+    percentile_definition_hash,
+)
+from mx_bank_monitor.domain.percentiles import (
+    HistoricalObservation,
+    HistoricalPercentileResult,
+    calculate_historical_percentile,
 )
 
 PUBLIC_TABLE = "regulatory_bank_metrics_v1"
@@ -81,6 +95,8 @@ _METRIC_LABELS_ES: Mapping[str, str] = {
     "loans_to_deposits": "Créditos / depósitos",
     "loans_market_share": "Participación en cartera de crédito",
     "deposits_market_share": "Participación en captación tradicional",
+    "loans_yoy_growth": "Crecimiento anual de cartera",
+    "deposits_yoy_growth": "Crecimiento anual de captación",
 }
 MARKET_SHARE_METRICS: frozenset[str] = frozenset(
     {
@@ -88,6 +104,13 @@ MARKET_SHARE_METRICS: frozenset[str] = frozenset(
         "deposits_market_share",
     }
 )
+GROWTH_METRICS: frozenset[str] = frozenset(
+    {
+        "loans_yoy_growth",
+        "deposits_yoy_growth",
+    }
+)
+DEFAULT_ANALYTICS_PATH = Path(__file__).resolve().parents[3] / "config" / "analytics.yml"
 _INSTITUTION_LABELS_ES: Mapping[str, str] = {
     "banca_multiple_total": "Total Banca Múltiple",
 }
@@ -206,6 +229,12 @@ class SeriesPoint:
     period_end: date
     value: Decimal | None
     metric: PublishedMetric | None
+
+
+@dataclass(frozen=True, slots=True)
+class LoadedAnalyticsConfig:
+    document: AnalyticsDocument | None
+    error_message: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -639,7 +668,8 @@ def metric_display_decimal(
         context.prec = _DISPLAY_PRECISION
         scaled = value * Decimal("100") if display_format == "percent" else value
         quantizer = Decimal(1).scaleb(-decimal_places)
-        return scaled.quantize(quantizer, rounding=ROUND_HALF_EVEN)
+        rounded = scaled.quantize(quantizer, rounding=ROUND_HALF_EVEN)
+        return Decimal(0).quantize(quantizer) if rounded == 0 else rounded
 
 
 def format_metric_value(row: PublishedMetric) -> str:
@@ -680,6 +710,137 @@ def market_share_coverage_sentence(
         f"Los bancos cubiertos concentran en conjunto el {rendered}{suffix} "
         "del sistema en este mes."
     )
+
+
+def growth_nominal_note(metric_code: str) -> str | None:
+    if metric_code not in GROWTH_METRICS:
+        return None
+    return (
+        "Crecimiento nominal en pesos respecto al mismo mes del año anterior "
+        "(sin ajuste por inflación)."
+    )
+
+
+def load_analytics_config(path: Path = DEFAULT_ANALYTICS_PATH) -> LoadedAnalyticsConfig:
+    """Load analytics.yml for the dashboard without crashing if missing or invalid."""
+    try:
+        return LoadedAnalyticsConfig(document=load_analytics_document(path), error_message=None)
+    except ConfigValidationError:
+        return LoadedAnalyticsConfig(
+            document=None,
+            error_message=(
+                "No se pudo cargar la configuración del percentil histórico; "
+                "el resto del tablero sigue disponible."
+            ),
+        )
+
+
+def percentile_definition_for_metric(
+    document: AnalyticsDocument,
+    metric_code: str,
+) -> PercentileDefinition | None:
+    for item in document.percentiles:
+        if item.lifecycle is DefinitionLifecycle.ACTIVE and metric_code in item.metric_codes:
+            return item
+    return None
+
+
+def bank_historical_percentile(
+    rows: Sequence[PublishedMetric],
+    institution_code: str,
+    target_period: date,
+    definition: PercentileDefinition,
+    *,
+    metric_code: str | None = None,
+) -> HistoricalPercentileResult:
+    scoped = _filter_metric(rows, metric_code)
+    observations = tuple(
+        HistoricalObservation(
+            period_end=row.period_end,
+            metric_value=row.metric_value,
+            comparability=row.comparability,
+            metric_definition_version=row.metric_definition_version,
+            metric_observation_id=row.metric_observation_id,
+        )
+        for row in scoped
+        if row.institution_code == institution_code
+    )
+    return calculate_historical_percentile(
+        observations,
+        target_period,
+        window_months=definition.window_months,
+        minimum_observations=definition.minimum_observations,
+        allowed_comparabilities=frozenset(item.value for item in definition.comparability),
+    )
+
+
+def format_percentile_summary_es(
+    result: HistoricalPercentileResult,
+    definition: PercentileDefinition,
+) -> str:
+    note = "Compara al banco con su propia historia, no con otros bancos."
+    if result.percentile is not None:
+        return (
+            f"Percentil histórico: {result.percentile:.1f} "
+            f"({result.observations_used} de {definition.window_months} meses; "
+            "cerca de 0 = de lo más bajo de su historia reciente, "
+            "cerca de 100 = de lo más alto). "
+            f"{note}"
+        )
+    if result.reason == "missing_value":
+        return (
+            "Percentil histórico: no disponible porque no hay dato publicado para este banco "
+            f"en este mes. {note}"
+        )
+    if result.reason == "not_comparable":
+        return (
+            "Percentil histórico: no disponible porque el dato de este mes no es comparable "
+            f"para el cálculo histórico. {note}"
+        )
+    return (
+        "Percentil histórico: no disponible porque se requieren al menos "
+        f"{definition.minimum_observations} meses comparables en la ventana de "
+        f"{definition.window_months} meses (disponibles: {result.observations_used}). {note}"
+    )
+
+
+def format_percentile_missing_months_es(result: HistoricalPercentileResult) -> str | None:
+    if not result.missing_months:
+        return None
+    months = ", ".join(format_month_es(month) for month in result.missing_months)
+    return f"Meses sin dato dentro de la ventana histórica: {months}."
+
+
+def format_percentile_definition_es(
+    definition: PercentileDefinition,
+    result: HistoricalPercentileResult,
+) -> str:
+    digest = percentile_definition_hash(definition)[:12]
+    lines = [
+        f"- **Definición del percentil:** {definition.code} v{definition.definition_version} "
+        f"(hash `{digest}`)",
+        f"- **Ventana histórica:** {format_month_es(result.window_start)} a "
+        f"{format_month_es(result.window_end)} ({result.observations_used} de "
+        f"{definition.window_months} meses usados; compara al banco con su propia historia, "
+        "no con otros bancos)",
+    ]
+    if result.metric_observation_ids:
+        ids = ", ".join(str(item) for item in result.metric_observation_ids)
+        lines.append(f"- **Observaciones usadas:** {ids}")
+    if result.missing_months:
+        missing = ", ".join(format_month_es(month) for month in result.missing_months)
+        lines.append(f"- **Meses sin dato en la ventana:** {missing}")
+    if result.excluded_comparability_months:
+        excluded_comp = ", ".join(
+            format_month_es(month) for month in result.excluded_comparability_months
+        )
+        lines.append(f"- **Meses excluidos por comparabilidad:** {excluded_comp}")
+    if result.excluded_version_months:
+        excluded_ver = ", ".join(
+            format_month_es(month) for month in result.excluded_version_months
+        )
+        lines.append(f"- **Meses excluidos por otra versión de definición:** {excluded_ver}")
+    return "\n".join(lines)
 
 
 def format_exact_amount(value: Decimal, unit_code: str) -> str:

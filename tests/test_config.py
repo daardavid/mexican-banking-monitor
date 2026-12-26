@@ -15,6 +15,7 @@ from mx_bank_monitor.config import (
     load_config_bundle,
     normalize_institution_alias,
 )
+from mx_bank_monitor.config.models import Comparability, PercentileMethod
 
 runner = CliRunner()
 
@@ -135,6 +136,10 @@ def _valid_documents() -> dict[str, dict[str, Any]]:
                     "methodology_description": "Descriptive text only.",
                 }
             ],
+        },
+        "analytics.yml": {
+            "schema_version": 2,
+            "percentiles": [],
         },
     }
 
@@ -265,7 +270,25 @@ def test_repository_config_bundle_is_valid_and_deterministic() -> None:
         "loans_to_deposits",
         "loans_market_share",
         "deposits_market_share",
+        "loans_yoy_growth",
+        "deposits_yoy_growth",
     ]
+    assert len(first.analytics.percentiles) == 1
+    percentile = first.analytics.percentiles[0]
+    assert percentile.code == "historical_percentile"
+    assert percentile.definition_version == 1
+    assert percentile.lifecycle.value == "active"
+    assert percentile.window_months == 36
+    assert percentile.minimum_observations == 13
+    assert percentile.comparability == (Comparability.EXACT,)
+    assert percentile.method is PercentileMethod.MID_RANK
+    assert percentile.metric_codes == (
+        "loans_to_deposits",
+        "loans_market_share",
+        "deposits_market_share",
+        "loans_yoy_growth",
+        "deposits_yoy_growth",
+    )
     assert "formula:" not in (repository_root / "config" / "metrics.yml").read_text(
         encoding="utf-8"
     )
@@ -1106,6 +1129,7 @@ def test_validate_config_cli_reports_success_and_clean_failure(tmp_path: Path) -
     valid = runner.invoke(cli.app, ["validate-config", "--config-dir", str(config_dir)])
     assert valid.exit_code == 0
     assert "config valid: schema_version=2 sources=1 institutions=0" in valid.output
+    assert "percentiles=0" in valid.output
 
     (config_dir / "concepts.yml").write_text("concepts: [\n", encoding="utf-8")
     invalid = runner.invoke(cli.app, ["validate-config", "--config-dir", str(config_dir)])
@@ -1113,3 +1137,109 @@ def test_validate_config_cli_reports_success_and_clean_failure(tmp_path: Path) -
     assert "config validation failed" in invalid.output
     assert "invalid YAML" in invalid.output
     assert "Traceback" not in invalid.output
+
+
+def _percentile() -> dict[str, Any]:
+    return {
+        "code": "historical_percentile",
+        "definition_version": 1,
+        "label": "Historical percentile",
+        "lifecycle": "active",
+        "window_months": 36,
+        "minimum_observations": 13,
+        "comparability": ["EXACT"],
+        "method": "mid_rank",
+        "methodology_description": "Bank compared with its own trailing history.",
+        "metric_codes": ["loans_to_deposits"],
+    }
+
+
+def test_analytics_percentile_contract_and_extra_fields_rejected(tmp_path: Path) -> None:
+    documents = _valid_documents()
+    documents["analytics.yml"]["percentiles"] = [_percentile()]
+    config_dir = tmp_path / "config"
+    _write_bundle(config_dir, documents)
+
+    bundle = load_config_bundle(config_dir)
+    assert len(bundle.analytics.percentiles) == 1
+    assert bundle.analytics.percentiles[0].code == "historical_percentile"
+
+    documents["analytics.yml"]["percentiles"][0]["extra_key"] = "forbidden"
+    _write_bundle(config_dir, documents)
+    with pytest.raises(ConfigValidationError, match="Extra inputs are not permitted"):
+        load_config_bundle(config_dir)
+
+
+def test_analytics_percentile_window_and_minimum_observations_bounds(tmp_path: Path) -> None:
+    config_dir = tmp_path / "config"
+
+    documents = _valid_documents()
+    item = _percentile()
+    item["window_months"] = 13
+    item["minimum_observations"] = 13
+    documents["analytics.yml"]["percentiles"] = [item]
+    _write_bundle(config_dir, documents)
+    assert load_config_bundle(config_dir).analytics.percentiles[0].minimum_observations == 13
+
+    item["minimum_observations"] = 12
+    _write_bundle(config_dir, documents)
+    with pytest.raises(ConfigValidationError, match="greater than or equal to 13"):
+        load_config_bundle(config_dir)
+
+    item["minimum_observations"] = 14
+    _write_bundle(config_dir, documents)
+    with pytest.raises(
+        ConfigValidationError, match="minimum_observations must not exceed window_months"
+    ):
+        load_config_bundle(config_dir)
+
+
+def test_analytics_percentile_codes_and_metric_references_validated(tmp_path: Path) -> None:
+    config_dir = tmp_path / "config"
+
+    documents = _valid_documents()
+    documents["analytics.yml"]["percentiles"] = [_percentile(), _percentile()]
+    _write_bundle(config_dir, documents)
+    with pytest.raises(ConfigValidationError, match="duplicate percentile code"):
+        load_config_bundle(config_dir)
+
+    documents = _valid_documents()
+    item = _percentile()
+    item["metric_codes"] = ["loans_to_deposits", "loans_to_deposits"]
+    documents["analytics.yml"]["percentiles"] = [item]
+    _write_bundle(config_dir, documents)
+    with pytest.raises(ConfigValidationError, match="duplicate metric code: loans_to_deposits"):
+        load_config_bundle(config_dir)
+
+    item["metric_codes"] = ["missing_metric"]
+    _write_bundle(config_dir, documents)
+    with pytest.raises(ConfigValidationError, match="references unknown metric missing_metric"):
+        load_config_bundle(config_dir)
+
+    item["metric_codes"] = []
+    _write_bundle(config_dir, documents)
+    with pytest.raises(ConfigValidationError, match="metric_codes must not be empty"):
+        load_config_bundle(config_dir)
+
+
+@pytest.mark.parametrize(
+    ("comparability", "match"),
+    [
+        ([], "comparability must not be empty"),
+        (["EXACT", "EXACT"], "duplicate comparability class"),
+        (["PROXY"], "percentile comparability cannot include PROXY"),
+        (["NOT_COMPARABLE"], "percentile comparability cannot include NOT_COMPARABLE"),
+    ],
+)
+def test_analytics_percentile_comparability_validation(
+    tmp_path: Path, comparability: list[str], match: str
+) -> None:
+    documents = _valid_documents()
+    item = _percentile()
+    item["comparability"] = comparability
+    documents["analytics.yml"]["percentiles"] = [item]
+    config_dir = tmp_path / "config"
+    _write_bundle(config_dir, documents)
+
+    with pytest.raises(ConfigValidationError, match=match):
+        load_config_bundle(config_dir)

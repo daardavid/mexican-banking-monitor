@@ -19,6 +19,10 @@ templates, or arbitrary transformation text.
 - `concepts.yml` owns MONITOR canonical concepts, not source regulatory taxonomy.
 - `mappings.yml` owns source concepts and their versioned bridge to canonical concepts.
 - `metrics.yml` owns descriptive metric contracts and symbolic Python implementation keys.
+- `analytics.yml` owns versioned contracts for pure analytical views derived from the public
+  metrics contract (starting with `percentiles`; later `rankings` and `alerts`). These
+  definitions are validated in the bundle and versioned in Git, and are not published to the
+  database (ADR 0019).
 
 Run `uv run --no-sync mbm validate-config` from the repository root to parse every required file
 with duplicate-key-safe YAML, validate strict Pydantic contracts, and validate cross-references as

@@ -1161,9 +1161,9 @@ def test_full_flow_idempotency_keeps_all_counts_stable_except_runs(
         "semantic.canonical_concept_version_scopes": 3,
         "semantic.concept_mappings": 3,
         "semantic.concept_mapping_versions": 3,
-        "metrics.metric_definitions": 3,
-        "metrics.metric_definition_versions": 3,
-        "metrics.metric_definition_version_inputs": 6,
+        "metrics.metric_definitions": 5,
+        "metrics.metric_definition_versions": 5,
+        "metrics.metric_definition_version_inputs": 10,
         "reported.reported_facts": 72,
         "audit.review_decisions": 72,
         "audit.quality_issues": 0,
@@ -1189,7 +1189,7 @@ def test_full_flow_idempotency_keeps_all_counts_stable_except_runs(
             calc = calculate_metric(connection, metric, git_sha=GIT_SHA, purpose="test")
 
             if pass_number == 1:
-                assert pub == PublishReport(inserted=22, reused=0)
+                assert pub == PublishReport(inserted=24, reused=0)
                 assert (
                     ing.status,
                     ing.facts_inserted,
@@ -1204,7 +1204,7 @@ def test_full_flow_idempotency_keeps_all_counts_stable_except_runs(
                     (),
                 )
             else:
-                assert pub == PublishReport(inserted=0, reused=22)
+                assert pub == PublishReport(inserted=0, reused=24)
                 assert (
                     ing.status,
                     ing.facts_inserted,
