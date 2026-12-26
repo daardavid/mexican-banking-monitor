@@ -47,3 +47,21 @@ concepts:
     canonical_unit_code: MXN
     reporting_scope_codes: [individual_legal_entity]
     lifecycle: active
+  - code: total_assets
+    definition_version: 1
+    label: Total assets
+    definition: Total assets at period end.
+    data_nature: stock
+    period_kind: instant
+    canonical_unit_code: MXN
+    reporting_scope_codes: [individual_legal_entity]
+    lifecycle: active
+  - code: shareholders_equity
+    definition_version: 1
+    label: Shareholders' equity
+    definition: Shareholders' equity at period end.
+    data_nature: stock
+    period_kind: instant
+    canonical_unit_code: MXN
+    reporting_scope_codes: [individual_legal_entity]
+    lifecycle: active

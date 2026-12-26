@@ -110,7 +110,7 @@ def _historical_csv(
             index += 1
     lines.extend(extra_rows)
     distractor_period = _next_period(max(periods)) if later_period is None else later_period
-    lines.append(f'40,40100001,"040002","{distractor_period}",130,1143122555593.45')
+    lines.append(f'40,40200001,"040002","{distractor_period}",130,1143122555593.45')
     return ("\r\n".join(lines) + "\r\n").encode("ascii")
 
 
@@ -169,8 +169,9 @@ def test_expected_combinations_reflects_intervals_citi_gap_and_validation() -> N
         combo for combo in expected_combinations("202207") if combo[0] == "040124"
     ]
     assert citi_202207 == [
-        ("040124", "40100013", "130"),
-        ("040124", "40100013", "133"),
+        ("040124", concept, saldo)
+        for concept in ("40100001", "40100002", "40100013")
+        for saldo in ("130", "133")
     ]
 
     citi_202208 = [
@@ -221,7 +222,7 @@ def test_parse_period_window_complete_and_single_dropped_bank() -> None:
             for concept, saldo in product(WINDOW_CONCEPTS, REQUIRED_SALDO_CODES)
         )
     )
-    assert len(expected_missing) == 10
+    assert len(expected_missing) == 14
     assert dropped_window.slices[0].missing == expected_missing
     assert dropped_window.slices[1].missing == ()
 
@@ -288,7 +289,7 @@ def test_parse_period_window_reports_only_active_unknown_six_digit_banks() -> No
         source,
         historical_csv=_historical_csv(
             ("202306",),
-            extra_rows=('40,40100001,"040999","202306",130,5000.25',),
+            extra_rows=('40,40200001,"040999","202306",130,5000.25',),
         ),
         concept_csv=_synthetic_concept_catalog_csv(),
         institution_csv=catalog_csv,

@@ -286,6 +286,8 @@ def test_repository_config_bundle_is_valid_and_deterministic() -> None:
         "net_income_ytd",
         "loans_stages_1_2",
         "loans_stage_3",
+        "total_assets",
+        "shareholders_equity",
     ]
     assert {
         item.regulatory_concept_code: (item.canonical_concept_code, item.reporting_scope_code)
@@ -296,6 +298,8 @@ def test_repository_config_bundle_is_valid_and_deterministic() -> None:
         "40100013": ("net_income_ytd", "individual_legal_entity"),
         "40100224": ("loans_stages_1_2", "individual_legal_entity"),
         "40100341": ("loans_stage_3", "individual_legal_entity"),
+        "40100001": ("total_assets", "individual_legal_entity"),
+        "40100002": ("shareholders_equity", "individual_legal_entity"),
     }
     assert [metric.code for metric in first.metrics.metrics] == [
         "loans_to_deposits",
@@ -304,6 +308,8 @@ def test_repository_config_bundle_is_valid_and_deterministic() -> None:
         "loans_yoy_growth",
         "deposits_yoy_growth",
         "delinquency_ratio",
+        "return_on_assets",
+        "return_on_equity",
     ]
     assert len(first.analytics.percentiles) == 1
     percentile = first.analytics.percentiles[0]

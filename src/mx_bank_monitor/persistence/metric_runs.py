@@ -356,7 +356,9 @@ def _calculate(
                 raise MetricUndefinedError("missing_input")
             if len(group) != len(declared):
                 raise MetricUndefinedError("ambiguous_input")
-            exact = implementation.calculate({item.role: item.value for item in group})
+            exact = implementation.value(
+                {item.role: item.value for item in group}, period_end.month
+            )
             value = round_half_even(exact, metric.rounding.calculation_decimal_places)
             if abs(value) >= _VALUE_LIMIT:
                 raise MetricUndefinedError("value_out_of_range")

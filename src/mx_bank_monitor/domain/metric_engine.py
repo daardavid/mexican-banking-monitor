@@ -14,7 +14,12 @@ class MetricImplementation:
     """A formula and the exact input roles that its metric definition must declare."""
 
     roles: frozenset[str]
-    calculate: Callable[[Mapping[str, Decimal]], Fraction]
+    calculate: Callable[..., Fraction]
+    uses_month: bool = False
+
+    def value(self, inputs: Mapping[str, Decimal], month: int) -> Fraction:
+        """Apply the formula to the inputs of one observation of the given calendar month."""
+        return self.calculate(inputs, month) if self.uses_month else self.calculate(inputs)
 
 
 class MetricUndefinedError(ValueError):
@@ -65,6 +70,23 @@ def _delinquency_ratio(inputs: Mapping[str, Decimal]) -> Fraction:
     return Fraction(stage_3) / total
 
 
+_YEAR = 12
+
+
+def _return_on_average_balance(inputs: Mapping[str, Decimal], month: int) -> Fraction:
+    """Divide the net income of twelve months by the average of their month-end balances."""
+    income = Fraction(0)
+    for back in range(_YEAR):
+        income += Fraction(inputs[f"income_m{back:02d}"])
+        # January is already a monthly flow; any other month still holds the earlier ones.
+        if (month - 1 - back) % _YEAR != 0:
+            income -= Fraction(inputs[f"income_m{back + 1:02d}"])
+    total = sum((Fraction(inputs[f"balance_m{back:02d}"]) for back in range(_YEAR)), Fraction(0))
+    if total <= 0:
+        raise MetricUndefinedError("denominator_not_positive")
+    return income * _YEAR / total
+
+
 # Changing the result of an implementation requires a new metric definition version.
 METRIC_IMPLEMENTATIONS: Mapping[str, MetricImplementation] = MappingProxyType(
     {
@@ -77,6 +99,12 @@ METRIC_IMPLEMENTATIONS: Mapping[str, MetricImplementation] = MappingProxyType(
         "growth": MetricImplementation(frozenset({"current", "base"}), _growth),
         "delinquency_ratio": MetricImplementation(
             frozenset({"stage_3", "stages_1_2"}), _delinquency_ratio
+        ),
+        "return_on_average_balance": MetricImplementation(
+            frozenset(f"income_m{back:02d}" for back in range(_YEAR + 1))
+            | frozenset(f"balance_m{back:02d}" for back in range(_YEAR)),
+            _return_on_average_balance,
+            uses_month=True,
         ),
     }
 )

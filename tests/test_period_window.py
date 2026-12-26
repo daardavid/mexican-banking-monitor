@@ -134,7 +134,7 @@ def test_parse_period_window_scans_historical_member_once_and_returns_frozen_sli
 
     for period_slice in window.slices:
         assert type(period_slice) is PeriodSlice
-        assert len(period_slice.rows) == 50
+        assert len(period_slice.rows) == 70
         assert period_slice.missing == ()
         expected_payload = [
             [
@@ -200,12 +200,12 @@ def test_missing_bank_and_blank_value_are_recorded_per_period() -> None:
     window = parse_period_window(_window_release(blanked), periods)
     april, may, june = window.slices
 
-    assert len(april.rows) == 40
+    assert len(april.rows) == 56
     assert april.missing == tuple(
         sorted(("040127", concept, saldo) for concept, saldo in product(WINDOW_CONCEPTS, SALDOS))
     )
 
-    assert len(may.rows) == 50
+    assert len(may.rows) == 70
     blank_rows = [row for row in may.rows if row.valor is None]
     assert len(blank_rows) == 1
     assert isinstance(blank_rows[0], HistoricalSeriesRow)
@@ -218,7 +218,7 @@ def test_missing_bank_and_blank_value_are_recorded_per_period() -> None:
     assert may.rows_sha256 != absent_window.slices[1].rows_sha256
     assert may.rows_sha256 != complete_window.slices[1].rows_sha256
 
-    assert len(june.rows) == 50
+    assert len(june.rows) == 70
     assert june.missing == ()
 
 
@@ -248,7 +248,7 @@ def test_month_after_the_source_ends_has_every_combination_missing() -> None:
     periods = ("202604", "202605", "202606")
     rows = _window_rows(("202604", "202605"), later_period=None)
     window = parse_period_window(_window_release(rows), periods)
-    assert [len(item.missing) for item in window.slices] == [0, 0, 50]
+    assert [len(item.missing) for item in window.slices] == [0, 0, 70]
 
 
 @pytest.mark.parametrize(

@@ -258,7 +258,7 @@ def test_quarantined_month_reports_failed_run_open_blocker_and_missing_combinati
     assert quarantined.latest_run is not None
     assert quarantined.latest_run.status == "failed"
     assert quarantined.latest_run.error_code == "source_slice_incomplete"
-    assert quarantined.latest_run.row_count == EXPECTED_PER_MONTH - 10
+    assert quarantined.latest_run.row_count == EXPECTED_PER_MONTH - 14
     assert quarantined.latest_completed_run is None
     assert quarantined.observed_count == 0
     assert quarantined.publishable_count == 0
