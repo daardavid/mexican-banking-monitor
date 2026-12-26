@@ -28,6 +28,7 @@ from mx_bank_monitor.persistence.definitions import (
 )
 from mx_bank_monitor.persistence.metric_runs import MetricRunError, calculate_metric
 from mx_bank_monitor.persistence.postgres import DatabasePreflightError, PostgresRepository
+from mx_bank_monitor.persistence.public_metrics import PublicMetricsError, publish_bank_metrics
 from mx_bank_monitor.persistence.quality_issues import (
     QualityIssueError,
     flag_fact,
@@ -225,6 +226,21 @@ def calculate_metrics(config_dir: Path = Path("config")) -> None:
             typer.echo(f"  no value for {item.institution_code} {item.period_end}: {item.reason}")
     if failed:
         raise typer.Exit(code=1)
+
+
+@app.command("publish-metrics")
+def publish_metrics() -> None:
+    """Make the public metrics table match the current publishable values."""
+    database_url = _require_database(get_settings())
+    try:
+        with PostgresRepository(database_url).connection() as connection:
+            report = publish_bank_metrics(connection)
+    except (DatabasePreflightError, PublicMetricsError) as error:
+        _fail("metric publication failed", error)
+    typer.echo(
+        f"public metrics published: inserted={report.inserted} removed={report.removed} "
+        f"unchanged={report.unchanged}"
+    )
 
 
 @app.command("review-fact")

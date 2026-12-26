@@ -208,7 +208,7 @@ def _load_inputs(connection: DatabaseConnection, definition: _Definition) -> lis
         "select declared.input_role, o.institution_id, i.institution_code, o.period_end, "
         "o.reported_fact_id, o.concept_mapping_version_id, o.comparability, o.canonical_value "
         "from metrics.metric_definition_version_inputs declared "
-        "join semantic.canonical_observations_v1 o "
+        "join semantic.canonical_observations_v2 o "
         "on o.canonical_concept_id = declared.canonical_concept_id "
         "and o.reporting_scope_id = declared.reporting_scope_id "
         "join registry.institutions i on i.institution_id = o.institution_id "
