@@ -129,12 +129,15 @@ class AlertKind(StrEnum):
 
 
 def _parse_positive_exact_decimal(value: object) -> Decimal:
-    if not isinstance(value, str) or not value or value.strip() != value:
-        raise ValueError("minimum_amount must be an exact decimal text")
-    try:
-        amount = Decimal(value)
-    except InvalidOperation:
-        raise ValueError("minimum_amount must be an exact decimal text") from None
+    if isinstance(value, Decimal):  # A loaded document that is validated again.
+        amount = value
+    else:
+        if not isinstance(value, str) or not value or value.strip() != value:
+            raise ValueError("minimum_amount must be an exact decimal text")
+        try:
+            amount = Decimal(value)
+        except InvalidOperation:
+            raise ValueError("minimum_amount must be an exact decimal text") from None
     if not amount.is_finite():
         raise ValueError("minimum_amount must be finite")
     if amount <= 0:

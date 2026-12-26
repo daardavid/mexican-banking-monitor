@@ -9,8 +9,8 @@ import io
 import json
 import re
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass
-from datetime import date, datetime
+from dataclasses import dataclass, replace
+from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation, localcontext
 from fractions import Fraction
 from pathlib import Path
@@ -151,6 +151,10 @@ GROWTH_METRICS: frozenset[str] = frozenset(
 LOW_AMOUNT_TEXT_ES = "monto muy bajo para calcular"
 # Only the dashboard gives this reason. The alert rules (versioned by their source) do not know it.
 _LOW_AMOUNT_REASON = cast(AlertNotEvaluatedReason, "low_amount")
+_LOW_AMOUNT_PREVIOUS_MONTH_REASON = cast(AlertNotEvaluatedReason, "low_amount_previous_month")
+_REASONS_OF_AN_ABSENT_VALUE = frozenset(
+    {"missing_value", "missing_previous_month", "no_other_bank_with_value"}
+)
 DEFAULT_ANALYTICS_PATH = Path(__file__).resolve().parents[3] / "config" / "analytics.yml"
 RANKING_SCOPE_NOTE_ES = (
     "Este ordenamiento cubre solo a los bancos incluidos en el monitor y no al sistema "
@@ -184,6 +188,7 @@ _ALERT_REASON_LABELS_ES: Mapping[str, str] = {
     "not_enough_history": "Historia insuficiente en la ventana",
     "no_other_bank_with_value": "Ningún otro banco cubierto tiene dato comparable en este mes",
     "low_amount": "Monto muy bajo para calcular",
+    "low_amount_previous_month": "Monto muy bajo para calcular en el mes anterior",
 }
 _INSTITUTION_LABELS_ES: Mapping[str, str] = {
     "banca_multiple_total": "Total Banca Múltiple",
@@ -890,7 +895,8 @@ def format_minimum_amount_note_es(
         amount_text = f"{format(amount, ',f')} pesos"
     return (
         "No se muestra el indicador de un banco cuando el monto entre el que se divide "
-        f"es menor a {amount_text}."
+        f"es menor a {amount_text}. Regla `{definition.code}` "
+        f"v{definition.definition_version} ({analytics_definition_hash(definition)[:12]})."
     )
 
 
@@ -989,6 +995,15 @@ def _build_alert_rules(document: AnalyticsDocument) -> tuple[AlertRule, ...]:
     return tuple(rules)
 
 
+def _bank_metric_keys(
+    rows: Sequence[PublishedMetric],
+    period_end: date,
+) -> frozenset[tuple[str, str]]:
+    return frozenset(
+        (row.metric_code, row.institution_code) for row in rows if row.period_end == period_end
+    )
+
+
 def month_alerts(
     rows: Sequence[PublishedMetric],
     period_end: date,
@@ -1017,12 +1032,10 @@ def month_alerts(
         _build_alert_rules(document),
         covered_institutions=covered,
     )
-    hidden_keys = {
-        (row.metric_code, row.institution_code)
-        for row in hidden
-        if row.period_end == period_end
-    }
-    if not hidden_keys:
+    previous_month_end = period_end.replace(day=1) - timedelta(days=1)
+    hidden_now = _bank_metric_keys(hidden, period_end)
+    hidden_before = _bank_metric_keys(hidden, previous_month_end)
+    if not hidden_now and not hidden_before:
         return result
     alerts: list[TriggeredAlert] = []
     not_evaluated = list(result.not_evaluated)
@@ -1030,7 +1043,7 @@ def month_alerts(
     for alert in result.alerts:
         if (
             isinstance(alert.facts, MissingValueFacts)
-            and (alert.metric_code, alert.institution_code) in hidden_keys
+            and (alert.metric_code, alert.institution_code) in hidden_now
         ):
             not_evaluated.append(
                 NotEvaluatedCheck(
@@ -1047,20 +1060,11 @@ def month_alerts(
             alerts.append(alert)
     adjusted: list[NotEvaluatedCheck] = []
     for item in not_evaluated:
-        if (
-            item.reason == "missing_value"
-            and (item.metric_code, item.institution_code) in hidden_keys
-        ):
-            adjusted.append(
-                NotEvaluatedCheck(
-                    alert_code=item.alert_code,
-                    definition_version=item.definition_version,
-                    metric_code=item.metric_code,
-                    institution_code=item.institution_code,
-                    period_end=item.period_end,
-                    reason=_LOW_AMOUNT_REASON,
-                )
-            )
+        key = (item.metric_code, item.institution_code)
+        if key in hidden_now and item.reason in _REASONS_OF_AN_ABSENT_VALUE:
+            adjusted.append(replace(item, reason=_LOW_AMOUNT_REASON))
+        elif key in hidden_before and item.reason == "missing_previous_month":
+            adjusted.append(replace(item, reason=_LOW_AMOUNT_PREVIOUS_MONTH_REASON))
         else:
             adjusted.append(item)
     adjusted.sort(key=lambda item: (item.alert_code, item.metric_code, item.institution_code))
@@ -1660,8 +1664,14 @@ def _spreadsheet_text(value: str) -> str:
     return f"'{value}" if value.startswith(_FORMULA_PREFIXES) else value
 
 
-def build_month_csv(rows: Sequence[PublishedMetric]) -> str:
-    """Serialize a month's rows to CSV, keeping every exact Decimal value as text."""
+def build_month_csv(
+    rows: Sequence[PublishedMetric],
+    hidden: Sequence[PublishedMetric] = (),
+) -> str:
+    """Serialize a month's rows to CSV, keeping every exact Decimal value as text.
+
+    A hidden row keeps its bank and has no value.
+    """
     buffer = io.StringIO()
     writer = csv.writer(buffer, lineterminator="\n")
     writer.writerow(
@@ -1680,16 +1690,16 @@ def build_month_csv(rows: Sequence[PublishedMetric]) -> str:
             "published_at",
         ]
     )
-    for row in rows:
+    for row, is_hidden in [*((row, False) for row in rows), *((row, True) for row in hidden)]:
         writer.writerow(
             [
                 row.metric_code,
                 row.institution_code,
                 _spreadsheet_text(row.institution_label),
                 row.period_end.isoformat(),
-                format(row.metric_value, "f"),
+                "" if is_hidden else format(row.metric_value, "f"),
                 row.output_unit_code,
-                format_metric_value(row),
+                LOW_AMOUNT_TEXT_ES if is_hidden else format_metric_value(row),
                 row.reporting_scope_code,
                 row.comparability,
                 str(row.metric_definition_version),

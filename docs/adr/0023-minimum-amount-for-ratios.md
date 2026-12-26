@@ -44,7 +44,7 @@ Real CNBV data, January 2022 to September 2026, individual banks:
 | Deposit growth | 286 | 2,065 |
 
 - The largest loans to deposits ratio that remains is 13.6.
-- With 100 million, 34 values above 2,000% remain. With 500 million, 60 more loans to deposits ratios and 117 more
+- With 100 million, 34 loans to deposits ratios above 2,000% remain. With 500 million, 60 more loans to deposits ratios and 117 more
   delinquency ratios are hidden.
 - In September 2026 it hides: loans to deposits of KEB Hana and Bineo; delinquency of Intercam, Banco S3, and Bineo;
   loan growth of BIAfirme, Banco S3, Bineo, and Openbank; deposit growth of BIAfirme, Bank of China, KEB Hana, Bineo,

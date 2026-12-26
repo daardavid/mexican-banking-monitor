@@ -1556,9 +1556,10 @@ def test_split_low_amounts_uses_exact_sum_and_checks_inputs() -> None:
 def test_minimum_amount_note_is_built_from_the_configured_amount() -> None:
     document = load_analytics_config(DEFAULT_ANALYTICS_PATH).document
     assert document is not None
+    digest = analytics_definition_hash(document.minimum_amounts[0])[:12]
     assert format_minimum_amount_note_es(document, "loans_to_deposits") == (
         "No se muestra el indicador de un banco cuando el monto entre el que se divide es "
-        "menor a 250 millones de pesos."
+        f"menor a 250 millones de pesos. Regla `minimum_ratio_base` v1 ({digest})."
     )
     assert format_minimum_amount_note_es(document, "delinquency_ratio") is not None
     assert format_minimum_amount_note_es(document, "loans_market_share") is None
@@ -1640,6 +1641,7 @@ def test_month_alerts_moves_hidden_low_amount_checks_to_not_evaluated() -> None:
         ("largest_monthly_change", "loans_to_deposits", "bank_b", "low_amount"),
         ("largest_monthly_change", "loans_to_deposits", "bank_c", "low_amount"),
         ("missing_value", "loans_to_deposits", "bank_b", "low_amount"),
+        ("missing_value", "loans_to_deposits", "bank_c", "low_amount"),
     ]
     # bank_c is covered only through its hidden row and is still checked.
     bank_c_reasons = [
@@ -1647,7 +1649,7 @@ def test_month_alerts_moves_hidden_low_amount_checks_to_not_evaluated() -> None:
         for item in result.not_evaluated
         if item.institution_code == "bank_c"
     ]
-    assert ("missing_value", "missing_previous_month") in bank_c_reasons
+    assert ("missing_value", "low_amount") in bank_c_reasons
     assert result.total_checks == result.evaluated_checks + len(result.not_evaluated)
     keys = [
         (item.alert_code, item.metric_code, item.institution_code)
@@ -1735,3 +1737,46 @@ def test_a_gap_in_the_previous_month_is_said_in_place_of_the_drivers() -> None:
     assert _alert_texts(rows)["historical_extreme"].endswith(
         "El cambio del mes no se puede descomponer: falta el dato del mes anterior."
     )
+
+@pytest.mark.parametrize("current", ["visible", "hidden", "absent"])
+def test_month_alerts_name_a_previous_month_hidden_by_its_amount(current: str) -> None:
+    document = load_analytics_config(DEFAULT_ANALYTICS_PATH).document
+    assert document is not None
+    low = [("denominator", "100000000", "MXN"), ("numerator", "70000000", "MXN")]
+    before = _row_with_base_inputs(
+        institution_code="bank_b",
+        period_end="2026-05-31",
+        observation_id=1,
+        metric_value="0.7",
+        inputs=low,
+    )
+    now = _row_with_base_inputs(
+        institution_code="bank_b",
+        period_end="2026-06-30",
+        observation_id=2,
+        metric_value="0.7",
+    )
+    visible = (now,) if current == "visible" else ()
+    hidden = (before, now) if current == "hidden" else (before,)
+
+    result = month_alerts(visible, date(2026, 6, 30), document, hidden=hidden)
+
+    reasons = {
+        item.alert_code: item.reason
+        for item in result.not_evaluated
+        if item.metric_code == "loans_to_deposits"
+    }
+    expected = "low_amount" if current == "hidden" else "low_amount_previous_month"
+    rule = "missing_value" if current == "absent" else "largest_monthly_change"
+    assert reasons[rule] == expected
+    assert "missing_previous_month" not in reasons.values()
+    assert not result.alerts
+
+
+def test_month_csv_keeps_a_hidden_bank_without_its_value() -> None:
+    row = _row_with_base_inputs(
+        institution_code="bank_b", period_end="2026-06-30", observation_id=1, metric_value="0.7"
+    )
+    lines = list(csv.DictReader(io.StringIO(build_month_csv((), (row,)))))
+    assert [(line["institution_code"], line["metric_value"]) for line in lines] == [("bank_b", "")]
+    assert lines[0]["display_value"] == "monto muy bajo para calcular"

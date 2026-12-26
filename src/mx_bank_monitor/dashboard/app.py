@@ -466,6 +466,9 @@ def _render_ranking_section(
     missing_line = format_ranking_missing_banks_es(result, escaped_labels)
     if missing_line is not None:
         st.markdown(missing_line)
+    if hidden_codes:
+        names = ", ".join(escaped_labels[code] for code in sorted(hidden_codes))
+        st.markdown(f"Fuera del ranking por monto muy bajo para calcular: {names}.")
     if result.entries:
         st.markdown(RANKING_SCOPE_NOTE_ES)
 
@@ -749,7 +752,8 @@ def _render_month_table(
     st.dataframe(month_df, hide_index=True)
     st.download_button(
         label="Descargar CSV del mes",
-        data=build_month_csv(month_rows).encode("utf-8-sig"),  # Excel needs the BOM.
+        # Excel needs the BOM.
+        data=build_month_csv(month_rows, ordered_hidden).encode("utf-8-sig"),
         file_name=f"{metric_code}_{selected_month.isoformat()}.csv",
         mime="text/csv",
     )
@@ -837,7 +841,7 @@ def main() -> None:
         )
     )
 
-    _render_summary_tiles(month_rows, total_banks, selected_month)
+    _render_summary_tiles((*month_rows, *hidden_month_rows), total_banks, selected_month)
     _render_month_chart(selected_code, month_rows, missing_banks, low_amount_banks)
     if analytics_config.error_message is not None:
         st.warning(analytics_config.error_message)

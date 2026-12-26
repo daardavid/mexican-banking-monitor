@@ -1221,7 +1221,7 @@ def test_app_hidden_low_amount_bank_hides_ratio_and_shows_notice_and_inputs(
     ]
     assert [(m.label, m.value) for m in at.metric] == [
         ("Mes", "junio 2026"),
-        ("Bancos con dato publicado", "1 de 4"),
+        ("Bancos con dato publicado", "3 de 4"),
         ("Alcance", "Banco individual"),
     ]
 
