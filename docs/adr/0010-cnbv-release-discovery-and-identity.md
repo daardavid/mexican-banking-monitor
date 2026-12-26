@@ -174,3 +174,11 @@ certificate renewal under a different intermediate, fails closed until a reviewe
 - Re-pointing supersession or reusing a superseded identity for an A → B → A sequence.
 - Interpreting source lifecycle inside the PR19 adapter.
 - Persisting releases or calling the ArtifactStore in PR19.
+
+## Operational amendment — 2026-12-26
+
+CNBV renewed its TLS certificate on 2026-10-21 under another intermediate, so discovery failed closed
+as designed. The pinned intermediate is now `GlobalSign GCC R46 OV TLS CA 2025`, SHA-256
+`d160e2de4e56cb10b66c1cb0adcb79cf93c78dcd9db30c2018220262c04063f9`, valid until 2029-06-23. It was
+taken from the issuer address in the CNBV certificate, and its signature verifies against
+`GlobalSign Root R46` in certifi. It replaces the previous intermediate, which CNBV no longer uses.

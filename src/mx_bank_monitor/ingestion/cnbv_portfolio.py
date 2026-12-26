@@ -54,9 +54,9 @@ RELEASE_FAMILY_KEY: Final = "serie_historica_banca_multiple_40"
 OFFICIAL_ARTIFACT_HOST: Final = "portafolioinfdoctos.cnbv.gob.mx"
 OFFICIAL_ARTIFACT_HOSTS: Final = frozenset({OFFICIAL_ARTIFACT_HOST})
 PINNED_INTERMEDIATE_DER_SHA256: Final = (
-    "b676ffa3179e8812093a1b5eafee876ae7a6aaf231078dad1bfb21cd2893764a"
+    "d160e2de4e56cb10b66c1cb0adcb79cf93c78dcd9db30c2018220262c04063f9"
 )
-_INTERMEDIATE_FILENAME: Final = "globalsign-rsa-ov-ssl-ca-2018.pem"
+_INTERMEDIATE_FILENAME: Final = "globalsign-gcc-r46-ov-tls-ca-2025.pem"
 _HTTPS_PORT: Final = 443
 _UTF8_BOM: Final = b"\xef\xbb\xbf"
 _ASCII_WHITESPACE: Final = b" \t\r\n\f\v"
@@ -194,7 +194,7 @@ def _pinned_intermediate_pem() -> str:
 
 
 def cnbv_ssl_context() -> ssl.SSLContext:
-    """Return certifi trust plus the reviewed GlobalSign RSA OV SSL CA 2018 intermediate.
+    """Return certifi trust plus the reviewed GlobalSign GCC R46 OV TLS CA 2025 intermediate.
 
     Verification stays required. This context never disables TLS checks.
     """

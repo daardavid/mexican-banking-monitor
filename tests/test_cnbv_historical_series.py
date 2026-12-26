@@ -121,6 +121,11 @@ def _row(
     return body.encode("ascii") + b"\r\n"
 
 
+def _fixed_row(*, periodo: str = "200012", saldo: str = "130", valor: str = "1.00000") -> bytes:
+    """A row as CNBV writes it since its 2026-11-27 file."""
+    return f'40,00000042,"000123",{periodo},{saldo},{valor}\r\n'.encode("ascii")
+
+
 def _document(*rows: bytes) -> bytes:
     return _HEADER_LINE + b"".join(rows)
 
@@ -203,6 +208,25 @@ def test_valid_header_and_rows() -> None:
     assert rows[1].saldo == "133"
     assert rows[1].valor is not None
     assert rows[1].valor.raw == "8.272e-05"
+
+
+def test_fixed_layout_keeps_the_exact_text_and_an_empty_value_is_missing() -> None:
+    rows = _parse(
+        _document(
+            _fixed_row(valor="404155539381.00000"),
+            _fixed_row(saldo="133", valor=""),
+            _fixed_row(periodo="202610", valor="-0.00000"),
+            _fixed_row(periodo="202610", saldo="133", valor="-1.50000"),
+        )
+    )
+
+    assert [row.periodo.raw for row in rows] == ["200012", "200012", "202610", "202610"]
+    assert rows[0].valor == SourceNumber("404155539381.00000", Decimal("404155539381"))
+    assert rows[1].valor is None
+    assert rows[2].valor is not None
+    assert rows[2].valor.raw == "-0.00000"
+    assert rows[2].valor.value.is_zero() and not rows[2].valor.value.is_signed()
+    assert rows[3].valor == SourceNumber("-1.50000", Decimal("-1.5"))
 
 
 def test_header_split_across_blocks() -> None:
@@ -372,7 +396,19 @@ def test_wrong_header_with_space_inside_column_name_is_layout_drift() -> None:
         (_document(b'"40",00000042,"000123","200012",130,1.0\r\n'), "quoting"),
         (_document(b'40,"00000042","000123","200012",130,1.0\r\n'), "quoting"),
         (_document(b'40,00000042,000123,"200012",130,1.0\r\n'), "quoting"),
-        (_document(b'40,00000042,"000123",200012,130,1.0\r\n'), "quoting"),
+        (_document(_row(), b'40,00000042,"000123",200012,130,1.0\r\n'), "quoting"),
+        (_document(_row(valor="1.00000")), "valor"),
+        (_document(_row(valor="-0.00000")), "valor"),
+        (_document(_fixed_row(), _row()), "periodo"),
+        (_document(_fixed_row(valor="1.0")), "valor"),
+        (_document(_fixed_row(valor="1.000000")), "valor"),
+        (_document(_fixed_row(valor="1.0000")), "valor"),
+        (_document(_fixed_row(valor="+1.00000")), "valor"),
+        (_document(_fixed_row(valor="8.272e-05")), "valor"),
+        (_document(_fixed_row(valor="01.00000")), "valor"),
+        (_document(_fixed_row(valor='""')), "quoted_value"),
+        (_document(_fixed_row(valor="1.00000,")), "trailing_delimiter"),
+        (_document(_fixed_row(valor="1.00000,9")), "extra_column"),
         (_document(b'40,00000042,"000123","200012","130",1.0\r\n'), "quoting"),
         (_document(_row(valor='"1.0"')), "quoted_value"),
         (_document(_row(valor="1.0,")), "trailing_delimiter"),

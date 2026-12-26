@@ -1128,6 +1128,31 @@ def test_interrupt_inside_a_month_rolls_it_back_and_resumes(
     )
 
 
+def test_file_in_the_fixed_layout_loads_with_its_exact_text(
+    migrated_database_url: str, tmp_path: Path
+) -> None:
+    quoted = _synthetic_historical_csv(FOUR_PERIODS).decode("ascii").split("\r\n")
+    rows = [line.rsplit(",", 3) for line in quoted[1:-1]]
+    fixed = [
+        f"{head},{period.strip(chr(34))},{saldo},{Decimal(valor):.5f}"
+        for head, period, saldo, valor in rows
+    ]
+    fixed[1] = fixed[1].replace(",100000.25000", ",-0.00000")
+    csv = ("\r\n".join([quoted[0], *fixed]) + "\r\n").encode("ascii")
+    _publish_definitions(migrated_database_url)
+
+    assert _statuses(_run(migrated_database_url, tmp_path, csv)) == ["succeeded"] * 4
+    assert _rows(
+        migrated_database_url,
+        """
+        select raw_value, parsed_value
+        from reported.reported_facts
+        where raw_value in ('-0.00000', '100013.25000')
+        order by raw_value
+        """,
+    ) == [("-0.00000", Decimal(0)), ("100013.25000", Decimal("100013.25"))]
+
+
 def test_concurrent_backfills_create_each_fact_once(
     migrated_database_url: str, tmp_path: Path
 ) -> None:

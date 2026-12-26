@@ -28,6 +28,7 @@ from mx_bank_monitor.ingestion.cnbv_historical_series import (
     HistoricalSeriesRow,
     InstitutionCatalog,
     _parse_row,
+    _RowLayout,
     parse_concept_catalog,
     parse_institution_catalog,
 )
@@ -451,7 +452,7 @@ def _extract_rows(
                     continue
                 data_rows += 1
                 if line_number in selected_by_line:
-                    parsed = _parse_row(line, line_number)
+                    parsed = _parse_row(line, line_number, _RowLayout.QUOTED)
                     expected = selected_by_line[line_number]
                     same_identity = parsed.source_identity == expected.source_identity
                     same_valor = _raw_valor(parsed) == _raw_valor(expected)
@@ -464,7 +465,7 @@ def _extract_rows(
                     continue
                 if not open_reasons or not _line_may_provide(line, open_reasons):
                     continue
-                parsed = _parse_row(line, line_number)
+                parsed = _parse_row(line, line_number, _RowLayout.QUOTED)
                 new_reasons = tuple(
                     reason for reason in _matching_reasons(parsed) if reason not in chosen
                 )
@@ -547,7 +548,7 @@ def _historical_fixture(
     for fixture_line, (original, line, tags) in enumerate(rows, start=2):
         if not line.isascii():
             _fail(CONTRACT_MISMATCH, f"historical line {original} is not ASCII")
-        parsed = _parse_row(line, original)
+        parsed = _parse_row(line, original, _RowLayout.QUOTED)
         body.extend(line + b"\r\n")
         concept_keys.add((parsed.sector, parsed.idconcepto))
         institution_keys.add((parsed.sector, parsed.entidad))
