@@ -22,9 +22,9 @@ than hiding them behind charts.
 
 ## Architecture
 
-The application is a modular Python monolith backed by Supabase/Postgres. The repository currently
-contains an MVP/bootstrap schema; the approved Regulatory Data Core v1 target is documented but not
-yet implemented:
+The application is a modular Python monolith backed by Supabase/Postgres. Regulatory
+Data Core v1 is implemented and serves the published metrics; the earlier MVP/bootstrap schema stays
+frozen. `docs/context/current-state.md` has the current status:
 
 ```text
 CNBV files -> ingestion -> normalized facts -> metric engine -> publication table -> dashboard
