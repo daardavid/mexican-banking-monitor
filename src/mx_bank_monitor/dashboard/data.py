@@ -664,6 +664,8 @@ def market_share_coverage_sentence(
             "No se muestra la participación conjunta del sistema porque falta al menos "
             "un banco cubierto en este mes."
         )
+    if any(row.comparability == "PROXY" for row in month_rows):
+        return "No se muestra la participación conjunta porque algún valor es solo aproximado."
     total = sum((row.metric_value for row in month_rows), Decimal(0))
     sample = month_rows[0]
     rounded = metric_display_decimal(

@@ -1515,8 +1515,8 @@ def test_market_share_public_row_exposes_total_institution_and_period_in_lineage
     store: LocalArtifactStore,
 ) -> None:
     overrides = {
-        ("202606", "040012", "40100185", "130"): "2500000000.00000",
-        ("202606", "5", "40100185", "130"): "10000000000.00000",
+        ("202606", "040012", "40100185", "130"): "2500000000.0",
+        ("202606", "5", "40100185", "130"): "10000000000.0",
     }
     _seed_all_metrics(migrated_database_url, store, overrides=overrides)
     total_loans_fact = _total_fact_id(migrated_database_url, "gross_loans", "2026-06-30")
@@ -1548,11 +1548,11 @@ def test_market_share_public_row_exposes_total_institution_and_period_in_lineage
     assert den_entry["registration_code"] == "5"
     assert den_entry["period_end"] == "2026-06-30"
     assert den_entry["reported_fact_id"] == total_loans_fact
-    assert den_entry["value"] == "10000000000.00000"
+    assert den_entry["value"] == "10000000000.0"
     assert num_entry["role"] == "numerator"
     assert num_entry["institution_code"] == "bbva_mexico"
     assert num_entry["period_end"] == "2026-06-30"
-    assert num_entry["value"] == "2500000000.00000"
+    assert num_entry["value"] == "2500000000.0"
 
 
 def test_two_accepted_chains_for_total_withdraw_only_that_months_market_shares(

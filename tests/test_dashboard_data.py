@@ -788,4 +788,9 @@ def test_market_share_coverage_sentence_uses_exact_decimals_and_checks_missing_b
     assert missing_text is not None
     assert "falta" in missing_text.lower()
     assert "%" not in missing_text
+    proxy_rows = (rows[0], rows[1].model_copy(update={"comparability": "PROXY"}))
+    proxy_text = market_share_coverage_sentence("loans_market_share", proxy_rows, ())
+    assert proxy_text is not None
+    assert "aproximado" in proxy_text
+    assert "%" not in proxy_text
     assert market_share_coverage_sentence("loans_to_deposits", rows, ()) is None
