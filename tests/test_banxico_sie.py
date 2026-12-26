@@ -16,6 +16,7 @@ from pathlib import Path
 
 import httpx
 import pytest
+from click import unstyle
 from pydantic import SecretStr
 from typer.testing import CliRunner
 
@@ -745,7 +746,7 @@ def test_cli_rejects_inverted_month_range(tmp_path, monkeypatch) -> None:
     )
 
     assert result.exit_code != 0
-    assert "--from must not follow --to" in result.output
+    assert "--from must not follow --to" in unstyle(result.output)
 
 
 def test_module_does_not_use_float_arithmetic() -> None:
