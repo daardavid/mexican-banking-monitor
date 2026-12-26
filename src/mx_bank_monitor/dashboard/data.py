@@ -34,12 +34,18 @@ from mx_bank_monitor.config.models import (
     AnalyticsDocument,
     DefinitionLifecycle,
     PercentileDefinition,
-    percentile_definition_hash,
+    RankingDefinition,
+    analytics_definition_hash,
 )
 from mx_bank_monitor.domain.percentiles import (
     HistoricalObservation,
     HistoricalPercentileResult,
     calculate_historical_percentile,
+)
+from mx_bank_monitor.domain.rankings import (
+    ComparableRankingResult,
+    RankingObservation,
+    calculate_comparable_ranking,
 )
 
 PUBLIC_TABLE = "regulatory_bank_metrics_v1"
@@ -111,6 +117,14 @@ GROWTH_METRICS: frozenset[str] = frozenset(
     }
 )
 DEFAULT_ANALYTICS_PATH = Path(__file__).resolve().parents[3] / "config" / "analytics.yml"
+RANKING_SCOPE_NOTE_ES = (
+    "Este ordenamiento cubre solo a los bancos incluidos en el monitor y no al sistema "
+    "completo; una posición más alta indica un valor mayor y no que un banco sea mejor."
+)
+RANKING_ROUNDED_DISPLAY_NOTE_ES = (
+    "El orden usa valores exactos; posiciones distintas con el mismo valor mostrado no "
+    "son empate y difieren en decimales posteriores."
+)
 _INSTITUTION_LABELS_ES: Mapping[str, str] = {
     "banca_multiple_total": "Total Banca Múltiple",
 }
@@ -729,8 +743,8 @@ def load_analytics_config(path: Path = DEFAULT_ANALYTICS_PATH) -> LoadedAnalytic
         return LoadedAnalyticsConfig(
             document=None,
             error_message=(
-                "No se pudo cargar la configuración del percentil histórico; "
-                "el resto del tablero sigue disponible."
+                "No se pudo cargar la configuración del ranking comparable ni del "
+                "percentil histórico; el resto del tablero sigue disponible."
             ),
         )
 
@@ -743,6 +757,165 @@ def percentile_definition_for_metric(
         if item.lifecycle is DefinitionLifecycle.ACTIVE and metric_code in item.metric_codes:
             return item
     return None
+
+
+def ranking_definition_for_metric(
+    document: AnalyticsDocument,
+    metric_code: str,
+) -> RankingDefinition | None:
+    for item in document.rankings:
+        if item.lifecycle is DefinitionLifecycle.ACTIVE and metric_code in item.metric_codes:
+            return item
+    return None
+
+
+def month_bank_ranking(
+    rows: Sequence[PublishedMetric],
+    period_end: date,
+    definition: RankingDefinition,
+    *,
+    metric_code: str | None = None,
+) -> ComparableRankingResult:
+    """Rank one month. A bank with any published metric is covered, so its gap stays visible."""
+    scoped = _filter_metric(rows, metric_code)
+    covered = institutions_for_metric(rows)
+    month_by_code: dict[str, PublishedMetric] = {}
+    for row in scoped:
+        if row.period_end != period_end:
+            continue
+        if row.institution_code in month_by_code:
+            raise ValueError(f"duplicate bank for month: {row.institution_code}")
+        month_by_code[row.institution_code] = row
+
+    observations: list[RankingObservation] = []
+    for bank in covered:
+        found = month_by_code.get(bank.institution_code)
+        if found is None:
+            observations.append(RankingObservation(institution_code=bank.institution_code))
+        else:
+            observations.append(
+                RankingObservation(
+                    institution_code=found.institution_code,
+                    metric_value=found.metric_value,
+                    comparability=found.comparability,
+                    reporting_scope_code=found.reporting_scope_code,
+                    metric_definition_version=found.metric_definition_version,
+                    metric_observation_id=found.metric_observation_id,
+                )
+            )
+    return calculate_comparable_ranking(
+        observations,
+        minimum_banks=definition.minimum_banks,
+        allowed_comparabilities=frozenset(item.value for item in definition.comparability),
+    )
+
+
+def ranking_has_rounded_display_collision(
+    result: ComparableRankingResult,
+    rows_by_code: Mapping[str, PublishedMetric],
+) -> bool:
+    """Return True when two banks with different exact values format identically."""
+    seen_by_display: dict[str, Decimal] = {}
+    for entry in result.entries:
+        display = format_metric_value(rows_by_code[entry.institution_code])
+        prior = seen_by_display.get(display)
+        if prior is not None and prior != entry.metric_value:
+            return True
+        seen_by_display[display] = entry.metric_value
+    return False
+
+
+def format_ranking_coverage_es(
+    result: ComparableRankingResult,
+    definition: RankingDefinition,
+) -> str:
+    coverage = (
+        f"{result.banks_participating} de {result.banks_covered} "
+        "bancos cubiertos con dato comparable"
+    )
+    if result.reason is None:
+        return f"Cobertura del ranking: {coverage}."
+    if result.reason == "mixed_scope":
+        return (
+            "No hay ranking disponible para este mes porque los bancos comparables tienen "
+            f"alcances de reporte distintos ({coverage})."
+        )
+    if result.reason == "mixed_definition_version":
+        return (
+            "No hay ranking disponible para este mes porque los bancos comparables tienen "
+            f"versiones distintas de definición del indicador ({coverage})."
+        )
+    return (
+        "No hay ranking disponible para este mes porque se requieren al menos "
+        f"{definition.minimum_banks} bancos comparables ({coverage})."
+    )
+
+
+def format_ranking_excluded_banks_es(
+    result: ComparableRankingResult,
+    rows_by_code: Mapping[str, PublishedMetric],
+    labels_by_code: Mapping[str, str] | None = None,
+) -> str | None:
+    if not result.excluded_comparability_banks:
+        return None
+    parts: list[str] = []
+    for code in result.excluded_comparability_banks:
+        row = rows_by_code[code]
+        label = labels_by_code[code] if labels_by_code is not None else row.institution_label
+        comp = display_comparability_label(row.comparability).lower()
+        parts.append(f"{label} ({comp})")
+    return f"Bancos excluidos del ranking por comparabilidad no permitida: {', '.join(parts)}."
+
+
+def format_ranking_missing_banks_es(
+    result: ComparableRankingResult,
+    labels_by_code: Mapping[str, str],
+) -> str | None:
+    if not result.missing_value_banks:
+        return None
+    names = ", ".join(labels_by_code[code] for code in result.missing_value_banks)
+    return (
+        "Bancos cubiertos excluidos del ranking por falta de dato publicado "
+        f"en este mes: {names}."
+    )
+
+
+def format_ranking_definition_es(
+    definition: RankingDefinition,
+    result: ComparableRankingResult,
+    *,
+    scope_label: str | None = None,
+) -> str:
+    digest = analytics_definition_hash(definition)[:12]
+    allowed = ", ".join(
+        display_comparability_label(item.value) for item in definition.comparability
+    )
+    coverage = (
+        f"{result.banks_participating} de {result.banks_covered} "
+        "bancos cubiertos con dato comparable"
+    )
+    lines = [
+        f"- **Definición del ranking:** {definition.code} v{definition.definition_version} "
+        f"(hash `{digest}`)",
+        f"- **Comparabilidad permitida:** {allowed}",
+        f"- **Mínimo de bancos:** {definition.minimum_banks}",
+        f"- **Cobertura:** {coverage}",
+        f"- **Metodología:** {definition.methodology_description}",
+    ]
+    if result.reporting_scope_code is not None:
+        resolved_scope = display_scope_label(
+            result.reporting_scope_code,
+            scope_label or result.reporting_scope_code,
+        )
+        lines.append(f"- **Alcance:** {resolved_scope}")
+    if result.metric_definition_version is not None:
+        lines.append(
+            f"- **Versión de definición del indicador:** {result.metric_definition_version}"
+        )
+    if result.metric_observation_ids:
+        ids_text = ", ".join(str(obs_id) for obs_id in result.metric_observation_ids)
+        lines.append(f"- **Observaciones usadas:** {ids_text}")
+    return "\n".join(lines)
 
 
 def bank_historical_percentile(
@@ -815,7 +988,7 @@ def format_percentile_definition_es(
     definition: PercentileDefinition,
     result: HistoricalPercentileResult,
 ) -> str:
-    digest = percentile_definition_hash(definition)[:12]
+    digest = analytics_definition_hash(definition)[:12]
     lines = [
         f"- **Definición del percentil:** {definition.code} v{definition.definition_version} "
         f"(hash `{digest}`)",

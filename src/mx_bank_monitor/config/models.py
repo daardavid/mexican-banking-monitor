@@ -106,6 +106,14 @@ class PercentileMethod(StrEnum):
     MID_RANK = "mid_rank"
 
 
+class RankingOrder(StrEnum):
+    DESCENDING = "descending"
+
+
+class RankingTieMethod(StrEnum):
+    COMPETITION = "competition"
+
+
 class ContractModel(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -578,26 +586,61 @@ class PercentileDefinition(ContractModel):
         return self
 
 
-class AnalyticsDocument(VersionedDocument):
-    percentiles: tuple[PercentileDefinition, ...]
+class RankingDefinition(ContractModel):
+    code: Identifier
+    definition_version: PositiveVersion
+    label: NonEmptyText
+    lifecycle: DefinitionLifecycle
+    comparability: tuple[Comparability, ...]
+    order: RankingOrder
+    tie_method: RankingTieMethod
+    minimum_banks: Annotated[StrictInt, Field(ge=2)]
+    methodology_description: NonEmptyText
+    metric_codes: tuple[Identifier, ...]
 
     @model_validator(mode="after")
-    def unique_percentiles(self) -> Self:
-        _require_unique(tuple(item.code for item in self.percentiles), "percentile code")
+    def validate_contract(self) -> Self:
+        if not self.comparability:
+            raise ValueError("comparability must not be empty")
         _require_unique(
-            tuple(
-                metric_code
-                for item in self.percentiles
-                if item.lifecycle is DefinitionLifecycle.ACTIVE
-                for metric_code in item.metric_codes
-            ),
-            "metric with an active percentile",
+            tuple(item.value for item in self.comparability), "comparability class"
         )
+        for item in self.comparability:
+            if item in (Comparability.PROXY, Comparability.NOT_COMPARABLE):
+                raise ValueError(f"ranking comparability cannot include {item.value}")
+        if not self.metric_codes:
+            raise ValueError("metric_codes must not be empty")
+        _require_unique(self.metric_codes, "metric code")
         return self
 
 
-def percentile_definition_hash(definition: PercentileDefinition) -> str:
-    """Return the canonical SHA-256 digest of a versioned percentile definition."""
+def _require_one_active_per_metric(
+    definitions: tuple[PercentileDefinition, ...] | tuple[RankingDefinition, ...], label: str
+) -> None:
+    active_codes = tuple(
+        metric_code
+        for item in definitions
+        if item.lifecycle is DefinitionLifecycle.ACTIVE
+        for metric_code in item.metric_codes
+    )
+    _require_unique(active_codes, f"metric with an active {label}")
+
+
+class AnalyticsDocument(VersionedDocument):
+    percentiles: tuple[PercentileDefinition, ...]
+    rankings: tuple[RankingDefinition, ...]
+
+    @model_validator(mode="after")
+    def unique_analytics_definitions(self) -> Self:
+        _require_unique(tuple(item.code for item in self.percentiles), "percentile code")
+        _require_unique(tuple(item.code for item in self.rankings), "ranking code")
+        _require_one_active_per_metric(self.percentiles, "percentile")
+        _require_one_active_per_metric(self.rankings, "ranking")
+        return self
+
+
+def analytics_definition_hash(definition: PercentileDefinition | RankingDefinition) -> str:
+    """Return the canonical SHA-256 digest of a versioned analytics definition."""
     payload = json.dumps(
         definition.model_dump(mode="json"),
         sort_keys=True,
@@ -606,6 +649,11 @@ def percentile_definition_hash(definition: PercentileDefinition) -> str:
         allow_nan=False,
     )
     return sha256(payload.encode("utf-8")).hexdigest()
+
+
+def percentile_definition_hash(definition: PercentileDefinition) -> str:
+    """Return the canonical SHA-256 digest of a versioned percentile definition."""
+    return analytics_definition_hash(definition)
 
 
 class ConfigBundle(ContractModel):
@@ -790,5 +838,13 @@ class ConfigBundle(ContractModel):
                     metric_code,
                     metric_codes,
                     f"percentile {percentile.code}",
+                )
+        for ranking in self.analytics.rankings:
+            for metric_code in ranking.metric_codes:
+                require_reference(
+                    "metric",
+                    metric_code,
+                    metric_codes,
+                    f"ranking {ranking.code}",
                 )
         return self

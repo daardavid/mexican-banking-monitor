@@ -34,7 +34,8 @@ not a changelog and does not make the roadmap executable.
   `feat/cnbv-historical-mappings-2025-2026` is MERGED / NOT PUBLISHED. PR31
   `feat/cnbv-historical-mappings-2022-2024` is MERGED / NOT PUBLISHED. PR32
   `feat/market-share-metrics` is MERGED / DEPLOYED. PR33
-  `feat/growth-and-percentiles` is IMPLEMENTED / NOT PUBLISHED.
+  `feat/growth-and-percentiles` is MERGED / NOT PUBLISHED. PR34
+  `feat/comparable-bank-rankings` is IMPLEMENTED / NOT PUBLISHED.
 
 ## Implemented now
 
@@ -279,6 +280,8 @@ not a changelog and does not make the roadmap executable.
 - PR33 `feat/growth-and-percentiles` implements ADR 0019. `loans_yoy_growth` and `deposits_yoy_growth` are
   stored metrics. The historical percentile of a bank is a pure function over the published rows, defined in
   `config/analytics.yml` and not stored.
+- PR34 `feat/comparable-bank-rankings` implements ADR 0020: a monthly ranking of the covered banks, only with
+  `EXACT` values of one scope and one definition version, with its coverage. It is not stored.
 - The repository still has no real production facts, production metric calculation, or public v1
   dataset.
 
@@ -301,7 +304,8 @@ PR24 MERGED / DEPLOYED; PR25 MERGED / NO DATABASE MIGRATION;
 PR26 MERGED / DEPLOYED; PR27 MERGED / NO DATABASE MIGRATION;
 PR28 MERGED / NO DATABASE MIGRATION; PR29 MERGED / NO DATABASE MIGRATION;
 PR30 MERGED / NO DATABASE MIGRATION; PR31 MERGED / NO DATABASE MIGRATION;
-PR32 MERGED / DEPLOYED; PR33 IMPLEMENTED / NO DATABASE MIGRATION`
+PR32 MERGED / DEPLOYED; PR33 MERGED / NO DATABASE MIGRATION;
+PR34 IMPLEMENTED / NO DATABASE MIGRATION`
 
 Architecture ADRs 0003–0007 are accepted and frozen on `main`. They establish separate institution
 and registration identity, temporal/review and supersession semantics, controlled reporting scope,
@@ -606,7 +610,9 @@ parsing contract. This summary does not replace it.
 - `PR32 feat/market-share-metrics` — MERGED / DEPLOYED. ONE DATABASE MIGRATION. GitHub PR #48 merged it at
   `44c3ee6b853de8ee2e4993bdea08ffa5008d8d82`; deployment run `51897323744` verified an aligned history and a
   no-op dry-run.
-- `PR33 feat/growth-and-percentiles` — IMPLEMENTED. NO DATABASE MIGRATION.
+- `PR33 feat/growth-and-percentiles` — MERGED / COMPLETE. NO DATABASE MIGRATION. GitHub PR #49 merged it at
+  `57bbe420c8f0dae59a7f2e7f1e340fc63be0a9b3`.
+- `PR34 feat/comparable-bank-rankings` — IMPLEMENTED. NO DATABASE MIGRATION.
 - Regulatory Data Core v1 schema work — STARTED / PR10 AND PR11 DEPLOYED / VERIFIED; PR12 MERGED /
   COMPLETE with production Storage PROVISIONED / VERIFIED; PR13 MERGED / COMPLETE with production
   deployment COMPLETE / VERIFIED; PR14 MERGED / COMPLETE with production deployment COMPLETE /

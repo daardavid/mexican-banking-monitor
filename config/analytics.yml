@@ -1,7 +1,7 @@
 schema_version: 2
 
 # Versioned definitions for analytical views derived from public.regulatory_bank_metrics_v1.
-# These definitions live in Git and are not published to the database (ADR 0019).
+# These definitions live in Git and are not published to the database (ADR 0019, ADR 0020).
 percentiles:
   - code: historical_percentile
     definition_version: 1
@@ -12,6 +12,23 @@ percentiles:
     comparability: [EXACT]
     method: mid_rank
     methodology_description: Historical mid-rank percentile of one bank against its own comparable monthly observations within a trailing 36-month window ending in the selected month, requiring at least 13 observations and never comparing across banks.
+    metric_codes:
+      - loans_to_deposits
+      - loans_market_share
+      - deposits_market_share
+      - loans_yoy_growth
+      - deposits_yoy_growth
+
+rankings:
+  - code: comparable_bank_ranking
+    definition_version: 1
+    label: Comparable bank ranking
+    lifecycle: active
+    comparability: [EXACT]
+    order: descending
+    tie_method: competition
+    minimum_banks: 2
+    methodology_description: Strict monthly ranking of covered banks with exact comparability, matching reporting scope, and matching metric definition version, ordered from highest to lowest exact value with standard competition ties (1, 2, 2, 4).
     metric_codes:
       - loans_to_deposits
       - loans_market_share
