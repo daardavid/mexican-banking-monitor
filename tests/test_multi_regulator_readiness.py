@@ -41,6 +41,8 @@ from mx_bank_monitor.ingestion.artifacts import (
 from mx_bank_monitor.persistence.public_metrics import PublicationReport, publish_bank_metrics
 from mx_bank_monitor.persistence.regulatory_slice import record_human_decision
 
+pytestmark = pytest.mark.usefixtures("first_reviewed_banks")
+
 CNBV_BANKS: tuple[str, ...] = ("bbva_mexico", "banorte", "banco_azteca", "banregio")
 CNBV_ALL_INSTITUTIONS: tuple[str, ...] = (*CNBV_BANKS, "banca_multiple_total")
 CNBV_OVERRIDES: dict[tuple[str, str, str, str], str] = {

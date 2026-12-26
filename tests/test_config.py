@@ -240,6 +240,15 @@ def _institution(
     }
 
 
+FIRST_REVIEWED_CODES = (
+    "bbva_mexico",
+    "banorte",
+    "banco_azteca",
+    "banregio",
+    "banca_multiple_total",
+)
+
+
 def test_repository_config_bundle_is_valid_and_deterministic() -> None:
     repository_root = Path(__file__).resolve().parents[1]
 
@@ -248,10 +257,14 @@ def test_repository_config_bundle_is_valid_and_deterministic() -> None:
 
     assert first.model_dump(mode="json") == second.model_dump(mode="json")
     assert len(first.sources.sources) == 3
-    assert {
+    registrations = {
         item.code: (item.registrations[0].registration_code, item.registrations[0].valid_from)
         for item in first.institutions.institutions
-    } == {
+    }
+    # The dates of the other banks are checked against the reader in test_all_banks_window.py.
+    assert len(registrations) == 57
+    assert registrations["nubank"] == ("040638", date(2026, 8, 1))
+    assert {code: registrations[code] for code in FIRST_REVIEWED_CODES} == {
         "bbva_mexico": ("040012", date(2000, 12, 1)),
         "banorte": ("040072", date(2000, 12, 1)),
         "banco_azteca": ("040127", date(2002, 10, 1)),

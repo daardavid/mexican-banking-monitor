@@ -66,6 +66,8 @@ from mx_bank_monitor.persistence.regulatory_slice import (
 )
 from mx_bank_monitor.settings import Settings
 
+pytestmark = pytest.mark.usefixtures("first_reviewed_banks")
+
 runner = CliRunner()
 
 HISTORICAL_SOURCE_URL = (

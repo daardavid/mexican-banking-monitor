@@ -14,6 +14,7 @@ from typing import Any
 
 import psycopg
 import pytest
+from conftest import first_reviewed_bundle
 from psycopg import pq
 
 from mx_bank_monitor.config.loader import load_config_bundle
@@ -51,6 +52,8 @@ from mx_bank_monitor.persistence.regulatory_slice import (
     record_human_decision,
 )
 
+pytestmark = pytest.mark.usefixtures("first_reviewed_banks")
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 CONFIG_DIR = REPO_ROOT / "config"
 FIXTURE_DIR = Path(__file__).resolve().parent / "fixtures" / "cnbv" / "pr20"
@@ -59,7 +62,7 @@ OBSERVED_AT = datetime(2026, 10, 4, 18, 36, 20, tzinfo=UTC)
 
 
 def _bundle_and_source() -> tuple[ConfigBundle, SourceDefinition]:
-    bundle = load_config_bundle(CONFIG_DIR)
+    bundle = first_reviewed_bundle(load_config_bundle(CONFIG_DIR))
     source = next(item for item in bundle.sources.sources if item.code == "cnbv_portfolio")
     return bundle, source
 
@@ -1151,7 +1154,8 @@ def test_ambiguous_stored_facts_stop_the_run(
 
 
 def _edited_bundle(edit: Callable[[dict[str, Any]], None]) -> ConfigBundle:
-    documents = deepcopy(load_config_bundle(CONFIG_DIR).model_dump(exclude_unset=True))
+    bundle, _ = _bundle_and_source()
+    documents = deepcopy(bundle.model_dump(exclude_unset=True))
     edit(documents)
     return ConfigBundle.model_validate(documents)
 

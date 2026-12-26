@@ -303,6 +303,11 @@ not a changelog and does not make the roadmap executable.
 - PR36 `docs/multi-regulator-readiness-review` adds ADR 0022 and a test-only fictitious regulator. The database
   core, the metric engine, and publication accept a second regulator without a migration. Configuration,
   publication of definitions, ingestion, and the subject perimeter of the metrics remain tied to one system.
+- `feat/all-banks-window` extends the reviewed definitions and `mbm backfill` from four banks to the 56 banks
+  with figures since January 2022, each with its own first and last month (ADR 0016 amendment, evidence in
+  `docs/qa/cnbv-all-banks.md`). It has no migration. Production still holds the four banks and the system total:
+  the other banks need a new run of `Load CNBV history`, which the owner has not authorized yet. Until that run,
+  `mbm backfill-report` shows the loaded months as incomplete.
 - Production has real facts, calculated metrics, and the public v1 dataset. See "Production data".
 
 ## Architecture status

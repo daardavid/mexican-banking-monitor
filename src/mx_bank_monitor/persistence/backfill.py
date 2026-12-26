@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Final
 from uuid import UUID
 
@@ -64,6 +64,7 @@ class BackfillPeriodReport:
     facts_unchanged: int
     missing_count: int = 0
     error_code: str | None = None
+    unregistered: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -469,6 +470,8 @@ def _start_period_run(
             "rows_sha256": period_slice.rows_sha256,
             "values_sha256": period_slice.values_sha256,
         }
+        if period_slice.unregistered:
+            month_params["unregistered_institutions"] = list(period_slice.unregistered)
         return regulatory_slice._start_run(
             connection,
             source=source,
@@ -572,9 +575,13 @@ def _process_period(
             )
             return quarantined
 
+        reporting = {row.entidad for row in period_slice.rows}
         fact_slice = regulatory_slice._FactSliceInput(
             concept_catalog_rows=window.concept_catalog_rows,
-            institution_catalog_rows=window.institution_catalog_rows,
+            # A bank that does not report this month has no registration to check its label against.
+            institution_catalog_rows=tuple(
+                row for row in window.institution_catalog_rows if row.entidad in reporting
+            ),
             rows=period_slice.rows,
             source_period_max=window.source_period_max,
             newest_target_period=period_slice.period,
@@ -705,6 +712,7 @@ def run_backfill(
             git_sha=git_sha,
             resume=resume,
         )
+        report = replace(report, unregistered=period_slice.unregistered)
         reports.append(report)
         if on_period is not None:
             on_period(report)

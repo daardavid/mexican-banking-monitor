@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 from hashlib import sha256
 from itertools import product
+from types import MappingProxyType
 from typing import Final
 
 from mx_bank_monitor.ingestion import cnbv_three_period_slice as _slice
@@ -33,14 +34,50 @@ type CanonicalSourceRow = tuple[str, str, str, str, str, str | None]
 
 MIN_BACKFILL_PERIOD: Final = "202201"
 _MIN_PERIOD_KEY: Final = (2022, 1)
+_BANK_CODE_LENGTH: Final = 6
 
 AGGREGATE_INSTITUTIONS: Final[tuple[str, ...]] = ("5",)
 WINDOW_SECTOR: Final = THREE_PERIOD_SELECTION.sector
+# Every bank with figures in the source since MIN_BACKFILL_PERIOD, not only the first reviewed ones.
+_OTHER_BANKS: Final[tuple[str, ...]] = (
+    "040002", "040014", "040021", "040030", "040036", "040042", "040044", "040059",
+    "040060", "040062", "040103", "040106", "040108", "040110", "040112", "040113",
+    "040124", "040126", "040128", "040129", "040130", "040132", "040133", "040136",
+    "040137", "040138", "040139", "040140", "040141", "040143", "040145", "040147",
+    "040148", "040149", "040150", "040151", "040152", "040154", "040155", "040156",
+    "040157", "040158", "040159", "040160", "040162", "040164", "040165", "040167",
+    "040169", "040170", "040171", "040638",
+)
 WINDOW_INSTITUTIONS: Final[tuple[str, ...]] = (
     *THREE_PERIOD_SELECTION.institutions,
     *AGGREGATE_INSTITUTIONS,
+    *_OTHER_BANKS,
 )
 WINDOW_CONCEPTS: Final[tuple[str, ...]] = THREE_PERIOD_SELECTION.concepts
+
+# Months in which a bank reports, when they do not span the whole window. They repeat the
+# registration dates of config/institutions.yml, and a test keeps both equal. Outside them a bank
+# is not expected; inside them an absent bank is a gap that blocks the month.
+FIRST_PERIOD_BY_INSTITUTION: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "040165": "202401",
+        "040167": "202502",
+        "040169": "202411",
+        "040170": "202511",
+        "040171": "202603",
+        "040638": "202608",
+    }
+)
+LAST_PERIOD_BY_INSTITUTION: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "040103": "202306",
+        "040143": "202508",
+    }
+)
+# Reviewed gap (ADR 0016): CNBV prints no loans or deposits row for this bank in these months.
+_UNPUBLISHED_INSTITUTION: Final = "040124"
+_UNPUBLISHED_CONCEPTS: Final[tuple[str, ...]] = WINDOW_CONCEPTS[:2]
+_UNPUBLISHED_PERIODS: Final[tuple[str, str]] = ("202201", "202207")
 
 
 def _parse_window_bound(raw: str, label: str) -> SourcePeriod:
@@ -127,24 +164,74 @@ def _rows_sha256(rows: Sequence[HistoricalSeriesRow]) -> str:
     )
 
 
+def _is_expected(entidad: str, idconcepto: str, period: str) -> bool:
+    if period < FIRST_PERIOD_BY_INSTITUTION.get(entidad, period):
+        return False
+    if period > LAST_PERIOD_BY_INSTITUTION.get(entidad, period):
+        return False
+    first, last = _UNPUBLISHED_PERIODS
+    return not (
+        entidad == _UNPUBLISHED_INSTITUTION
+        and idconcepto in _UNPUBLISHED_CONCEPTS
+        and first <= period <= last
+    )
+
+
+def expected_combinations(period: str) -> tuple[MissingCombination, ...]:
+    """Return every bank, concept, and ``saldo`` that a complete month must hold."""
+    SourcePeriod.parse(period)
+    return tuple(
+        sorted(
+            (entidad, idconcepto, saldo)
+            for entidad, idconcepto, saldo in product(
+                WINDOW_INSTITUTIONS, WINDOW_CONCEPTS, REQUIRED_SALDO_CODES
+            )
+            if _is_expected(entidad, idconcepto, period)
+        )
+    )
+
+
 def _missing_combinations(
     rows: Sequence[HistoricalSeriesRow],
-    selection: SourceSelection,
+    period: str,
 ) -> tuple[MissingCombination, ...]:
     present = {
         (row.entidad, row.idconcepto, row.saldo)
         for row in rows
         if row.valor is not None
     }
-    return tuple(
-        sorted(
-            (entidad, idconcepto, saldo)
-            for entidad, idconcepto, saldo in product(
-                selection.institutions, selection.concepts, REQUIRED_SALDO_CODES
-            )
-            if (entidad, idconcepto, saldo) not in present
-        )
-    )
+    # A blank value blocks the month even where no row is expected: the source is then ambiguous.
+    blank = {
+        (row.entidad, row.idconcepto, row.saldo) for row in rows if row.valor is None
+    }
+    absent = {combo for combo in expected_combinations(period) if combo not in present}
+    return tuple(sorted(absent | blank))
+
+
+class _UnregisteredBanks:
+    """Bank codes that carry target values in the window but have no reviewed definition."""
+
+    __slots__ = ("_codes_by_period", "_known", "_selection")
+
+    def __init__(self, selection: SourceSelection) -> None:
+        self._known = frozenset(selection.institutions)
+        self._selection = selection
+        self._codes_by_period: dict[str, set[str]] = {code: set() for code in selection.periods}
+
+    def observe(self, row: HistoricalSeriesRow) -> None:
+        # Bank codes have six digits; shorter codes are system and group aggregates (ADR 0011).
+        if (
+            row.idconcepto in self._selection.concepts
+            and row.valor is not None
+            and len(row.entidad) == _BANK_CODE_LENGTH
+            and row.entidad not in self._known
+            and row.periodo.raw in self._codes_by_period
+            and row.sector == self._selection.sector
+        ):
+            self._codes_by_period[row.periodo.raw].add(row.entidad)
+
+    def codes(self, period: str) -> tuple[str, ...]:
+        return tuple(sorted(self._codes_by_period[period]))
 
 
 @dataclass(frozen=True, slots=True)
@@ -155,6 +242,7 @@ class PeriodSlice:
     rows: tuple[HistoricalSeriesRow, ...]
     missing: tuple[MissingCombination, ...]
     rows_sha256: str
+    unregistered: tuple[str, ...] = field(default=())
 
     def __post_init__(self) -> None:
         if type(self.period) is not SourcePeriod:
@@ -169,6 +257,11 @@ class PeriodSlice:
             raise ValueError("missing must be a sorted tuple of unique combinations")
         if not _slice._is_sha256(self.rows_sha256):
             raise ValueError("rows_sha256 must be a SHA-256 hex digest")
+        if (
+            type(self.unregistered) is not tuple
+            or tuple(sorted(set(self.unregistered))) != self.unregistered
+        ):
+            raise ValueError("unregistered must be a sorted tuple of unique bank codes")
 
     @property
     def values_sha256(self) -> str:
@@ -242,13 +335,14 @@ def _window_catalog_rows[RowT](
 def _build_period_slice(
     period: SourcePeriod,
     rows: tuple[HistoricalSeriesRow, ...],
-    selection: SourceSelection,
+    unregistered: tuple[str, ...],
 ) -> PeriodSlice:
     return PeriodSlice(
         period=period,
         rows=rows,
-        missing=_missing_combinations(rows, selection),
+        missing=_missing_combinations(rows, period.raw),
         rows_sha256=_rows_sha256(rows),
+        unregistered=unregistered,
     )
 
 
@@ -266,7 +360,13 @@ def parse_period_window(
         periods=period_codes,
     )
     scratch = _slice._SliceScratch(selection)
-    closure = _historical_catalog_closure(release, scratch.observe)
+    unregistered = _UnregisteredBanks(selection)
+
+    def observe(row: HistoricalSeriesRow) -> None:
+        scratch.observe(row)
+        unregistered.observe(row)
+
+    closure = _historical_catalog_closure(release, observe)
     rows = scratch.rows()
     concept_rows = _window_catalog_rows(
         closure.concept_catalog.by_key,
@@ -283,7 +383,9 @@ def parse_period_window(
     for row in rows:
         rows_by_period[row.periodo.raw].append(row)
     slices = tuple(
-        _build_period_slice(period, tuple(rows_by_period[period.raw]), selection)
+        _build_period_slice(
+            period, tuple(rows_by_period[period.raw]), unregistered.codes(period.raw)
+        )
         for period in parsed_periods
     )
     return PeriodWindow(

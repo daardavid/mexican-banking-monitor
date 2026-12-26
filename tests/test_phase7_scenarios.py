@@ -37,6 +37,8 @@ from mx_bank_monitor.persistence.regulatory_slice import (
     record_human_decision,
 )
 
+pytestmark = pytest.mark.usefixtures("first_reviewed_banks")
+
 BASE_LOANS_LINE = '40,40100185,"040012","202606",130,2196534521928.73'
 BASE_LOANS_VALUE = Decimal("2196534521928.73")
 REVISED_B_RAW = "2227046642402.02"
