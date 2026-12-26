@@ -268,8 +268,8 @@ not a changelog and does not make the roadmap executable.
   `docs/qa/cnbv-backfill-pilot.md`.
 - PR30 `feat/cnbv-historical-mappings-2025-2026` starts the three mappings on 1 January 2025. The evidence
   for each batch is in `docs/qa/cnbv-historical-mappings.md`. PR31
-  `feat/cnbv-historical-mappings-2022-2024` moves the start to 1 January 2022, the first month that the
-  current accounting criteria cover.
+  `feat/cnbv-historical-mappings-2022-2024` moves the start of loans and deposits to 1 January 2022, and of
+  net income to 1 January 2023, because banks could use two interest methods in 2022.
 - The repository still has no real production facts, production metric calculation, or public v1
   dataset.
 

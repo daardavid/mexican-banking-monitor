@@ -27,8 +27,9 @@ regulatory_concepts:
     lifecycle: active
     valid_from: 2000-12-01
 
-# Validity starts in January 2022, when the current accounting criteria began. CNBV states that this
-# month broke comparability, so an earlier start needs its own review and not only an earlier date.
+# Balances start in January 2022, when the current accounting criteria began. Net income starts in 2023,
+# when every bank had to use the effective interest rate. An earlier start needs its own review and not
+# only an earlier date (docs/qa/cnbv-historical-mappings.md).
 mappings:
   - source_code: cnbv_portfolio
     regulatory_concept_code: "40100185"
@@ -63,6 +64,6 @@ mappings:
     transformation_key: null
     comparability: EXACT
     lifecycle: active
-    methodology_notes: The source value is already cumulative for the fiscal year. No conversion is applied.
+    methodology_notes: The source value is already cumulative for the fiscal year. No conversion is applied. In 2022 banks could still recognize interest by the contractual rate, so that year is left out.
     provenance: ADR 0012 and docs/qa/cnbv-historical-mappings.md.
-    valid_from: 2022-01-01
+    valid_from: 2023-01-01
