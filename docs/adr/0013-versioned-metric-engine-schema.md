@@ -89,7 +89,8 @@ reject updates and deletes.
 
 - A wrong scope, a missing input, or a false hash cannot be committed, even by a faulty writer.
 - A new formula, rounding, or input requires a new version.
-- Metrics that use several periods or institutions need a migration that relaxes the input rules.
+- Metrics that use several periods or institutions need a migration that relaxes the input rules
+  (addressed in [ADR 0018](0018-metric-input-addressing.md)).
 
 ## Rejected alternatives
 

@@ -32,12 +32,25 @@ def _loans_to_deposits(inputs: Mapping[str, Decimal]) -> Fraction:
     return Fraction(inputs["numerator"]) / Fraction(denominator)
 
 
+def _market_share(inputs: Mapping[str, Decimal]) -> Fraction:
+    denominator = inputs["denominator"]
+    if denominator <= 0:
+        raise MetricUndefinedError("denominator_not_positive")
+    numerator = inputs["numerator"]
+    if numerator < 0:
+        raise MetricUndefinedError("numerator_negative")
+    return Fraction(numerator) / Fraction(denominator)
+
+
 # Changing the result of an implementation requires a new metric definition version.
 METRIC_IMPLEMENTATIONS: Mapping[str, MetricImplementation] = MappingProxyType(
     {
         "loans_to_deposits": MetricImplementation(
             frozenset({"numerator", "denominator"}), _loans_to_deposits
-        )
+        ),
+        "market_share": MetricImplementation(
+            frozenset({"numerator", "denominator"}), _market_share
+        ),
     }
 )
 

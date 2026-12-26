@@ -34,6 +34,14 @@ type CanonicalSourceRow = tuple[str, str, str, str, str, str | None]
 MIN_BACKFILL_PERIOD: Final = "202201"
 _MIN_PERIOD_KEY: Final = (2022, 1)
 
+AGGREGATE_INSTITUTIONS: Final[tuple[str, ...]] = ("5",)
+WINDOW_SECTOR: Final = THREE_PERIOD_SELECTION.sector
+WINDOW_INSTITUTIONS: Final[tuple[str, ...]] = (
+    *THREE_PERIOD_SELECTION.institutions,
+    *AGGREGATE_INSTITUTIONS,
+)
+WINDOW_CONCEPTS: Final[tuple[str, ...]] = THREE_PERIOD_SELECTION.concepts
+
 
 def _parse_window_bound(raw: str, label: str) -> SourcePeriod:
     if type(raw) is not str:
@@ -195,13 +203,13 @@ class PeriodWindow:
         _slice._require_catalog_rows(
             self.concept_catalog_rows,
             ConceptCatalogRow,
-            THREE_PERIOD_SELECTION.concepts,
+            WINDOW_CONCEPTS,
             "concept_catalog_rows",
         )
         _slice._require_catalog_rows(
             self.institution_catalog_rows,
             InstitutionCatalogRow,
-            THREE_PERIOD_SELECTION.institutions,
+            WINDOW_INSTITUTIONS,
             "institution_catalog_rows",
         )
         if type(self.source_period_min) is not SourcePeriod:
@@ -225,7 +233,7 @@ def _window_catalog_rows[RowT](
     codes: tuple[str, ...],
     reason: str,
 ) -> tuple[RowT, ...]:
-    keys = tuple((THREE_PERIOD_SELECTION.sector, code) for code in codes)
+    keys = tuple((WINDOW_SECTOR, code) for code in codes)
     if any(key not in index for key in keys):
         raise SourceSliceIncompleteError(f"The period window is incomplete ({reason}).")
     return tuple(index[key] for key in keys)
@@ -252,9 +260,9 @@ def parse_period_window(
     parsed_periods = validate_periods(periods)
     period_codes = tuple(item.raw for item in parsed_periods)
     selection = SourceSelection(
-        sector=THREE_PERIOD_SELECTION.sector,
-        institutions=THREE_PERIOD_SELECTION.institutions,
-        concepts=THREE_PERIOD_SELECTION.concepts,
+        sector=WINDOW_SECTOR,
+        institutions=WINDOW_INSTITUTIONS,
+        concepts=WINDOW_CONCEPTS,
         periods=period_codes,
     )
     scratch = _slice._SliceScratch(selection)

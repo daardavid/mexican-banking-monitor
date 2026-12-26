@@ -16,6 +16,7 @@ import streamlit as st
 from mx_bank_monitor.dashboard.data import (
     REQUEST_TIMEOUT_SECONDS,
     DashboardDataError,
+    InstitutionSummary,
     PublishedMetric,
     SeriesPoint,
     available_months,
@@ -23,6 +24,7 @@ from mx_bank_monitor.dashboard.data import (
     display_accepted_by_label,
     display_comparability_label,
     display_concept_label,
+    display_institution_label,
     display_metric_label,
     display_scope_label,
     format_exact_amount,
@@ -33,6 +35,7 @@ from mx_bank_monitor.dashboard.data import (
     institution_series,
     institutions_for_metric,
     load_published_metrics,
+    market_share_coverage_sentence,
     metric_codes,
     missing_institutions_for_month,
     rows_for_metric,
@@ -221,8 +224,9 @@ def _render_summary_tiles(
 
 
 def _render_month_chart(
+    metric_code: str,
     month_rows: Sequence[PublishedMetric],
-    missing_labels: Sequence[str],
+    missing_banks: Sequence[InstitutionSummary],
 ) -> None:
     chart_rows = tuple(row for row in month_rows if row.comparability != "PROXY")
     proxy_rows = tuple(row for row in month_rows if row.comparability == "PROXY")
@@ -232,6 +236,10 @@ def _render_month_chart(
     else:
         st.info("No hay valores comparables para graficar en este mes.")
 
+    coverage = market_share_coverage_sentence(metric_code, month_rows, missing_banks)
+    if coverage is not None:
+        st.markdown(coverage)
+
     if proxy_rows:
         lines = "\n".join(
             f"- {_markdown_text(row.institution_label)}: {format_metric_value(row)} (aproximado)"
@@ -239,8 +247,8 @@ def _render_month_chart(
         )
         st.markdown(f"Valores excluidos de la gráfica por comparabilidad aproximada:\n{lines}")
 
-    if missing_labels:
-        names = _markdown_text(", ".join(missing_labels))
+    if missing_banks:
+        names = _markdown_text(", ".join(bank.institution_label for bank in missing_banks))
         st.markdown(f"Sin dato publicado para este mes: {names}.")
 
 
@@ -271,25 +279,44 @@ def _render_lineage_expander(
             f"- **Publicado:** {format_mexico_city_time(selected_row.published_at)}"
         )
 
-        inputs_df = pd.DataFrame(
+        has_external_institution = any(
+            item.institution_code is not None
+            and item.institution_code != selected_row.institution_code
+            for item in selected_row.inputs
+        )
+        input_columns: dict[str, Sequence[object]] = {
+            "Concepto": [
+                display_concept_label(item.concept_code) for item in selected_row.inputs
+            ],
+        }
+        if has_external_institution:
+            input_columns["Institución"] = [
+                selected_row.institution_label
+                if item.institution_code is None
+                or item.institution_code == selected_row.institution_code
+                else display_institution_label(item.institution_code)
+                for item in selected_row.inputs
+            ]
+        input_columns.update(
             {
-                "Concepto": [
-                    display_concept_label(item.concept_code) for item in selected_row.inputs
-                ],
                 "Valor": [
-                    format_exact_amount(item.value, item.unit_code) for item in selected_row.inputs
+                    format_exact_amount(item.value, item.unit_code)
+                    for item in selected_row.inputs
                 ],
                 "Comparabilidad": [
                     display_comparability_label(item.comparability)
                     for item in selected_row.inputs
                 ],
                 "Aceptado por": [
-                    display_accepted_by_label(item.accepted_by) for item in selected_row.inputs
+                    display_accepted_by_label(item.accepted_by)
+                    for item in selected_row.inputs
                 ],
                 "Aceptado el": [
                     format_mexico_city_time(item.accepted_at) for item in selected_row.inputs
                 ],
-                "Registro del banco": [item.registration_code for item in selected_row.inputs],
+                "Registro en la fuente": [
+                    item.registration_code for item in selected_row.inputs
+                ],
                 "Concepto en la fuente": [
                     item.source_concept_code for item in selected_row.inputs
                 ],
@@ -301,6 +328,7 @@ def _render_lineage_expander(
                 ],
             }
         )
+        inputs_df = pd.DataFrame(input_columns)
         # Only web addresses become links; anything else stays as plain text.
         is_web = all(
             item.source_url.startswith(("https://", "http://")) for item in selected_row.inputs
@@ -424,11 +452,13 @@ def main() -> None:
     st.subheader(metric_name)
 
     month_rows = rows_for_month(metric_rows, selected_month)
-    missing_banks = missing_institutions_for_month(metric_rows, selected_month)
+    missing_banks = missing_institutions_for_month(
+        metrics, selected_month, metric_code=selected_code
+    )
     total_banks = len(month_rows) + len(missing_banks)
 
     _render_summary_tiles(month_rows, total_banks, selected_month)
-    _render_month_chart(month_rows, [bank.institution_label for bank in missing_banks])
+    _render_month_chart(selected_code, month_rows, missing_banks)
     _render_bank_section(metric_rows, month_rows, selected_month)
     _render_month_table(month_rows, selected_code, selected_month)
 

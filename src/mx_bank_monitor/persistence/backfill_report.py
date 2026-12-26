@@ -16,18 +16,18 @@ from psycopg import pq
 
 from mx_bank_monitor.ingestion.cnbv_historical_series import SourcePeriod
 from mx_bank_monitor.ingestion.cnbv_period_window import (
+    WINDOW_CONCEPTS,
+    WINDOW_INSTITUTIONS,
+    WINDOW_SECTOR,
     MissingCombination,
     canonical_rows_sha256,
     canonical_value_text,
     validate_periods,
 )
-from mx_bank_monitor.ingestion.cnbv_three_period_slice import (
-    REQUIRED_SALDO_CODES,
-    THREE_PERIOD_SELECTION,
-)
+from mx_bank_monitor.ingestion.cnbv_three_period_slice import REQUIRED_SALDO_CODES
 from mx_bank_monitor.ingestion.discovery import is_audit_error_code, sanitize_summary
 from mx_bank_monitor.persistence.regulatory_slice import (
-    REGISTRATION_TYPE,
+    REGISTRATION_TYPES,
     SCOPE_BY_SALDO,
     UNIT_CODE,
 )
@@ -51,8 +51,8 @@ EXPECTED_COMBINATIONS: Final[tuple[MissingCombination, ...]] = tuple(
     sorted(
         (entidad, idconcepto, saldo)
         for entidad, idconcepto, saldo in product(
-            THREE_PERIOD_SELECTION.institutions,
-            THREE_PERIOD_SELECTION.concepts,
+            WINDOW_INSTITUTIONS,
+            WINDOW_CONCEPTS,
             REQUIRED_SALDO_CODES,
         )
     )
@@ -350,7 +350,7 @@ def _load_observed_facts(
           and fact.period_end = any(%s::date[])
           and fact.unit_code = %s
           and fact.dimensions = '{}'::jsonb
-          and reg.registration_type = %s
+          and reg.registration_type = any(%s::text[])
           and reg.registration_code = any(%s::text[])
           and rc.external_code = any(%s::text[])
           and rs.scope_code = any(%s::text[])
@@ -365,9 +365,9 @@ def _load_observed_facts(
             source_id,
             list(period_code_by_end),
             UNIT_CODE,
-            REGISTRATION_TYPE,
-            list(THREE_PERIOD_SELECTION.institutions),
-            list(THREE_PERIOD_SELECTION.concepts),
+            list(REGISTRATION_TYPES),
+            list(WINDOW_INSTITUTIONS),
+            list(WINDOW_CONCEPTS),
             list(_SALDO_BY_SCOPE),
         ),
     ).fetchall()
@@ -417,7 +417,7 @@ def _load_publishable_fact_ids(
           and fact.period_end = any(%s::date[])
           and fact.unit_code = %s
           and fact.dimensions = '{}'::jsonb
-          and reg.registration_type = %s
+          and reg.registration_type = any(%s::text[])
           and reg.registration_code = any(%s::text[])
           and rc.external_code = any(%s::text[])
           and rs.scope_code = any(%s::text[])
@@ -426,9 +426,9 @@ def _load_publishable_fact_ids(
             source_id,
             list(period_code_by_end),
             UNIT_CODE,
-            REGISTRATION_TYPE,
-            list(THREE_PERIOD_SELECTION.institutions),
-            list(THREE_PERIOD_SELECTION.concepts),
+            list(REGISTRATION_TYPES),
+            list(WINDOW_INSTITUTIONS),
+            list(WINDOW_CONCEPTS),
             list(_SALDO_BY_SCOPE),
         ),
     ).fetchall()
@@ -528,7 +528,7 @@ def _build_month_report(
     if not missing:
         rebuilt_sha256 = canonical_rows_sha256(
             (
-                THREE_PERIOD_SELECTION.sector,
+                WINDOW_SECTOR,
                 fact.idconcepto,
                 fact.entidad,
                 period,
@@ -539,7 +539,7 @@ def _build_month_report(
         )
         rebuilt_values_sha256 = canonical_rows_sha256(
             (
-                THREE_PERIOD_SELECTION.sector,
+                WINDOW_SECTOR,
                 fact.idconcepto,
                 fact.entidad,
                 period,

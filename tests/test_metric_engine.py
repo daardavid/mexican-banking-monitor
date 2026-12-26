@@ -14,6 +14,7 @@ from uuid import UUID
 
 import psycopg
 import pytest
+from test_backfill import _synthetic_historical_csv
 from test_regulatory_slice import (
     FIXTURE_DIR,
     GIT_SHA,
@@ -36,7 +37,8 @@ from mx_bank_monitor.domain.metric_engine import (
 )
 from mx_bank_monitor.ingestion.artifacts import LocalArtifactStore
 from mx_bank_monitor.persistence import metric_runs
-from mx_bank_monitor.persistence.metric_runs import MetricRunError, calculate_metric
+from mx_bank_monitor.persistence.backfill import run_backfill
+from mx_bank_monitor.persistence.metric_runs import MetricRunError, SkippedMetric, calculate_metric
 from mx_bank_monitor.persistence.postgres import PostgresRepository
 from mx_bank_monitor.persistence.regulatory_slice import (
     ingest_regulatory_slice,
@@ -44,9 +46,13 @@ from mx_bank_monitor.persistence.regulatory_slice import (
 )
 from mx_bank_monitor.settings import Settings
 
+_MARKET_SHARE_HASH = "766daaa0b9b20426d4aa6d5094dfd6a37fd0955bcb1810a7e54b48259271f259"
+
 # A changed implementation must come with a new metric definition version. Update both together.
 REVIEWED_IMPLEMENTATIONS = {
-    ("loans_to_deposits", 1): "46110b325f4d4c529309278e083d45f4bcee2b3139a60e7b0363862891a3e0c8"
+    ("loans_to_deposits", 1): "46110b325f4d4c529309278e083d45f4bcee2b3139a60e7b0363862891a3e0c8",
+    ("loans_market_share", 1): _MARKET_SHARE_HASH,
+    ("deposits_market_share", 1): _MARKET_SHARE_HASH,
 }
 SUMMARY = (
     "select count(*), count(distinct input_set_hash), count(predecessor_metric_observation_id) "
@@ -77,6 +83,22 @@ def test_loans_to_deposits_needs_positive_deposits(denominator: str) -> None:
         METRIC_IMPLEMENTATIONS["loans_to_deposits"].calculate(
             {"numerator": Decimal(1), "denominator": Decimal(denominator)}
         )
+
+
+@pytest.mark.parametrize("denominator", ["0", "-1"])
+def test_market_share_needs_positive_total(denominator: str) -> None:
+    with pytest.raises(MetricUndefinedError, match="denominator_not_positive"):
+        METRIC_IMPLEMENTATIONS["market_share"].calculate(
+            {"numerator": Decimal(1), "denominator": Decimal(denominator)}
+        )
+
+
+def test_market_share_rejects_negative_numerator_and_returns_exact_fraction() -> None:
+    calc = METRIC_IMPLEMENTATIONS["market_share"].calculate
+    with pytest.raises(MetricUndefinedError, match="numerator_negative"):
+        calc({"numerator": Decimal("-0.01"), "denominator": Decimal("100")})
+    assert calc({"numerator": Decimal("0"), "denominator": Decimal("100")}) == Fraction(0)
+    assert calc({"numerator": Decimal("250"), "denominator": Decimal("1000")}) == Fraction(1, 4)
 
 
 def test_implementation_changes_need_a_new_definition_version() -> None:
@@ -461,3 +483,170 @@ def test_one_failed_metric_does_not_hide_the_next(monkeypatch: pytest.MonkeyPatc
     assert result.exit_code == 1
     assert "first failure" in result.output
     assert "metric second_metric succeeded" in result.output
+
+
+def _metric_by_code(code: str) -> MetricDefinition:
+    return next(item for item in _bundle_and_source()[0].metrics.metrics if item.code == code)
+
+
+def _backfill_two_months(
+    url: str,
+    store: LocalArtifactStore,
+    *,
+    overrides: dict[tuple[str, str, str, str], str] | None = None,
+) -> None:
+    bundle, source = _bundle_and_source()
+    csv = _synthetic_historical_csv(("202605", "202606"), overrides=overrides)
+    with psycopg.connect(url) as connection:
+        _publish(connection, bundle)
+        run_backfill(
+            connection,
+            _build_outcome(source, historical_csv=csv),
+            store,
+            source=source,
+            git_sha=GIT_SHA,
+            periods=("202605", "202606"),
+        )
+
+
+def _total_fact_id(url: str, concept_code: str, period_end: str) -> int:
+    fact_id = _scalar(
+        url,
+        "select o.reported_fact_id from semantic.canonical_observations_v2 o "
+        "join registry.institutions i using (institution_id) "
+        "where i.institution_code = 'banca_multiple_total' "
+        "and o.concept_code = %s and o.period_end = %s::date",
+        (concept_code, period_end),
+    )
+    assert isinstance(fact_id, int)
+    return fact_id
+
+
+def test_market_share_exact_numbers_lineage_and_no_observation_for_total(
+    migrated_database_url: str,
+    store: LocalArtifactStore,
+) -> None:
+    overrides = {
+        ("202606", "040012", "40100185", "130"): "2500000000.0",
+        ("202606", "5", "40100185", "130"): "10000000000.0",
+        ("202606", "040012", "40100085", "130"): "1000000000.0",
+        ("202606", "5", "40100085", "130"): "3000000000.0",
+    }
+    _backfill_two_months(migrated_database_url, store, overrides=overrides)
+
+    for code in ("loans_to_deposits", "loans_market_share", "deposits_market_share"):
+        report = _calculate(migrated_database_url, _metric_by_code(code))
+        assert (report.status, report.created, report.reused, report.skipped) == (
+            "succeeded",
+            8,
+            0,
+            (),
+        )
+
+    assert (
+        _scalar(
+            migrated_database_url,
+            "select count(*) from metrics.metric_observations o "
+            "join registry.institutions i using (institution_id) "
+            "where i.institution_code = 'banca_multiple_total'",
+        )
+        == 0
+    )
+
+    loans_value = _scalar(
+        migrated_database_url,
+        "select o.metric_value from metrics.metric_observations o "
+        "join metrics.metric_definition_versions v using (metric_definition_version_id) "
+        "join metrics.metric_definitions d using (metric_definition_id) "
+        "join registry.institutions i using (institution_id) "
+        "where d.metric_code = 'loans_market_share' "
+        "and i.institution_code = 'bbva_mexico' and o.period_end = date '2026-06-30'",
+    )
+    assert loans_value == Decimal("0.250000000000000000")
+
+    deposits_value = _scalar(
+        migrated_database_url,
+        "select o.metric_value from metrics.metric_observations o "
+        "join metrics.metric_definition_versions v using (metric_definition_version_id) "
+        "join metrics.metric_definitions d using (metric_definition_id) "
+        "join registry.institutions i using (institution_id) "
+        "where d.metric_code = 'deposits_market_share' "
+        "and i.institution_code = 'bbva_mexico' and o.period_end = date '2026-06-30'",
+    )
+    assert deposits_value == Decimal("0.333333333333333333")
+
+    total_loans_fact = _total_fact_id(migrated_database_url, "gross_loans", "2026-06-30")
+    lineage = _rows(
+        migrated_database_url,
+        "select inp.input_role, fi.institution_code, inp.reported_fact_id "
+        "from metrics.metric_observations o "
+        "join metrics.metric_definition_versions v using (metric_definition_version_id) "
+        "join metrics.metric_definitions d using (metric_definition_id) "
+        "join registry.institutions si on si.institution_id = o.institution_id "
+        "join metrics.metric_observation_inputs inp using (metric_observation_id) "
+        "join reported.reported_facts f using (reported_fact_id) "
+        "join registry.regulatory_registrations reg using (regulatory_registration_id) "
+        "join registry.institutions fi on fi.institution_id = reg.institution_id "
+        "where d.metric_code = 'loans_market_share' "
+        "and si.institution_code = 'bbva_mexico' and o.period_end = date '2026-06-30' "
+        "order by inp.input_role",
+    )
+    assert lineage == [
+        ("denominator", "banca_multiple_total", total_loans_fact),
+        ("numerator", "bbva_mexico", _loans_fact(migrated_database_url)),
+    ]
+
+
+def test_missing_total_skips_each_bank_as_missing_input(
+    migrated_database_url: str,
+    store: LocalArtifactStore,
+) -> None:
+    _backfill_two_months(migrated_database_url, store)
+    total_june = _total_fact_id(migrated_database_url, "gross_loans", "2026-06-30")
+    _decide(migrated_database_url, total_june, "REVOKE")
+
+    loans_share = _metric_by_code("loans_market_share")
+    report = _calculate(migrated_database_url, loans_share)
+    assert (report.status, report.created, report.reused) == ("succeeded", 4, 0)
+    assert report.skipped == (
+        SkippedMetric("banco_azteca", date(2026, 6, 30), "missing_input"),
+        SkippedMetric("banorte", date(2026, 6, 30), "missing_input"),
+        SkippedMetric("banregio", date(2026, 6, 30), "missing_input"),
+        SkippedMetric("bbva_mexico", date(2026, 6, 30), "missing_input"),
+    )
+
+
+def test_total_alone_in_a_month_creates_no_candidate_or_gap(
+    migrated_database_url: str,
+    store: LocalArtifactStore,
+) -> None:
+    bundle, source = _bundle_and_source()
+    csv = _synthetic_historical_csv(("202606",))
+    with psycopg.connect(migrated_database_url) as connection:
+        _publish(connection, bundle)
+        run_backfill(
+            connection,
+            _build_outcome(source, historical_csv=csv),
+            store,
+            source=source,
+            git_sha=GIT_SHA,
+            periods=("202606",),
+        )
+    bank_loan_facts = _rows(
+        migrated_database_url,
+        "select o.reported_fact_id from semantic.canonical_observations_v2 o "
+        "join registry.institutions i using (institution_id) "
+        "where o.concept_code = 'gross_loans' and i.institution_code <> 'banca_multiple_total'",
+    )
+    for (fact_id,) in bank_loan_facts:
+        assert isinstance(fact_id, int)
+        _decide(migrated_database_url, fact_id, "REVOKE")
+
+    report = _calculate(migrated_database_url, _metric_by_code("loans_market_share"))
+    assert (report.status, report.created, report.reused, report.skipped) == (
+        "no_change",
+        0,
+        0,
+        (),
+    )
+    assert _scalar(migrated_database_url, "select count(*) from audit.open_quality_issues") == 0

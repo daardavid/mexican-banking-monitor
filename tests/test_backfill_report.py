@@ -33,15 +33,14 @@ from typer.testing import CliRunner
 from mx_bank_monitor import cli
 from mx_bank_monitor.ingestion.artifacts import LocalArtifactStore
 from mx_bank_monitor.ingestion.cnbv_period_window import (
+    WINDOW_CONCEPTS,
+    WINDOW_INSTITUTIONS,
     canonical_rows_sha256,
     canonical_value_text,
     parse_period_window,
     period_window,
 )
-from mx_bank_monitor.ingestion.cnbv_three_period_slice import (
-    REQUIRED_SALDO_CODES,
-    THREE_PERIOD_SELECTION,
-)
+from mx_bank_monitor.ingestion.cnbv_three_period_slice import REQUIRED_SALDO_CODES
 from mx_bank_monitor.persistence import backfill_report
 from mx_bank_monitor.persistence.backfill import run_backfill
 from mx_bank_monitor.persistence.backfill_report import (
@@ -64,9 +63,7 @@ from mx_bank_monitor.settings import Settings
 runner = CliRunner()
 
 EXPECTED_PER_MONTH = (
-    len(THREE_PERIOD_SELECTION.institutions)
-    * len(THREE_PERIOD_SELECTION.concepts)
-    * len(REQUIRED_SALDO_CODES)
+    len(WINDOW_INSTITUTIONS) * len(WINDOW_CONCEPTS) * len(REQUIRED_SALDO_CODES)
 )
 AUDIT_AND_REPORTED_TABLES = (
     "audit.ingestion_runs",
@@ -640,7 +637,7 @@ def test_cross_month_warnings_and_exact_boundaries_never_block(
 
     overrides: dict[tuple[str, str, str, str], str] = {}
     # Set every duration concept to restart cleanly by default, then override specific boundaries.
-    for entidad, saldo in product(THREE_PERIOD_SELECTION.institutions, SALDOS):
+    for entidad, saldo in product(WINDOW_INSTITUTIONS, SALDOS):
         overrides[("202512", entidad, "40100013", saldo)] = "1000.0"
         overrides[("202601", entidad, "40100013", saldo)] = "100.0"
 

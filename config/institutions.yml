@@ -91,3 +91,22 @@ institutions:
         source_code: cnbv_portfolio
         valid_from: 2026-08-28
     cohorts: []
+  # Published CNBV system aggregate, not a bank. Used as the denominator of market share metrics.
+  - code: banca_multiple_total
+    definition_version: 1
+    canonical_label: Total Banca Múltiple
+    country: MX
+    lifecycle: active
+    provenance: CNBV historical series institution catalog, snapshot observed 2026-10-04 (ADR 0011, ADR 0012, ADR 0018).
+    registrations:
+      - regulator_code: cnbv
+        registration_type: cnbv_aggregate_code
+        registration_code: "5"
+        source_code: cnbv_portfolio
+        valid_from: 2000-12-01
+    aliases:
+      - value: Total Banca Múltiple
+        alias_type: source_label
+        source_code: cnbv_portfolio
+        valid_from: 2026-08-28
+    cohorts: []

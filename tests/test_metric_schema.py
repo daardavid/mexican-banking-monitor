@@ -13,6 +13,7 @@ from uuid import UUID
 import psycopg
 import pytest
 from psycopg import errors, sql
+from test_backfill import _synthetic_historical_csv
 from test_regulatory_slice import (
     FIXTURE_DIR,
     GIT_SHA,
@@ -25,6 +26,7 @@ from test_regulatory_slice import (
 
 from mx_bank_monitor.config.models import SourceDefinition
 from mx_bank_monitor.ingestion.artifacts import LocalArtifactStore
+from mx_bank_monitor.persistence.backfill import run_backfill
 from mx_bank_monitor.persistence.regulatory_slice import (
     ingest_regulatory_slice,
     record_human_decision,
@@ -757,3 +759,220 @@ def test_run_cannot_finish_with_an_older_snapshot(seeded_env: MetricEnv) -> None
         conn.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
         with pytest.raises(errors.RaiseException, match="read committed"), conn.transaction():
             _finish_run(conn, run_id, "failed")
+
+
+def _insert_observation_row(
+    database_url: str,
+    *,
+    version_id: UUID,
+    scope_id: UUID,
+    institution_id: UUID,
+    period_end: date,
+    inputs: Sequence[InputSpec],
+) -> int:
+    digest = _input_set_hash(inputs)
+    with psycopg.connect(database_url) as conn, conn.transaction():
+        conn.execute("set local role service_role")
+        run_id = _create_run(conn)
+        row = conn.execute(
+            "insert into metrics.metric_observations (metric_definition_version_id, "
+            "reporting_scope_id, institution_id, period_end, metric_value, comparability, "
+            "input_set_hash, calculation_run_id) "
+            "values (%s, %s, %s, %s, 0.25, 'EXACT', %s, %s) returning metric_observation_id",
+            (version_id, scope_id, institution_id, period_end, digest, run_id),
+        ).fetchone()
+        assert row is not None and isinstance(row[0], int)
+        obs_id = row[0]
+        for item in inputs:
+            conn.execute(
+                "insert into metrics.metric_observation_inputs (metric_observation_id, "
+                "input_role, input_ordinal, reported_fact_id, concept_mapping_version_id) "
+                "values (%s, %s, %s, %s, %s)",
+                (obs_id, item.role, item.ordinal, item.reported_fact_id,
+                 item.concept_mapping_version_id),
+            )
+        _finish_run(conn, run_id, "succeeded")
+    return obs_id
+
+
+def test_input_addressing_guard_fixed_institution_and_leap_year_offset(
+    migrated_database_url: str,
+    tmp_path: Path,
+) -> None:
+    bundle, source = _bundle_and_source()
+    store = LocalArtifactStore(tmp_path)
+    feb_periods = ("202302", "202402", "202502")
+    csv = _synthetic_historical_csv(feb_periods, later_period="202503")
+    with psycopg.connect(migrated_database_url) as conn:
+        _publish(conn, bundle)
+        run_backfill(
+            conn,
+            _build_outcome(source, historical_csv=csv),
+            store,
+            source=source,
+            git_sha=GIT_SHA,
+            periods=feb_periods,
+        )
+        with conn.transaction():
+            scopes = _id_map(
+                conn, "select scope_code, reporting_scope_id from registry.reporting_scopes"
+            )
+            concepts = _id_map(
+                conn, "select concept_code, canonical_concept_id from semantic.canonical_concepts"
+            )
+            share_version_id = _fetch_uuid(
+                conn,
+                "select v.metric_definition_version_id "
+                "from metrics.metric_definition_versions v "
+                "join metrics.metric_definitions d using (metric_definition_id) "
+                "where d.metric_code = 'loans_market_share' and v.definition_version = 1",
+            )
+            yoy_def_id = _fetch_uuid(
+                conn,
+                "insert into metrics.metric_definitions (metric_code) "
+                "values ('yoy_loans_test') returning metric_definition_id",
+            )
+            yoy_version_id = _fetch_uuid(
+                conn,
+                "insert into metrics.metric_definition_versions (metric_definition_id, "
+                "definition_version, label, methodology_description, lifecycle, "
+                "implementation_key, reporting_scope_rule, reporting_scope_id, frequency, "
+                "output_unit_code, display_format, display_decimal_places, rounding_mode, "
+                "calculation_decimal_places, input_count, definition_snapshot, "
+                "definition_hash, git_sha) "
+                "values (%s, 1, 'YoY loans', 'Compare with 12 months earlier.', 'active', "
+                "'loans_to_deposits', 'exact', %s, 'monthly', 'ratio', 'percent', 2, "
+                "'ROUND_HALF_EVEN', 18, 2, '{}'::jsonb, %s, %s) "
+                "returning metric_definition_version_id",
+                (yoy_def_id, scopes["individual_legal_entity"], DEF_HASH, GIT_SHA),
+            )
+            for role, offset in (("current", 0), ("prior", 12)):
+                conn.execute(
+                    "insert into metrics.metric_definition_version_inputs "
+                    "(metric_definition_version_id, input_role, canonical_concept_id, "
+                    "reporting_scope_id, institution_id, period_offset_months) "
+                    "values (%s, %s, %s, %s, null, %s)",
+                    (yoy_version_id, role, concepts["gross_loans"],
+                     scopes["individual_legal_entity"], offset),
+                )
+
+    canonical = _load_canonical(migrated_database_url)
+    scope_id = scopes["individual_legal_entity"]
+    bbva_2023 = canonical[(INSTITUTION, "gross_loans", date(2023, 2, 28))]
+    bbva_2024 = canonical[(INSTITUTION, "gross_loans", date(2024, 2, 29))]
+    bbva_2025 = canonical[(INSTITUTION, "gross_loans", date(2025, 2, 28))]
+    banorte_2025 = canonical[("banorte", "gross_loans", date(2025, 2, 28))]
+    total_2024 = canonical[("banca_multiple_total", "gross_loans", date(2024, 2, 29))]
+    total_2025 = canonical[("banca_multiple_total", "gross_loans", date(2025, 2, 28))]
+
+    # Fixed-institution guard: refuses total of another month and another bank as denominator.
+    with pytest.raises(errors.RaiseException, match="declared input contract"):
+        _insert_observation_row(
+            migrated_database_url,
+            version_id=share_version_id,
+            scope_id=scope_id,
+            institution_id=bbva_2025.institution_id,
+            period_end=date(2025, 2, 28),
+            inputs=(
+                InputSpec("numerator", 1, bbva_2025.reported_fact_id,
+                          bbva_2025.concept_mapping_version_id),
+                InputSpec("denominator", 1, total_2024.reported_fact_id,
+                          total_2024.concept_mapping_version_id),
+            ),
+        )
+    with pytest.raises(errors.RaiseException, match="declared input contract"):
+        _insert_observation_row(
+            migrated_database_url,
+            version_id=share_version_id,
+            scope_id=scope_id,
+            institution_id=bbva_2025.institution_id,
+            period_end=date(2025, 2, 28),
+            inputs=(
+                InputSpec("numerator", 1, bbva_2025.reported_fact_id,
+                          bbva_2025.concept_mapping_version_id),
+                InputSpec("denominator", 1, banorte_2025.reported_fact_id,
+                          banorte_2025.concept_mapping_version_id),
+            ),
+        )
+    _insert_observation_row(
+        migrated_database_url,
+        version_id=share_version_id,
+        scope_id=scope_id,
+        institution_id=bbva_2025.institution_id,
+        period_end=date(2025, 2, 28),
+        inputs=(
+            InputSpec("numerator", 1, bbva_2025.reported_fact_id,
+                      bbva_2025.concept_mapping_version_id),
+            InputSpec("denominator", 1, total_2025.reported_fact_id,
+                      total_2025.concept_mapping_version_id),
+        ),
+    )
+
+    # 12-month offset guard: accepts leap-year Feb 29 -> Feb 28 and Feb 28 -> Feb 29.
+    obs_leap = _insert_observation_row(
+        migrated_database_url,
+        version_id=yoy_version_id,
+        scope_id=scope_id,
+        institution_id=bbva_2024.institution_id,
+        period_end=date(2024, 2, 29),
+        inputs=(
+            InputSpec("current", 1, bbva_2024.reported_fact_id,
+                      bbva_2024.concept_mapping_version_id),
+            InputSpec("prior", 1, bbva_2023.reported_fact_id,
+                      bbva_2023.concept_mapping_version_id),
+        ),
+    )
+    obs_after_leap = _insert_observation_row(
+        migrated_database_url,
+        version_id=yoy_version_id,
+        scope_id=scope_id,
+        institution_id=bbva_2025.institution_id,
+        period_end=date(2025, 2, 28),
+        inputs=(
+            InputSpec("current", 1, bbva_2025.reported_fact_id,
+                      bbva_2025.concept_mapping_version_id),
+            InputSpec("prior", 1, bbva_2024.reported_fact_id,
+                      bbva_2024.concept_mapping_version_id),
+        ),
+    )
+
+    # Wrong offset (0 or 24 months instead of 12) is refused.
+    for wrong_prior in (bbva_2024, bbva_2025):
+        with pytest.raises(errors.RaiseException, match="declared input contract"):
+            _insert_observation_row(
+                migrated_database_url,
+                version_id=yoy_version_id,
+                scope_id=scope_id,
+                institution_id=bbva_2024.institution_id,
+                period_end=date(2024, 2, 29),
+                inputs=(
+                    InputSpec("current", 1, bbva_2024.reported_fact_id,
+                              bbva_2024.concept_mapping_version_id),
+                    InputSpec("prior", 1, wrong_prior.reported_fact_id,
+                              wrong_prior.concept_mapping_version_id),
+                ),
+            )
+    with pytest.raises(errors.RaiseException, match="declared input contract"):
+        _insert_observation_row(
+            migrated_database_url,
+            version_id=yoy_version_id,
+            scope_id=scope_id,
+            institution_id=bbva_2025.institution_id,
+            period_end=date(2025, 2, 28),
+            inputs=(
+                InputSpec("current", 1, bbva_2025.reported_fact_id,
+                          bbva_2025.concept_mapping_version_id),
+                InputSpec("prior", 1, bbva_2023.reported_fact_id,
+                          bbva_2023.concept_mapping_version_id),
+            ),
+        )
+
+    # Both YoY observations are current in serving.current_metric_observations_v2.
+    with psycopg.connect(migrated_database_url) as conn, conn.transaction():
+        conn.execute("set local role service_role")
+        current_yoy = conn.execute(
+            "select metric_observation_id from serving.current_metric_observations_v2 "
+            "where metric_definition_version_id = %s order by period_end",
+            (yoy_version_id,),
+        ).fetchall()
+    assert current_yoy == [(obs_leap,), (obs_after_leap,)]

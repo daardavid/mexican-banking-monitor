@@ -40,6 +40,7 @@ PR18_MIGRATION_SHA256 = "fbcaecdcf941461d6d5834199dddfb7831403dcc0ea664ae640a3c7
 PR22_MIGRATION_NAME = "20261225210000_versioned_metric_engine_schema.sql"
 PR24_MIGRATION_NAME = "20261225233000_quality_review_workflow.sql"
 PR26_MIGRATION_NAME = "20261226003000_serving_query_layer.sql"
+PR32_MIGRATION_NAME = "20261226120000_metric_input_addressing.sql"
 HistoryRow = MIGRATION_SAFETY.HistoryRow
 Migration = MIGRATION_SAFETY.Migration
 MigrationValidationError = MIGRATION_SAFETY.MigrationValidationError
@@ -115,6 +116,7 @@ def test_repository_migrations_are_valid_and_legacy_is_immutable() -> None:
         PR22_MIGRATION_NAME,
         PR24_MIGRATION_NAME,
         PR26_MIGRATION_NAME,
+        PR32_MIGRATION_NAME,
     ]
     pr22_text = migrations[10].path.read_text(encoding="utf-8")
     assert "create table metrics.metric_observations" in pr22_text
@@ -122,6 +124,12 @@ def test_repository_migrations_are_valid_and_legacy_is_immutable() -> None:
     pr26_text = migrations[12].path.read_text(encoding="utf-8")
     assert "create table public.regulatory_bank_metrics_v1" in pr26_text
     assert forbidden_operations(pr26_text) == []
+    pr32_text = migrations[13].path.read_text(encoding="utf-8")
+    assert "add column institution_id uuid" in pr32_text
+    assert "add column period_offset_months integer" in pr32_text
+    assert "create view serving.current_metric_observations_v2" in pr32_text
+    assert "create view serving.publishable_bank_metrics_v2" in pr32_text
+    assert forbidden_operations(pr32_text) == []
     assert hashlib.sha256(pr18_content).hexdigest() == PR18_MIGRATION_SHA256
     assert legacy_sha256(content) == LEGACY_MIGRATION_SHA256
     assert legacy_sha256(content.replace(b"\n", b"\r\n")) == LEGACY_MIGRATION_SHA256

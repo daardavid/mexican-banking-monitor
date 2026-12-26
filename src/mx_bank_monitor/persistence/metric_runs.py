@@ -21,6 +21,7 @@ from mx_bank_monitor.domain.metric_engine import (
 )
 from mx_bank_monitor.persistence.definitions import canonical_json, metric_definition_hash
 from mx_bank_monitor.persistence.quality_issues import insert_issue
+from mx_bank_monitor.persistence.regulatory_slice import REGISTRATION_TYPE
 
 type DatabaseConnection = psycopg.Connection[tuple[object, ...]]
 
@@ -198,34 +199,31 @@ def _load_stable_inputs(
 def _load_snapshot(
     connection: DatabaseConnection, definition: _Definition
 ) -> tuple[list[_Input], list[tuple[str, date]]]:
-    inputs = _load_inputs(connection, definition)
-    periods = sorted({item.period_end for item in inputs})
-    return inputs, _load_expected(connection, definition, periods)
+    expected_subjects = _load_expected_subjects(connection, definition)
+    expected = [(code, period_end) for _, code, period_end in expected_subjects]
+    if not expected_subjects:
+        return [], expected
+    return _load_inputs(connection, definition, expected_subjects), expected
 
 
-def _load_inputs(connection: DatabaseConnection, definition: _Definition) -> list[_Input]:
+def _load_expected_subjects(
+    connection: DatabaseConnection, definition: _Definition
+) -> list[tuple[UUID, str, date]]:
+    # Only subject banks with offset-0 inputs, stored values, or open gaps open a month.
     rows = connection.execute(
-        "select declared.input_role, o.institution_id, i.institution_code, o.period_end, "
-        "o.reported_fact_id, o.concept_mapping_version_id, o.comparability, o.canonical_value "
+        "with period as ("
+        "select distinct o.period_end "
         "from metrics.metric_definition_version_inputs declared "
         "join semantic.canonical_observations_v2 o "
         "on o.canonical_concept_id = declared.canonical_concept_id "
         "and o.reporting_scope_id = declared.reporting_scope_id "
-        "join registry.institutions i on i.institution_id = o.institution_id "
-        "where declared.metric_definition_version_id = %s "
-        "order by i.institution_code, o.period_end, declared.input_role, o.reported_fact_id",
-        (definition.version_id,),
-    ).fetchall()
-    return [_Input(*row) for row in rows]  # type: ignore[arg-type]
-
-
-def _load_expected(
-    connection: DatabaseConnection, definition: _Definition, input_periods: Sequence[date]
-) -> list[tuple[str, date]]:
-    # A period that lost all its inputs is a gap too, so stored values and open gaps count.
-    rows = connection.execute(
-        "with period as ("
-        "select unnest(%(periods)s::date[]) as period_end "
+        "join registry.regulatory_registrations reg "
+        "on reg.institution_id = o.institution_id "
+        "and reg.registration_type = %(registration_type)s "
+        "and reg.validity @> o.period_end "
+        "where declared.metric_definition_version_id = %(version)s "
+        "and declared.institution_id is null "
+        "and declared.period_offset_months = 0 "
         "union select o.period_end from metrics.metric_observations o "
         "join metrics.metric_definition_versions v using (metric_definition_version_id) "
         "where v.metric_definition_id = %(metric)s "
@@ -233,17 +231,57 @@ def _load_expected(
         "join metrics.metric_definitions d on d.metric_code = issue.details ->> 'metric_code' "
         "where issue.calculation_run_id is not null and issue.severity = 'WARNING' "
         "and d.metric_definition_id = %(metric)s"
-        ") select distinct i.institution_code, period.period_end from period "
-        "join registry.regulatory_registrations as reg on reg.validity @> period.period_end "
+        ") select distinct i.institution_id, i.institution_code, period.period_end from period "
+        "join registry.regulatory_registrations as reg "
+        "on reg.registration_type = %(registration_type)s "
+        "and reg.validity @> period.period_end "
         "join registry.institutions as i on i.institution_id = reg.institution_id "
         "order by i.institution_code, period.period_end",
-        {"periods": list(input_periods), "metric": definition.metric_id},
+        {
+            "registration_type": REGISTRATION_TYPE,
+            "version": definition.version_id,
+            "metric": definition.metric_id,
+        },
     ).fetchall()
-    expected: list[tuple[str, date]] = []
-    for code, period_end in rows:
-        assert isinstance(code, str) and type(period_end) is date
-        expected.append((code, period_end))
+    expected: list[tuple[UUID, str, date]] = []
+    for institution_id, code, period_end in rows:
+        assert isinstance(institution_id, UUID) and isinstance(code, str)
+        assert type(period_end) is date
+        expected.append((institution_id, code, period_end))
     return expected
+
+
+def _load_inputs(
+    connection: DatabaseConnection,
+    definition: _Definition,
+    expected_subjects: Sequence[tuple[UUID, str, date]],
+) -> list[_Input]:
+    rows = connection.execute(
+        "select declared.input_role, subject.institution_id, subject.institution_code, "
+        "subject.period_end, o.reported_fact_id, o.concept_mapping_version_id, "
+        "o.comparability, o.canonical_value "
+        "from unnest(%(institution_ids)s::uuid[], %(institution_codes)s::text[], "
+        "%(period_ends)s::date[]) as subject(institution_id, institution_code, period_end) "
+        "join metrics.metric_definition_version_inputs declared "
+        "on declared.metric_definition_version_id = %(version)s "
+        "join semantic.canonical_observations_v2 o "
+        "on o.canonical_concept_id = declared.canonical_concept_id "
+        "and o.reporting_scope_id = declared.reporting_scope_id "
+        "and o.institution_id = coalesce(declared.institution_id, subject.institution_id) "
+        "and o.period_end = ("
+        "(subject.period_end + 1) "
+        "- pg_catalog.make_interval(months => declared.period_offset_months)"
+        ")::date - 1 "
+        "order by subject.institution_code, subject.period_end, declared.input_role, "
+        "o.reported_fact_id",
+        {
+            "institution_ids": [item[0] for item in expected_subjects],
+            "institution_codes": [item[1] for item in expected_subjects],
+            "period_ends": [item[2] for item in expected_subjects],
+            "version": definition.version_id,
+        },
+    ).fetchall()
+    return [_Input(*row) for row in rows]  # type: ignore[arg-type]
 
 
 def _calculate(

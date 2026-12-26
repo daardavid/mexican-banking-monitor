@@ -32,7 +32,8 @@ not a changelog and does not make the roadmap executable.
   `feat/cnbv-backfill-runner` is MERGED / NOT RUN IN PRODUCTION. PR29
   `feat/cnbv-backfill-pilot-13-months` is MERGED / RUN LOCALLY ONLY. PR30
   `feat/cnbv-historical-mappings-2025-2026` is MERGED / NOT PUBLISHED. PR31
-  `feat/cnbv-historical-mappings-2022-2024` is IMPLEMENTED / NOT PUBLISHED.
+  `feat/cnbv-historical-mappings-2022-2024` is MERGED / NOT PUBLISHED. PR32
+  `feat/market-share-metrics` is IMPLEMENTED / NOT DEPLOYED.
 
 ## Implemented now
 
@@ -142,8 +143,8 @@ not a changelog and does not make the roadmap executable.
   Semantic effectiveness rules remain those frozen in ADR 0008. The
   definitions publisher that this gate required is implemented by PR21.
 - The deployed PR18 canonical observation view is MERGED / COMPLETE; production deployment
-  is COMPLETE / VERIFIED. Repository migrations: 13. Production migrations: 13.
-  Pending production migrations: none. ADR 0009 is Accepted.
+  is COMPLETE / VERIFIED. Repository migrations: 14. Production migrations: 13.
+  Pending production migrations: `20261226120000_metric_input_addressing.sql`. ADR 0009 is Accepted.
   Production contains one private ordinary
   `security_invoker` view, `semantic.canonical_observations_v1`, with exactly 21 columns.
   The sole fact input is `serving.current_publishable_facts`. `institution_id` comes from
@@ -270,6 +271,10 @@ not a changelog and does not make the roadmap executable.
   for each batch is in `docs/qa/cnbv-historical-mappings.md`. PR31
   `feat/cnbv-historical-mappings-2022-2024` moves the start of loans and deposits to 1 January 2022, and of
   net income to 1 January 2023, because banks could use two interest methods in 2022.
+- PR32 `feat/market-share-metrics` implements ADR 0018 with one migration,
+  `20261226120000_metric_input_addressing.sql`. A metric input can name a fixed institution and an earlier
+  month. `loans_market_share` and `deposits_market_share` divide a bank by the published CNBV total of
+  multiple banking, which the backfill now loads as a fifth entity (30 facts per month).
 - The repository still has no real production facts, production metric calculation, or public v1
   dataset.
 
@@ -291,7 +296,8 @@ PR23 MERGED / NOT RUN IN PRODUCTION; PR23 NO DATABASE MIGRATION;
 PR24 MERGED / DEPLOYED; PR25 MERGED / NO DATABASE MIGRATION;
 PR26 MERGED / DEPLOYED; PR27 MERGED / NO DATABASE MIGRATION;
 PR28 MERGED / NO DATABASE MIGRATION; PR29 MERGED / NO DATABASE MIGRATION;
-PR30 MERGED / NO DATABASE MIGRATION; PR31 IMPLEMENTED / NO DATABASE MIGRATION`
+PR30 MERGED / NO DATABASE MIGRATION; PR31 MERGED / NO DATABASE MIGRATION;
+PR32 IMPLEMENTED / NOT DEPLOYED`
 
 Architecture ADRs 0003–0007 are accepted and frozen on `main`. They establish separate institution
 and registration identity, temporal/review and supersession semantics, controlled reporting scope,
@@ -349,13 +355,13 @@ parsing contract. This summary does not replace it.
 - Schemas `core`, `ops`, and `analytics` are legacy and frozen for the v1 transition.
 - `public.bank_metrics` is an existing legacy derived surface.
 - The legacy initial migration remains immutable.
-- The repository contains exactly thirteen migrations. They define the seven v1 responsibility
+- The repository contains exactly fourteen migrations. They define the seven v1 responsibility
   schemas, the three deployed PR10 registry primitives, the five deployed PR11 evidence catalog
   relations, the deployed PR13 audit ingestion lifecycle, the deployed PR14 institution
   identity/taxonomy schema, the deployed PR15 reported-fact schema, the deployed PR15a
   review-decision schema, and the deployed PR16 fact current/as-of query surfaces,
   and the deployed PR17 semantic mapping schema, and the deployed PR18 canonical observation
-  view, the deployed PR22 metric engine schema, the deployed PR24 quality schema, and the deployed PR26 serving layer. Production has exactly thirteen migrations.
+  view, the deployed PR22 metric engine schema, the deployed PR24 quality schema, the deployed PR26 serving layer, and the pending PR32 metric input addressing. Production has exactly thirteen migrations.
   Production contains `semantic.canonical_observations_v1`. Production contains the five empty
   PR17 semantic tables. There is no dual-write.
 - `public.regulatory_bank_metrics_v1` exists in production since PR26 and is empty.
@@ -381,8 +387,8 @@ parsing contract. This summary does not replace it.
   - `20261225210000 / versioned_metric_engine_schema`
   - `20261225233000 / quality_review_workflow`
   - `20261226003000 / serving_query_layer`
-- This repository snapshot contains exactly thirteen migrations and production has exactly thirteen
-  migrations. Pending production migrations: none.
+- This repository snapshot contains exactly fourteen migrations and production has exactly thirteen
+  migrations. Pending production migrations: `20261226120000_metric_input_addressing.sql`.
   Production contains `semantic.canonical_observations_v1`. Production data remains
   unchanged from PR18: zero real CNBV artifacts, zero evidence rows, zero reported facts,
   zero review decisions, and zero canonical observations. PR19 required no database
@@ -503,8 +509,8 @@ parsing contract. This summary does not replace it.
   remain present.
 - GitHub PR #32 merged PR19 at `e5d828abc3ad7204f6c5198aa4b6f258795ed4ca`. Post-merge main
   CI run `37190054915` passed. PR19 required no database migration and no production
-  deployment. Repository migrations: 13. Production migrations: 13.
-  Pending production migrations: none. Production data remains unchanged from PR18.
+  deployment. Repository migrations: 14. Production migrations: 13.
+  Pending production migrations: `20261226120000_metric_input_addressing.sql`. Production data remains unchanged from PR18.
 - GitHub PR #36 merged PR22 at `4fe5b181f5fff4fd710ed546d9fc43e6611d0456`. The production project was
   paused by the free plan, so deployment runs `51857601467` and `51860828803` failed before any
   change. Run `51861397947` applied only `20261225210000_versioned_metric_engine_schema.sql`; its
@@ -590,7 +596,9 @@ parsing contract. This summary does not replace it.
   it at `592266409b1c30f2a0668cfb74b692afbe4272e1`. The production pilot
   has not run.
 - `PR30 feat/cnbv-historical-mappings-2025-2026` — MERGED / COMPLETE. NO DATABASE MIGRATION.
-- `PR31 feat/cnbv-historical-mappings-2022-2024` — IMPLEMENTED. NO DATABASE MIGRATION.
+- `PR31 feat/cnbv-historical-mappings-2022-2024` — MERGED / COMPLETE. NO DATABASE MIGRATION. GitHub
+  PR #47 merged it at `e5ff5d78b2c1692e4155a15296e80b66c7980bbb`.
+- `PR32 feat/market-share-metrics` — IMPLEMENTED / NOT DEPLOYED. ONE DATABASE MIGRATION.
 - Regulatory Data Core v1 schema work — STARTED / PR10 AND PR11 DEPLOYED / VERIFIED; PR12 MERGED /
   COMPLETE with production Storage PROVISIONED / VERIFIED; PR13 MERGED / COMPLETE with production
   deployment COMPLETE / VERIFIED; PR14 MERGED / COMPLETE with production deployment COMPLETE /
