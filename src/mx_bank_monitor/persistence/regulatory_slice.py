@@ -62,6 +62,7 @@ POLICY_KEY = "cnbv_slice_clean_root"
 POLICY_VERSION = "1"
 REGISTRATION_TYPE = "cnbv_institution_code"
 AGGREGATE_REGISTRATION_TYPE = "cnbv_aggregate_code"
+AGGREGATE_REGISTRATION_TYPES: Final[tuple[str, ...]] = (AGGREGATE_REGISTRATION_TYPE,)
 REGISTRATION_TYPES: Final[tuple[str, ...]] = (
     REGISTRATION_TYPE,
     AGGREGATE_REGISTRATION_TYPE,
