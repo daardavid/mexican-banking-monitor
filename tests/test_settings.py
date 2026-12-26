@@ -30,3 +30,14 @@ def test_database_url_is_redacted_from_repr() -> None:
 def test_database_configuration_requires_a_nonempty_url() -> None:
     assert Settings(_env_file=None).database_configured is False
     assert Settings(_env_file=None, database_url="").database_configured is False
+
+
+def test_banxico_token_uses_mbm_prefix_and_is_redacted(monkeypatch) -> None:
+    assert Settings(_env_file=None).banxico_token is None
+    monkeypatch.setenv("MBM_BANXICO_TOKEN", SECRET_MARKER)
+
+    settings = Settings(_env_file=None)
+
+    assert settings.banxico_token is not None
+    assert settings.banxico_token.get_secret_value() == SECRET_MARKER
+    assert SECRET_MARKER not in repr(settings)
