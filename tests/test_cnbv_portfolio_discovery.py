@@ -57,7 +57,7 @@ from mx_bank_monitor.ingestion.http import DownloadedArtifact, HttpArtifactClien
 HOST = OFFICIAL_ARTIFACT_HOST
 SECRET = "SuperSecretValue"
 USERNAME = "leak-user"
-FROZEN_DER_SHA256 = "b676ffa3179e8812093a1b5eafee876ae7a6aaf231078dad1bfb21cd2893764a"
+FROZEN_DER_SHA256 = "d160e2de4e56cb10b66c1cb0adcb79cf93c78dcd9db30c2018220262c04063f9"
 OFFICIAL_PATH = (
     "https://portafolioinfdoctos.cnbv.gob.mx/Documentacion/minfo/"
     "CSV/series_historicas/BM/sh_datos_csv_40.zip"
@@ -128,7 +128,7 @@ def test_userinfo_rejection_does_not_echo_credentials() -> None:
 def test_packaged_intermediate_matches_the_frozen_der_fingerprint() -> None:
     pem = (
         Path(cnbv_portfolio.__file__).parent.joinpath(
-            "trust", "globalsign-rsa-ov-ssl-ca-2018.pem"
+            "trust", "globalsign-gcc-r46-ov-tls-ca-2025.pem"
         )
     ).read_text(encoding="ascii")
     der = ssl.PEM_cert_to_DER_cert(pem)
@@ -140,7 +140,7 @@ def test_packaged_intermediate_matches_the_frozen_der_fingerprint() -> None:
 def test_cnbv_ssl_context_uses_certifi_plus_the_pinned_intermediate() -> None:
     pem = (
         Path(cnbv_portfolio.__file__).parent.joinpath(
-            "trust", "globalsign-rsa-ov-ssl-ca-2018.pem"
+            "trust", "globalsign-gcc-r46-ov-tls-ca-2025.pem"
         )
     ).read_text(encoding="ascii")
     der = ssl.PEM_cert_to_DER_cert(pem)

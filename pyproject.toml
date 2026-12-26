@@ -44,7 +44,7 @@ dev = [
 packages = ["src/mx_bank_monitor"]
 
 [tool.hatch.build.targets.wheel.force-include]
-"src/mx_bank_monitor/ingestion/trust/globalsign-rsa-ov-ssl-ca-2018.pem" = "mx_bank_monitor/ingestion/trust/globalsign-rsa-ov-ssl-ca-2018.pem"
+"src/mx_bank_monitor/ingestion/trust/globalsign-gcc-r46-ov-tls-ca-2025.pem" = "mx_bank_monitor/ingestion/trust/globalsign-gcc-r46-ov-tls-ca-2025.pem"
 
 [tool.pytest.ini_options]
 addopts = "-q --strict-markers --disable-warnings"

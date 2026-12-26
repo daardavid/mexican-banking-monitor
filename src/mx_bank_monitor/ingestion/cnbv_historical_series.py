@@ -16,6 +16,7 @@ import re
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from decimal import Decimal
+from enum import Enum
 from types import MappingProxyType
 from typing import Final
 
@@ -56,6 +57,7 @@ _PERIOD_RE: Final = re.compile(rb"[1-9][0-9]{3}(?:0[1-9]|1[0-2])\Z")
 _SALDO_RE: Final = re.compile(rb"(?:130|133)\Z")
 _DEC_RE: Final = re.compile(rb"-?(?:0|[1-9][0-9]*)\.(?:0|[0-9]*[1-9])\Z")
 _SCI_RE: Final = re.compile(rb"-?[1-9](?:\.[0-9]*[1-9])?e-[0-9]{2}\Z")
+_FIXED_RE: Final = re.compile(rb"-?(?:0|[1-9][0-9]*)\.[0-9]{5}\Z")
 _DIGITS_RE: Final = re.compile(rb"[0-9]+\Z")
 _UTF8_BOM: Final = b"\xef\xbb\xbf"
 _CONCEPT_ROLE: Final = "concept_catalog"
@@ -107,12 +109,20 @@ def _validated_period(raw: str) -> tuple[int, int]:
 
 def _validated_decimal(raw: str) -> Decimal:
     token = _ascii_token(raw, "SourceNumber")
-    if _DEC_RE.fullmatch(token) is None and _SCI_RE.fullmatch(token) is None:
+    fixed = _FIXED_RE.fullmatch(token) is not None
+    if not fixed and not _is_shortest_number(token):
         raise _RejectedToken("valor")
     value = Decimal(raw)
     if value.is_zero() and value.is_signed():
-        raise _RejectedToken("negative_zero")
+        if not fixed:
+            raise _RejectedToken("negative_zero")
+        # The fixed layout prints a tiny negative value as -0.00000. It is zero.
+        return value.copy_abs()
     return value
+
+
+def _is_shortest_number(token: bytes) -> bool:
+    return _DEC_RE.fullmatch(token) is not None or _SCI_RE.fullmatch(token) is not None
 
 
 def _require_token(value: object, pattern: re.Pattern[bytes], message: str) -> None:
@@ -283,8 +293,15 @@ def _take_quoted(data: bytes, line_number: int, field: str) -> tuple[bytes, byte
     return data[1:close], data[close + 2 :]
 
 
-def _parse_valor(token: bytes, line_number: int) -> SourceNumber | None:
-    if token == _QUOTED_EMPTY:
+class _RowLayout(Enum):
+    """How CNBV writes ``periodo`` and ``valor``. One file uses one layout for every row."""
+
+    QUOTED = "quoted"
+    FIXED = "fixed"
+
+
+def _parse_valor(token: bytes, line_number: int, layout: _RowLayout) -> SourceNumber | None:
+    if token == (_QUOTED_EMPTY if layout is _RowLayout.QUOTED else b""):
         return None
     if token == b"" or token.endswith(b","):
         raise _invalid(line_number, "trailing_delimiter", "valor")
@@ -292,6 +309,11 @@ def _parse_valor(token: bytes, line_number: int) -> SourceNumber | None:
         raise _invalid(line_number, "extra_column", "valor")
     if token.startswith(b'"'):
         raise _invalid(line_number, "quoted_value", "valor")
+    if layout is _RowLayout.FIXED:
+        if _FIXED_RE.fullmatch(token) is None:
+            raise _invalid(line_number, "valor", "valor")
+    elif _FIXED_RE.fullmatch(token) is not None and not _is_shortest_number(token):
+        raise _invalid(line_number, "valor", "valor")
     try:
         raw = token.decode("ascii")
     except UnicodeError:
@@ -303,11 +325,19 @@ def _parse_valor(token: bytes, line_number: int) -> SourceNumber | None:
     return SourceNumber(raw, value)
 
 
-def _parse_row(content: bytes, line_number: int) -> HistoricalSeriesRow:
+def _row_layout(content: bytes, line_number: int) -> _RowLayout:
+    _, rest = _take_unquoted(content, line_number, "sector")
+    _, rest = _take_unquoted(rest, line_number, "idconcepto")
+    _, rest = _take_quoted(rest, line_number, "entidad")
+    return _RowLayout.QUOTED if rest.startswith(b'"') else _RowLayout.FIXED
+
+
+def _parse_row(content: bytes, line_number: int, layout: _RowLayout) -> HistoricalSeriesRow:
     sector, rest = _take_unquoted(content, line_number, "sector")
     idconcepto, rest = _take_unquoted(rest, line_number, "idconcepto")
     entidad, rest = _take_quoted(rest, line_number, "entidad")
-    periodo_token, rest = _take_quoted(rest, line_number, "periodo")
+    take_periodo = _take_quoted if layout is _RowLayout.QUOTED else _take_unquoted
+    periodo_token, rest = take_periodo(rest, line_number, "periodo")
     saldo, valor_token = _take_unquoted(rest, line_number, "saldo")
     if sector != b"40":
         raise _invalid(line_number, "sector", "sector")
@@ -328,7 +358,7 @@ def _parse_row(content: bytes, line_number: int) -> HistoricalSeriesRow:
         entidad=entidad.decode("ascii"),
         periodo=periodo,
         saldo=saldo.decode("ascii"),
-        valor=_parse_valor(valor_token, line_number),
+        valor=_parse_valor(valor_token, line_number, layout),
     )
 
 
@@ -336,14 +366,16 @@ class HistoricalSeriesReader:
     """Incremental reader over decompressed historical blocks.
 
     Rows from ``feed`` are provisional. Exhaust every ``feed`` call, then call
-    ``finish``. This reader does not decide ZIP integrity.
+    ``finish``. This reader does not decide ZIP integrity. The first data row fixes the
+    layout, and every later row must follow it.
     """
 
-    __slots__ = ("_data_row_count", "_finished", "_header_seen", "_lines")
+    __slots__ = ("_data_row_count", "_finished", "_header_seen", "_layout", "_lines")
 
     def __init__(self) -> None:
         self._lines = _PhysicalLineReader()
         self._header_seen = False
+        self._layout: _RowLayout | None = None
         self._finished = False
         self._data_row_count = 0
 
@@ -369,7 +401,9 @@ class HistoricalSeriesReader:
                 raise _invalid(line_number, "whitespace")
             if _LINE_BREAK.search(content) is not None:
                 raise _invalid(line_number, "row_grammar")
-            row = _parse_row(content, line_number)
+            if self._layout is None:
+                self._layout = _row_layout(content, line_number)
+            row = _parse_row(content, line_number, self._layout)
             self._data_row_count += 1
             yield row
 
