@@ -868,7 +868,7 @@ def test_pr22_state_and_adr_0013_are_recorded() -> None:
     for statement in (
         "`PR22 feat/versioned-metric-engine-schema` — MERGED / DEPLOYED.",
         "`PR23 feat/metric-loans-to-deposits` — MERGED / NOT RUN IN PRODUCTION.",
-        "`PR24 feat/quality-review-workflow` — IMPLEMENTED / NOT DEPLOYED.",
+        "`PR24 feat/quality-review-workflow` — MERGED / NOT DEPLOYED.",
         "ADR 0014 is Accepted.",
         "`20261225210000_versioned_metric_engine_schema.sql`",
         "The next schema PR waits until this one is deployed and verified.",

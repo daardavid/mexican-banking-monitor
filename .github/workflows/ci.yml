@@ -76,7 +76,7 @@ jobs:
           MBM_TEST_DATABASE_ADMIN_URL: host=127.0.0.1 port=54322 user=postgres password=postgres dbname=postgres
         run: |
           uv sync --locked --all-groups
-          uv run --no-sync pytest -rs tests/test_definitions_publisher.py tests/test_regulatory_slice.py tests/test_metric_schema.py tests/test_metric_engine.py tests/test_quality_issues.py
+          uv run --no-sync pytest -rs --cov=mx_bank_monitor --cov-fail-under=80
 
       - name: Stop local database
         if: ${{ always() }}
