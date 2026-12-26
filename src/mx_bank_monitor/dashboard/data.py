@@ -8,14 +8,14 @@ import csv
 import io
 import json
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation, localcontext
 from fractions import Fraction
 from pathlib import Path
 from types import MappingProxyType
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, cast
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
@@ -39,6 +39,8 @@ from mx_bank_monitor.config.models import (
     DriverDefinition,
     DriverMetricSpec,
     LargestChangeAlertDefinition,
+    MinimumAmountDefinition,
+    MinimumAmountMetricSpec,
     PercentileDefinition,
     PercentileExtremeAlertDefinition,
     RankingDefinition,
@@ -46,12 +48,14 @@ from mx_bank_monitor.config.models import (
 )
 from mx_bank_monitor.domain.alerts import (
     AlertEvaluationResult,
+    AlertNotEvaluatedReason,
     AlertObservation,
     AlertRule,
     LargestChangeFacts,
     LargestChangeRule,
     MissingValueFacts,
     MissingValueRule,
+    NotEvaluatedCheck,
     PercentileExtremeFacts,
     PercentileExtremeRule,
     TriggeredAlert,
@@ -144,6 +148,9 @@ GROWTH_METRICS: frozenset[str] = frozenset(
         "deposits_yoy_growth",
     }
 )
+LOW_AMOUNT_TEXT_ES = "monto muy bajo para calcular"
+# Only the dashboard gives this reason. The alert rules (versioned by their source) do not know it.
+_LOW_AMOUNT_REASON = cast(AlertNotEvaluatedReason, "low_amount")
 DEFAULT_ANALYTICS_PATH = Path(__file__).resolve().parents[3] / "config" / "analytics.yml"
 RANKING_SCOPE_NOTE_ES = (
     "Este ordenamiento cubre solo a los bancos incluidos en el monitor y no al sistema "
@@ -176,6 +183,7 @@ _ALERT_REASON_LABELS_ES: Mapping[str, str] = {
     "mixed_definition_version": "Versión distinta de definición del indicador",
     "not_enough_history": "Historia insuficiente en la ventana",
     "no_other_bank_with_value": "Ningún otro banco cubierto tiene dato comparable en este mes",
+    "low_amount": "Monto muy bajo para calcular",
 }
 _INSTITUTION_LABELS_ES: Mapping[str, str] = {
     "banca_multiple_total": "Total Banca Múltiple",
@@ -798,9 +806,92 @@ def load_analytics_config(path: Path = DEFAULT_ANALYTICS_PATH) -> LoadedAnalytic
             document=None,
             error_message=(
                 "No se pudo cargar la configuración de las alertas del mes, del ranking "
-                "comparable ni del percentil histórico; el resto del tablero sigue disponible."
+                "comparable ni del percentil histórico; el monto mínimo para calcular "
+                "indicadores no se aplicó y el resto del tablero sigue disponible."
             ),
         )
+
+
+def minimum_amount_for_metric(
+    document: AnalyticsDocument,
+    metric_code: str,
+) -> tuple[MinimumAmountDefinition, MinimumAmountMetricSpec] | None:
+    for definition in document.minimum_amounts:
+        if definition.lifecycle is not DefinitionLifecycle.ACTIVE:
+            continue
+        for spec in definition.metrics:
+            if spec.metric_code == metric_code:
+                return definition, spec
+    return None
+
+
+def split_low_amounts(
+    rows: Sequence[PublishedMetric],
+    document: AnalyticsDocument,
+) -> tuple[tuple[PublishedMetric, ...], tuple[PublishedMetric, ...]]:
+    """Split rows into visible and hidden by the configured minimum base amount."""
+    visible: list[PublishedMetric] = []
+    hidden: list[PublishedMetric] = []
+    for row in rows:
+        resolved = minimum_amount_for_metric(document, row.metric_code)
+        if resolved is None:
+            visible.append(row)
+            continue
+        definition, spec = resolved
+        base_inputs: dict[str, MetricInput] = {}
+        for item in row.inputs:
+            if item.role not in spec.base_roles:
+                continue
+            if item.role in base_inputs:
+                raise DashboardDataError(
+                    f"Duplicate base role {item.role} for {row.metric_code} "
+                    f"of {row.institution_code} in {row.period_end.isoformat()}."
+                )
+            base_inputs[item.role] = item
+        for role in spec.base_roles:
+            if role not in base_inputs:
+                raise DashboardDataError(
+                    f"Missing base role {role} for {row.metric_code} "
+                    f"of {row.institution_code} in {row.period_end.isoformat()}."
+                )
+        with localcontext() as context:
+            context.prec = _DISPLAY_PRECISION
+            total = sum(
+                (base_inputs[role].value for role in spec.base_roles),
+                Decimal(0),
+            )
+            threshold = definition.minimum_amount
+        for role in spec.base_roles:
+            if base_inputs[role].unit_code != definition.unit_code:
+                raise DashboardDataError(
+                    f"Base role {role} of {row.metric_code} for {row.institution_code} "
+                    f"in {row.period_end.isoformat()} must use {definition.unit_code}."
+                )
+        if total < threshold:
+            hidden.append(row)
+        else:
+            visible.append(row)
+    return tuple(visible), tuple(hidden)
+
+
+def format_minimum_amount_note_es(
+    document: AnalyticsDocument,
+    metric_code: str,
+) -> str | None:
+    resolved = minimum_amount_for_metric(document, metric_code)
+    if resolved is None:
+        return None
+    definition, _ = resolved
+    amount = definition.minimum_amount
+    millions = Decimal("1000000")
+    if amount % millions == 0:
+        amount_text = f"{format((amount / millions).normalize(), 'f')} millones de pesos"
+    else:
+        amount_text = f"{format(amount, ',f')} pesos"
+    return (
+        "No se muestra el indicador de un banco cuando el monto entre el que se divide "
+        f"es menor a {amount_text}."
+    )
 
 
 def percentile_definition_for_metric(
@@ -902,9 +993,12 @@ def month_alerts(
     rows: Sequence[PublishedMetric],
     period_end: date,
     document: AnalyticsDocument,
+    hidden: Sequence[PublishedMetric] = (),
 ) -> AlertEvaluationResult:
     """Evaluate all active alert rules for one month over all published metrics and banks."""
-    covered = tuple(bank.institution_code for bank in institutions_for_metric(rows))
+    covered = tuple(
+        bank.institution_code for bank in institutions_for_metric((*rows, *hidden))
+    )
     observations = tuple(
         AlertObservation(
             metric_code=row.metric_code,
@@ -917,11 +1011,65 @@ def month_alerts(
         )
         for row in rows
     )
-    return evaluate_alerts(
+    result = evaluate_alerts(
         observations,
         period_end,
         _build_alert_rules(document),
         covered_institutions=covered,
+    )
+    hidden_keys = {
+        (row.metric_code, row.institution_code)
+        for row in hidden
+        if row.period_end == period_end
+    }
+    if not hidden_keys:
+        return result
+    alerts: list[TriggeredAlert] = []
+    not_evaluated = list(result.not_evaluated)
+    evaluated_checks = result.evaluated_checks
+    for alert in result.alerts:
+        if (
+            isinstance(alert.facts, MissingValueFacts)
+            and (alert.metric_code, alert.institution_code) in hidden_keys
+        ):
+            not_evaluated.append(
+                NotEvaluatedCheck(
+                    alert_code=alert.alert_code,
+                    definition_version=alert.definition_version,
+                    metric_code=alert.metric_code,
+                    institution_code=alert.institution_code,
+                    period_end=alert.period_end,
+                    reason=_LOW_AMOUNT_REASON,
+                )
+            )
+            evaluated_checks -= 1
+        else:
+            alerts.append(alert)
+    adjusted: list[NotEvaluatedCheck] = []
+    for item in not_evaluated:
+        if (
+            item.reason == "missing_value"
+            and (item.metric_code, item.institution_code) in hidden_keys
+        ):
+            adjusted.append(
+                NotEvaluatedCheck(
+                    alert_code=item.alert_code,
+                    definition_version=item.definition_version,
+                    metric_code=item.metric_code,
+                    institution_code=item.institution_code,
+                    period_end=item.period_end,
+                    reason=_LOW_AMOUNT_REASON,
+                )
+            )
+        else:
+            adjusted.append(item)
+    adjusted.sort(key=lambda item: (item.alert_code, item.metric_code, item.institution_code))
+    return AlertEvaluationResult(
+        period_end=result.period_end,
+        alerts=tuple(alerts),
+        not_evaluated=tuple(adjusted),
+        evaluated_checks=evaluated_checks,
+        total_checks=result.total_checks,
     )
 
 
@@ -1376,9 +1524,25 @@ def bank_historical_percentile(
     )
 
 
+def _split_percentile_missing_months(
+    result: HistoricalPercentileResult,
+    low_amount_months: Collection[date],
+) -> tuple[tuple[date, ...], tuple[date, ...]]:
+    hidden_set = {
+        month
+        for month in low_amount_months
+        if result.window_start <= month <= result.window_end
+    }
+    missing = tuple(month for month in result.missing_months if month not in hidden_set)
+    hidden = tuple(sorted(hidden_set))
+    return missing, hidden
+
+
 def format_percentile_summary_es(
     result: HistoricalPercentileResult,
     definition: PercentileDefinition,
+    *,
+    low_amount_months: Collection[date] = (),
 ) -> str:
     note = "Compara al banco con su propia historia, no con otros bancos."
     if result.percentile is not None:
@@ -1390,6 +1554,11 @@ def format_percentile_summary_es(
             f"{note}"
         )
     if result.reason == "missing_value":
+        if result.window_end in low_amount_months:
+            return (
+                "Percentil histórico: no disponible porque este mes presenta "
+                f"{LOW_AMOUNT_TEXT_ES}. {note}"
+            )
         return (
             "Percentil histórico: no disponible porque no hay dato publicado para este banco "
             f"en este mes. {note}"
@@ -1406,16 +1575,30 @@ def format_percentile_summary_es(
     )
 
 
-def format_percentile_missing_months_es(result: HistoricalPercentileResult) -> str | None:
-    if not result.missing_months:
-        return None
-    months = ", ".join(format_month_es(month) for month in result.missing_months)
-    return f"Meses sin dato dentro de la ventana histórica: {months}."
+def format_percentile_missing_months_es(
+    result: HistoricalPercentileResult,
+    *,
+    low_amount_months: Collection[date] = (),
+) -> str | None:
+    missing, hidden = _split_percentile_missing_months(result, low_amount_months)
+    parts: list[str] = []
+    if missing:
+        months = ", ".join(format_month_es(month) for month in missing)
+        parts.append(f"Meses sin dato dentro de la ventana histórica: {months}.")
+    if hidden:
+        months = ", ".join(format_month_es(month) for month in hidden)
+        parts.append(
+            "Meses con monto muy bajo para calcular dentro de la ventana histórica: "
+            f"{months}."
+        )
+    return " ".join(parts) if parts else None
 
 
 def format_percentile_definition_es(
     definition: PercentileDefinition,
     result: HistoricalPercentileResult,
+    *,
+    low_amount_months: Collection[date] = (),
 ) -> str:
     digest = analytics_definition_hash(definition)[:12]
     lines = [
@@ -1429,9 +1612,15 @@ def format_percentile_definition_es(
     if result.metric_observation_ids:
         ids = ", ".join(str(item) for item in result.metric_observation_ids)
         lines.append(f"- **Observaciones usadas:** {ids}")
-    if result.missing_months:
-        missing = ", ".join(format_month_es(month) for month in result.missing_months)
-        lines.append(f"- **Meses sin dato en la ventana:** {missing}")
+    missing, hidden = _split_percentile_missing_months(result, low_amount_months)
+    if missing:
+        missing_text = ", ".join(format_month_es(month) for month in missing)
+        lines.append(f"- **Meses sin dato en la ventana:** {missing_text}")
+    if hidden:
+        hidden_text = ", ".join(format_month_es(month) for month in hidden)
+        lines.append(
+            f"- **Meses con monto muy bajo para calcular en la ventana:** {hidden_text}"
+        )
     if result.excluded_comparability_months:
         excluded_comp = ", ".join(
             format_month_es(month) for month in result.excluded_comparability_months
