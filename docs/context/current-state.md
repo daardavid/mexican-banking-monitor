@@ -25,7 +25,8 @@ not a changelog and does not make the roadmap executable.
   `feat/cnbv-three-period-parser` is MERGED / COMPLETE. PR21 `feat/cnbv-regulatory-slice` is
   MERGED / NOT RUN IN PRODUCTION. PR22 `feat/versioned-metric-engine-schema` is MERGED /
   DEPLOYED. PR23 `feat/metric-loans-to-deposits` is MERGED / NOT RUN IN PRODUCTION. PR24
-  `feat/quality-review-workflow` is IMPLEMENTED / NOT DEPLOYED.
+  `feat/quality-review-workflow` is MERGED / NOT DEPLOYED. PR25
+  `test/revisions-idempotency-point-in-time` is IMPLEMENTED; it needs no deployment.
 
 ## Implemented now
 
@@ -237,6 +238,9 @@ not a changelog and does not make the roadmap executable.
   - Pending facts, stopped ingestion runs, and metric values that cannot be calculated create
     issues. A bank without any input for a month is now reported.
   - `mbm flag-fact`, `mbm list-issues`, and `mbm resolve-issue` complete the review workflow.
+- PR25 `test/revisions-idempotency-point-in-time` completes the Phase 7 scenarios in
+  `tests/test_phase7_scenarios.py` without changing product code. The database CI job now runs the
+  whole suite and fails below 80% coverage.
 - The repository still has no real production facts, production metric calculation, backfill, or public v1
   dataset.
 
@@ -255,7 +259,7 @@ PR19 NO PRODUCTION DEPLOYMENT REQUIRED; PR19 NO DATABASE MIGRATION;
 PR20 MERGED / COMPLETE; PR20 NO DATABASE MIGRATION;
 PR21 MERGED / NOT RUN IN PRODUCTION; PR22 MERGED / DEPLOYED;
 PR23 MERGED / NOT RUN IN PRODUCTION; PR23 NO DATABASE MIGRATION;
-PR24 IMPLEMENTED / NOT DEPLOYED`
+PR24 MERGED / NOT DEPLOYED; PR25 IMPLEMENTED / NO DATABASE MIGRATION`
 
 Architecture ADRs 0003–0007 are accepted and frozen on `main`. They establish separate institution
 and registration identity, temporal/review and supersession semantics, controlled reporting scope,
@@ -537,8 +541,10 @@ parsing contract. This summary does not replace it.
 - `PR22 feat/versioned-metric-engine-schema` — MERGED / DEPLOYED. ONE DATABASE MIGRATION.
 - `PR23 feat/metric-loans-to-deposits` — MERGED / NOT RUN IN PRODUCTION. NO DATABASE
   MIGRATION. GitHub PR #37 merged it at `cdaa52506c841270476e66512f3631c42f40cd4f`.
-- `PR24 feat/quality-review-workflow` — IMPLEMENTED / NOT DEPLOYED. ONE DATABASE MIGRATION. The next
-  schema PR waits until this one is deployed and verified.
+- `PR24 feat/quality-review-workflow` — MERGED / NOT DEPLOYED. ONE DATABASE MIGRATION. GitHub
+  PR #38 merged it at `1671c5cc1e3ad6f4e0401c291c67d61c434baa57`. The next schema PR waits until this
+  one is deployed and verified.
+- `PR25 test/revisions-idempotency-point-in-time` — IMPLEMENTED. NO DATABASE MIGRATION.
 - Regulatory Data Core v1 schema work — STARTED / PR10 AND PR11 DEPLOYED / VERIFIED; PR12 MERGED /
   COMPLETE with production Storage PROVISIONED / VERIFIED; PR13 MERGED / COMPLETE with production
   deployment COMPLETE / VERIFIED; PR14 MERGED / COMPLETE with production deployment COMPLETE /
@@ -573,7 +579,8 @@ parsing contract. This summary does not replace it.
 - PR21 `saldo` gate: discharged by ADR 0012. That the historical series uses the CNBV R12
   `cve_tipo_saldo` catalog remains an approved inference, not a CNBV statement about the series.
 - PR22 and PR23 metric layers must fail closed on unresolved economic-key collisions.
-- PR25 owns point-in-time semantics.
+- PR25 proves past cutoffs for reported facts. Rebuilding canonical observations or metrics at a past
+  cutoff is not implemented.
 - Current production effective/default Storage capacity remains 52,428,800 bytes (50 MiB).
   The observed historical ZIP is 68,899,653 bytes. The difference is 16,470,853 bytes over
   the current limit, so current capacity is insufficient for that observed ZIP. The bucket

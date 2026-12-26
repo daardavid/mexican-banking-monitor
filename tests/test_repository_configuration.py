@@ -116,11 +116,10 @@ def test_migration_validation_pins_cli_and_fails_fast() -> None:
 
     integration_step = named_steps["Run database integration tests"]
     assert "host=127.0.0.1" in integration_step["env"]["MBM_TEST_DATABASE_ADMIN_URL"]
-    assert "tests/test_definitions_publisher.py" in integration_step["run"]
-    assert "tests/test_regulatory_slice.py" in integration_step["run"]
-    assert "tests/test_metric_schema.py" in integration_step["run"]
-    assert "tests/test_metric_engine.py" in integration_step["run"]
-    assert "tests/test_quality_issues.py" in integration_step["run"]
+    # The whole suite runs here: the coverage gate only makes sense with the database tests.
+    assert integration_step["run"].rstrip().endswith(
+        "uv run --no-sync pytest -rs --cov=mx_bank_monitor --cov-fail-under=80"
+    )
     assert integration_step.get("continue-on-error") is not True
 
     cleanup_step = named_steps["Stop local database"]
