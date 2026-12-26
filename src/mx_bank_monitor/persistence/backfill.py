@@ -12,7 +12,9 @@ from psycopg import Connection
 
 from mx_bank_monitor.config.models import SourceDefinition
 from mx_bank_monitor.ingestion.artifacts import ArtifactStore
+from mx_bank_monitor.ingestion.cnbv_historical_series import SourcePeriod
 from mx_bank_monitor.ingestion.cnbv_period_window import (
+    MIN_BACKFILL_PERIOD,
     PeriodSlice,
     PeriodWindow,
     parse_period_window,
@@ -49,6 +51,11 @@ _FATAL_MONTH_ERROR_CODES: Final[frozenset[str]] = frozenset(
         "label_mismatch",
     }
 )
+
+
+def newest_source_period(release: ObservedRelease) -> SourcePeriod:
+    """Return the newest month in an observed package through the backfill parser."""
+    return parse_period_window(release, (MIN_BACKFILL_PERIOD,)).source_period_max
 
 
 @dataclass(frozen=True, slots=True)
