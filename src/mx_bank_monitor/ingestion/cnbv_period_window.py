@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from decimal import Decimal
 from hashlib import sha256
 from itertools import product
 from typing import Final
@@ -96,6 +97,14 @@ def canonical_rows_sha256(rows: Iterable[CanonicalSourceRow]) -> str:
     return sha256(encoded).hexdigest()
 
 
+def canonical_value_text(value: Decimal) -> str:
+    """Write one amount the same way however the source printed it."""
+    text = format(value, "f")
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    return "0" if text in {"-0", ""} else text
+
+
 def _rows_sha256(rows: Sequence[HistoricalSeriesRow]) -> str:
     return canonical_rows_sha256(
         (
@@ -152,6 +161,21 @@ class PeriodSlice:
             raise ValueError("missing must be a sorted tuple of unique combinations")
         if not _slice._is_sha256(self.rows_sha256):
             raise ValueError("rows_sha256 must be a SHA-256 hex digest")
+
+    @property
+    def values_sha256(self) -> str:
+        """Hash the amounts and not their text, to tell a new format from a new value."""
+        return canonical_rows_sha256(
+            (
+                row.sector,
+                row.idconcepto,
+                row.entidad,
+                row.periodo.raw,
+                row.saldo,
+                None if row.valor is None else canonical_value_text(row.valor.value),
+            )
+            for row in self.rows
+        )
 
 
 @dataclass(frozen=True, slots=True)

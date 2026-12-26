@@ -18,6 +18,7 @@ from mx_bank_monitor.ingestion.cnbv_historical_series import SourcePeriod
 from mx_bank_monitor.ingestion.cnbv_period_window import (
     MissingCombination,
     canonical_rows_sha256,
+    canonical_value_text,
     validate_periods,
 )
 from mx_bank_monitor.ingestion.cnbv_three_period_slice import (
@@ -33,14 +34,16 @@ from mx_bank_monitor.persistence.regulatory_slice import (
 
 type DatabaseConnection = psycopg.Connection[tuple[object, ...]]
 type MonthStatus = Literal["ready", "blocked"]
-type HashStatus = Literal["match", "mismatch", "not_available"]
+type HashStatus = Literal["match", "text_differs", "mismatch", "not_available"]
 type WarningCode = Literal["large_change", "ytd_not_restarted"]
 
 _SUPPORTED_SOURCE: Final = "cnbv_portfolio"
 _COMPLETED_STATUSES: Final[frozenset[str]] = frozenset({"succeeded", "no_change"})
+_FINISHED_STATUSES: Final[frozenset[str]] = _COMPLETED_STATUSES | {"failed"}
 _SALDO_BY_SCOPE: Final[dict[str, str]] = {
     scope_code: saldo for saldo, scope_code in SCOPE_BY_SALDO.items()
 }
+_GOOD_HASH_STATES: Final[frozenset[HashStatus]] = frozenset({"match", "text_differs"})
 _HUNDRED: Final = Decimal(100)
 _LARGE_CHANGE_PERCENT: Final = Decimal(25)
 
@@ -75,6 +78,7 @@ class MonthRunSummary:
     row_count: int | None
     rows_sha256: str | None
     error_code: str | None
+    values_sha256: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,6 +105,7 @@ class MonthQualityReport:
     hash_state: HashStatus
     rebuilt_rows_sha256: str | None
     open_issues: tuple[MonthQualityIssue, ...]
+    notes: tuple[str, ...] = ()
 
     @property
     def open_issue_count(self) -> int:
@@ -269,16 +274,49 @@ def _load_month_runs(
         params = _as_json_object(row[3])
         raw_count = params.get("row_count")
         raw_sha = params.get("rows_sha256")
+        raw_values_sha = params.get("values_sha256")
         summary = MonthRunSummary(
             ingestion_run_id=run_id,
             status=_as_str(row[2]),
             row_count=raw_count if type(raw_count) is int else None,
             rows_sha256=raw_sha if isinstance(raw_sha, str) and raw_sha else None,
             error_code=_as_optional_str(row[4]),
+            values_sha256=(
+                raw_values_sha if isinstance(raw_values_sha, str) and raw_values_sha else None
+            ),
         )
         runs_by_period[period].append(summary)
         period_by_run_id[run_id] = period
     return runs_by_period, period_by_run_id
+
+
+def _load_latest_window_status(
+    connection: DatabaseConnection,
+    *,
+    source_id: UUID,
+    period_codes: Sequence[str],
+) -> dict[str, str]:
+    """Return the status of the newest load that covered each month, if there was one."""
+    rows = connection.execute(
+        """
+        select distinct on (month.period)
+            month.period,
+            run.status
+        from unnest(%s::text[]) as month(period)
+        join audit.ingestion_runs as run
+          on run.source_id = %s
+         and run.parameters ->> 'kind' = 'backfill_window'
+         and month.period
+             between run.parameters ->> 'first_period' and run.parameters ->> 'last_period'
+        order by
+            month.period,
+            coalesce(run.completed_at, run.started_at, run.created_at) desc,
+            run.created_at desc,
+            run.ingestion_run_id desc
+        """,
+        (list(period_codes), source_id),
+    ).fetchall()
+    return {_as_str(row[0]): _as_str(row[1]) for row in rows}
 
 
 def _load_observed_facts(
@@ -468,8 +506,13 @@ def _build_month_report(
     observed_facts: Sequence[_ObservedFact],
     publishable_ids: set[int],
     open_issues: tuple[MonthQualityIssue, ...],
+    latest_window_status: str | None,
 ) -> MonthQualityReport:
     latest_run = runs[0] if runs else None
+    latest_finished_run = next(
+        (item for item in runs if item.status in _FINISHED_STATUSES),
+        None,
+    )
     latest_completed_run = next(
         (item for item in runs if item.status in _COMPLETED_STATUSES),
         None,
@@ -481,6 +524,7 @@ def _build_month_report(
     )
 
     rebuilt_sha256: str | None = None
+    rebuilt_values_sha256: str | None = None
     if not missing:
         rebuilt_sha256 = canonical_rows_sha256(
             (
@@ -490,6 +534,17 @@ def _build_month_report(
                 period,
                 fact.saldo,
                 fact.raw_value,
+            )
+            for fact in observed_facts
+        )
+        rebuilt_values_sha256 = canonical_rows_sha256(
+            (
+                THREE_PERIOD_SELECTION.sector,
+                fact.idconcepto,
+                fact.entidad,
+                period,
+                fact.saldo,
+                canonical_value_text(fact.parsed_value),
             )
             for fact in observed_facts
         )
@@ -503,22 +558,34 @@ def _build_month_report(
         hash_state = "not_available"
     elif rebuilt_sha256 == latest_completed_run.rows_sha256:
         hash_state = "match"
+    elif rebuilt_values_sha256 == latest_completed_run.values_sha256:
+        hash_state = "text_differs"
     else:
         hash_state = "mismatch"
 
     reasons: list[str] = []
     if latest_completed_run is None:
         reasons.append("no_completed_run")
-    if latest_run is not None and latest_run.status == "failed":
+    if latest_finished_run is not None and latest_finished_run.status == "failed":
         reasons.append("latest_run_failed")
+    if latest_window_status == "failed":
+        reasons.append("latest_load_failed")
     if missing:
         reasons.append("missing_values")
     if pending_count > 0:
         reasons.append("pending_review")
-    if latest_completed_run is not None and not missing and hash_state != "match":
+    if latest_completed_run is not None and not missing and hash_state not in _GOOD_HASH_STATES:
         reasons.append("hash_mismatch")
     if open_issues:
         reasons.append("open_issues")
+
+    notes: list[str] = []
+    if (latest_run is not None and latest_run.status not in _FINISHED_STATUSES) or (
+        latest_window_status is not None and latest_window_status not in _FINISHED_STATUSES
+    ):
+        notes.append("unfinished_run")
+    if hash_state == "text_differs":
+        notes.append("text_differs")
 
     sorted_reasons = tuple(sorted(reasons))
     status: MonthStatus = "ready" if not sorted_reasons else "blocked"
@@ -536,6 +603,7 @@ def _build_month_report(
         hash_state=hash_state,
         rebuilt_rows_sha256=rebuilt_sha256,
         open_issues=open_issues,
+        notes=tuple(notes),
     )
 
 
@@ -663,6 +731,11 @@ def build_backfill_report(
                 source_id=source_id,
                 period_codes=period_codes,
             )
+            window_status_by_period = _load_latest_window_status(
+                connection,
+                source_id=source_id,
+                period_codes=period_codes,
+            )
             facts_by_period = _load_observed_facts(
                 connection,
                 source_id=source_id,
@@ -694,6 +767,7 @@ def build_backfill_report(
             observed_facts=facts_by_period[code],
             publishable_ids=publishable_by_period[code],
             open_issues=issues_by_period[code],
+            latest_window_status=window_status_by_period.get(code),
         )
         for code in period_codes
     )
@@ -734,15 +808,16 @@ def render_backfill_report_markdown(report: BackfillQualityReport) -> str:
         f"Ready to extend: {'yes' if report.ready else 'no'}",
         "",
         "| Month | Status | Values | Publishable | Pending | Open issues | Hash "
-        "| rows_sha256 | Reasons |",
-        "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+        "| rows_sha256 | Reasons | Notes |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for item in report.periods:
         reasons = ", ".join(item.reasons) if item.reasons else "-"
+        notes = ", ".join(item.notes) if item.notes else "-"
         lines.append(
             f"| {item.period} | {item.status} | {item.observed_count}/{item.expected_count} "
             f"| {item.publishable_count} | {item.pending_count} | {item.open_issue_count} "
-            f"| {item.hash_state} | {_display_hash_prefix(item)} | {reasons} |"
+            f"| {item.hash_state} | {_display_hash_prefix(item)} | {reasons} | {notes} |"
         )
 
     missing_rows = [

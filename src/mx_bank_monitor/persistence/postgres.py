@@ -53,11 +53,17 @@ class PostgresRepository:
 
     @contextmanager
     def connection(self) -> Iterator[Connection[tuple[object, ...]]]:
+        # Parsing the CNBV file leaves the connection silent for minutes, and hosted networks drop
+        # silent connections.
         try:
             with psycopg.connect(
                 self._database_url.get_secret_value(),
                 connect_timeout=CONNECT_TIMEOUT_SECONDS,
                 prepare_threshold=None,
+                keepalives=1,
+                keepalives_idle=30,
+                keepalives_interval=10,
+                keepalives_count=5,
             ) as connection:
                 yield connection
         except psycopg.Error:

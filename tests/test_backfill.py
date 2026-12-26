@@ -12,6 +12,7 @@ from functools import cache
 from itertools import product
 from pathlib import Path
 from typing import Any
+from unittest.mock import ANY
 from uuid import UUID, uuid4
 
 import psycopg
@@ -251,6 +252,7 @@ def test_full_backfill_creates_audited_window_and_monthly_runs(
                     "period": item.period,
                     "row_count": 24,
                     "rows_sha256": item.rows_sha256,
+                    "values_sha256": ANY,
                 },
                 0,
                 3,
@@ -1179,6 +1181,40 @@ def test_window_after_the_source_ends_is_an_operator_error(
     assert _scalar(migrated_database_url, "select count(*) from audit.quality_issues") == 0
 
 
+def test_closed_months_only_refuses_the_newest_month_before_any_month_is_written(
+    migrated_database_url: str, tmp_path: Path
+) -> None:
+    _publish_definitions(migrated_database_url)
+    _, source = _bundle_and_source()
+
+    def load(later_period: str | None) -> BackfillReport:
+        csv = _synthetic_historical_csv(FOUR_PERIODS, later_period=later_period)
+        with psycopg.connect(migrated_database_url) as connection:
+            return run_backfill(
+                connection,
+                _build_outcome(source, historical_csv=csv),
+                LocalArtifactStore(tmp_path),
+                source=source,
+                git_sha=GIT_SHA,
+                periods=FOUR_PERIODS,
+                closed_months_only=True,
+            )
+
+    with pytest.raises(RegulatorySliceError) as raised:
+        load(None)
+    assert raised.value.code == "window_beyond_source"
+    assert "newest month" in str(raised.value)
+    assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 0
+    assert (
+        _scalar(
+            migrated_database_url,
+            "select count(*) from audit.ingestion_runs "
+            "where parameters ->> 'kind' = 'backfill_period'",
+        )
+        == 0
+    )
+
+
 def test_quarantine_that_cannot_be_recorded_stops_the_load(
     migrated_database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1281,6 +1317,7 @@ def test_cli_backfill_validates_before_network_or_database(
     [
         ([], True, False, 0),
         (["--no-resume"], False, False, 0),
+        (["--closed-months-only"], True, False, 0),
         ([], True, True, 1),
     ],
 )
@@ -1322,10 +1359,12 @@ def test_cli_backfill_output_and_exit_codes(
         git_sha: str,
         periods: Sequence[str],
         resume: bool,
+        closed_months_only: bool,
         on_period: Callable[[BackfillPeriodReport], None],
     ) -> BackfillReport:
         captured["periods"] = tuple(periods)
         captured["resume"] = resume
+        captured["closed_months_only"] = closed_months_only
         captured["git_sha"] = git_sha
         captured["source"] = source
         second = (
@@ -1404,6 +1443,7 @@ def test_cli_backfill_output_and_exit_codes(
     assert result.exit_code == expected_exit
     assert captured["periods"] == ("202604", "202605")
     assert captured["resume"] is expected_resume
+    assert captured["closed_months_only"] is ("--closed-months-only" in extra_args)
     lines = [line for line in result.output.splitlines() if line.strip()]
     assert len(lines) == 3
     assert lines[0].startswith("period 202604 succeeded:")

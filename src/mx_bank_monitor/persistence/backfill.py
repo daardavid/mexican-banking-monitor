@@ -137,6 +137,7 @@ def _run_window(
     period_codes: tuple[str, ...],
     parser_key: str,
     parser_version: str,
+    closed_months_only: bool,
 ) -> tuple[
     regulatory_slice._RunContext,
     regulatory_slice._EvidenceContext,
@@ -219,6 +220,12 @@ def _run_window(
                 "window_beyond_source",
                 f"The window ends in {last.raw}, but the source ends in {source_end.raw}.",
             )
+        if closed_months_only and last == source_end:
+            raise RegulatorySliceError(
+                "window_beyond_source",
+                f"The window ends in {last.raw}, the newest month of the source. "
+                "Wait until the source holds a later month.",
+            )
         _finalize_window_run(connection, window_run.ingestion_run_id, evidence.change)
         run_finalized = True
         return window_run, evidence, release, window
@@ -293,6 +300,16 @@ def _find_checkpoint(
               and run.parameters ->> 'period' = %s
               and run.parameters ->> 'rows_sha256' = %s
               and obs.source_artifact_id = %s
+              and not exists (
+                  select 1
+                  from audit.ingestion_runs as failed
+                  where failed.source_id = run.source_id
+                    and failed.trigger_kind = run.trigger_kind
+                    and failed.status = 'failed'
+                    and failed.parameters ->> 'kind' = 'backfill_period'
+                    and failed.parameters ->> 'period' = run.parameters ->> 'period'
+                    and failed.completed_at > run.completed_at
+              )
             order by run.completed_at desc, run.created_at desc
             limit 1
             """,
@@ -450,6 +467,7 @@ def _start_period_run(
             "period": period,
             "row_count": len(period_slice.rows),
             "rows_sha256": period_slice.rows_sha256,
+            "values_sha256": period_slice.values_sha256,
         }
         return regulatory_slice._start_run(
             connection,
@@ -647,9 +665,13 @@ def run_backfill(
     git_sha: str,
     periods: Sequence[str],
     resume: bool = True,
+    closed_months_only: bool = False,
     on_period: Callable[[BackfillPeriodReport], None] | None = None,
 ) -> BackfillReport:
     """Run one audited window parse followed by one resumable run per month.
+
+    ``closed_months_only`` refuses, before any month is written, a window that includes the newest
+    month of the source: its facts would stay pending until a person reviews each one.
 
     ``on_period`` receives each finished month, so its result is known even if a later month
     stops the load.
@@ -667,6 +689,7 @@ def run_backfill(
         period_codes=period_codes,
         parser_key=PARSER_KEY,
         parser_version=PARSER_VERSION,
+        closed_months_only=closed_months_only,
     )
 
     reports: list[BackfillPeriodReport] = []

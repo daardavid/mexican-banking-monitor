@@ -13,7 +13,11 @@
 | 2022-01 to 2026-10 (probe) | 58 | 1,392 | 0 | 24 |
 
 The probe skipped the 13 pilot months and added the other 45. The 24 pending facts are October 2026, the
-newest month, which waits for a later one (ADR 0012).
+newest month, which the policy does not accept on its own (ADR 0012). A later file does not release them:
+each one needs a person, so the production load refuses the newest month.
+
+Two earlier attempts failed before any month was read: CNBV had changed its certificate chain and the row
+layout of the file. ADR 0010 and ADR 0011 record both changes. No attempt left a fact behind.
 
 ## Reconciliation with the CNBV bulletin
 
@@ -31,8 +35,8 @@ Equal means a difference below 0.001 million pesos. The four differences are Ban
 December 2024. CNBV restated both: the bulletins of December 2023 and December 2025 print the prior-year
 values that the historical file holds.
 
-`saldo` 130 differs from the bulletin for Banregio, which consolidates Start Banregio. This agrees with
-the meaning of `130` and `133` in ADR 0012.
+`saldo` 130 differs from the bulletin mainly for Banregio, which consolidates Start Banregio, and slightly
+for BBVA México in December 2022. This agrees with the meaning of `130` and `133` in ADR 0012.
 
 ## Limits
 

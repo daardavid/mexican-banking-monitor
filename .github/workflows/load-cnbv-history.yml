@@ -15,7 +15,8 @@ on:
 permissions:
   contents: read
 
-# Shared with the migrations, so a load never runs while the schema changes.
+# Shared with the migrations, so a load never runs while the schema changes. GitHub keeps only one
+# waiting run per group: do not start a load while a migration waits, or GitHub cancels it.
 concurrency:
   group: production-database-migrations
   cancel-in-progress: false
@@ -50,6 +51,16 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Check the months before anything is written
+        shell: bash
+        run: |
+          month='^20[0-9]{2}-(0[1-9]|1[0-2])$'
+          if [[ ! "$FROM_MONTH" =~ $month || ! "$TO_MONTH" =~ $month \
+            || "$FROM_MONTH" < "2022-01" || "$FROM_MONTH" > "$TO_MONTH" ]]; then
+            echo "Give two months as YYYY-MM, in order, from 2022-01 on." >&2
+            exit 1
+          fi
+
       - name: Install uv
         uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
         with:
@@ -66,6 +77,7 @@ jobs:
         run: uv run --no-sync mbm publish-definitions
 
       - name: Load the months
+        id: load
         env:
           MBM_DATABASE_URL: ${{ secrets.MBM_DATABASE_URL }}
           MBM_SUPABASE_URL: ${{ secrets.MBM_SUPABASE_URL }}
@@ -73,8 +85,11 @@ jobs:
         run: >-
           uv run --no-sync mbm backfill --source cnbv_portfolio
           --from "$FROM_MONTH" --to "$TO_MONTH" --store supabase
+          --closed-months-only
 
+      # Also runs after a failed load, when the report is needed most. The later steps do not.
       - name: Require a clean quality report
+        if: ${{ !cancelled() && steps.load.outcome != 'skipped' }}
         shell: bash
         env:
           MBM_DATABASE_URL: ${{ secrets.MBM_DATABASE_URL }}

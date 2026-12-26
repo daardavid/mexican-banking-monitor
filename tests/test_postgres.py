@@ -97,6 +97,10 @@ def test_connection_uses_timeout_and_disables_prepared_statements(
             {
                 "connect_timeout": CONNECT_TIMEOUT_SECONDS,
                 "prepare_threshold": None,
+                "keepalives": 1,
+                "keepalives_idle": 30,
+                "keepalives_interval": 10,
+                "keepalives_count": 5,
             },
         )
     ]

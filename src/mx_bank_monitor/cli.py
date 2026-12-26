@@ -251,6 +251,13 @@ def backfill_command(
             help="Skip months that already have a matching completed checkpoint.",
         ),
     ] = True,
+    closed_months_only: Annotated[
+        bool,
+        typer.Option(
+            "--closed-months-only",
+            help="Refuse a window that includes the newest month of the source.",
+        ),
+    ] = False,
     config_dir: Path = Path("config"),
 ) -> None:
     """Observe the CNBV package once and backfill one audited run per month."""
@@ -275,6 +282,7 @@ def backfill_command(
                 git_sha=git_sha,
                 periods=periods,
                 resume=resume,
+                closed_months_only=closed_months_only,
                 on_period=_print_backfill_period,
             )
     except (DatabasePreflightError, RegulatorySliceError) as error:

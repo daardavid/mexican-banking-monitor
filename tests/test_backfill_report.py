@@ -8,7 +8,7 @@ from datetime import timedelta
 from decimal import Decimal
 from itertools import product
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import psycopg
 import pytest
@@ -34,6 +34,7 @@ from mx_bank_monitor import cli
 from mx_bank_monitor.ingestion.artifacts import LocalArtifactStore
 from mx_bank_monitor.ingestion.cnbv_period_window import (
     canonical_rows_sha256,
+    canonical_value_text,
     parse_period_window,
     period_window,
 )
@@ -41,6 +42,7 @@ from mx_bank_monitor.ingestion.cnbv_three_period_slice import (
     REQUIRED_SALDO_CODES,
     THREE_PERIOD_SELECTION,
 )
+from mx_bank_monitor.persistence import backfill_report
 from mx_bank_monitor.persistence.backfill import run_backfill
 from mx_bank_monitor.persistence.backfill_report import (
     EXPECTED_COMBINATIONS,
@@ -344,6 +346,128 @@ def test_month_that_failed_after_earlier_completed_run_blocks_with_latest_run_fa
     assert failed_month.reasons == ("latest_run_failed",)
 
 
+def _report(database_url: str) -> BackfillQualityReport:
+    with psycopg.connect(database_url) as connection:
+        return build_backfill_report(
+            connection, source_code="cnbv_portfolio", periods=FOUR_PERIODS
+        )
+
+
+def test_same_amount_in_another_text_is_a_note_and_not_a_block(
+    migrated_database_url: str, tmp_path: Path
+) -> None:
+    _publish_definitions(migrated_database_url)
+    key = ("202605", "040012", "40100185", "130")
+    for days, text in enumerate(("0.01", "1e-02")):
+        csv = _synthetic_historical_csv(FOUR_PERIODS, overrides={key: text})
+        _run_window_backfill(migrated_database_url, tmp_path, csv, FOUR_PERIODS, days=days)
+
+    report = _report(migrated_database_url)
+    assert report.ready is True
+    assert [item.hash_state for item in report.periods] == [
+        "match",
+        "match",
+        "text_differs",
+        "match",
+    ]
+    assert [item.notes for item in report.periods] == [(), (), ("text_differs",), ()]
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("0.01", "0.01"),
+        ("1e-02", "0.01"),
+        ("-0.00000", "0"),
+        ("1200.50000", "1200.5"),
+        ("1200", "1200"),
+        ("1.2E+3", "1200"),
+        ("12345678901234567890123456789012.10", "12345678901234567890123456789012.1"),
+    ],
+)
+def test_canonical_value_text_is_exact(raw: str, expected: str) -> None:
+    assert canonical_value_text(Decimal(raw)) == expected
+
+
+def _insert_later_run(database_url: str, parameters: str, status: str) -> None:
+    """Copy the newest run of the same kind as a later one that ended in another way."""
+    error = ("source_row_invalid", "Synthetic failure.") if status == "failed" else (None, None)
+    with psycopg.connect(database_url) as connection:
+        row = connection.execute(
+            """
+            insert into audit.ingestion_runs (
+                source_id, source_definition_version, trigger_kind, status,
+                parser_implementation_key, parser_implementation_version,
+                identity_definition_hash, git_sha, parameters
+            )
+            select source_id, source_definition_version, trigger_kind, 'pending',
+                parser_implementation_key, parser_implementation_version,
+                identity_definition_hash, git_sha, parameters
+            from audit.ingestion_runs
+            where parameters @> %s::jsonb
+            order by created_at desc
+            limit 1
+            returning ingestion_run_id
+            """,
+            (parameters,),
+        ).fetchone()
+        assert row is not None
+        connection.execute(
+            "update audit.ingestion_runs set status = 'running' where ingestion_run_id = %s",
+            (row[0],),
+        )
+        if status != "running":
+            connection.execute(
+                """
+                update audit.ingestion_runs
+                set status = %s, error_code = %s, error_summary = %s
+                where ingestion_run_id = %s
+                """,
+                (status, *error, row[0]),
+            )
+
+
+def test_later_failed_load_blocks_every_month_it_covered(
+    migrated_database_url: str, tmp_path: Path
+) -> None:
+    _publish_definitions(migrated_database_url)
+    csv = _synthetic_historical_csv(FOUR_PERIODS)
+    _run_window_backfill(migrated_database_url, tmp_path, csv, FOUR_PERIODS)
+    _insert_later_run(migrated_database_url, '{"kind": "backfill_window"}', "failed")
+
+    report = _report(migrated_database_url)
+    assert {item.reasons for item in report.periods} == {("latest_load_failed",)}
+
+    _run_window_backfill(migrated_database_url, tmp_path, csv, FOUR_PERIODS, days=1)
+    assert _report(migrated_database_url).ready is True
+
+
+def test_unfinished_run_is_noted_and_does_not_hide_a_failure(
+    migrated_database_url: str, tmp_path: Path
+) -> None:
+    _publish_definitions(migrated_database_url)
+    csv = _synthetic_historical_csv(FOUR_PERIODS)
+    _run_window_backfill(migrated_database_url, tmp_path, csv, FOUR_PERIODS)
+    may = '{"kind": "backfill_period", "period": "202605"}'
+    _insert_later_run(migrated_database_url, may, "running")
+
+    report = _report(migrated_database_url)
+    assert report.ready is True
+    assert [item.notes for item in report.periods] == [(), (), ("unfinished_run",), ()]
+
+    _insert_later_run(migrated_database_url, may, "failed")
+    _insert_later_run(migrated_database_url, may, "running")
+    month = _report(migrated_database_url).periods[2]
+    assert month.notes == ("unfinished_run",)
+    assert month.reasons == ("latest_run_failed",)
+
+    # An ordinary load must not skip the failed month because of its older checkpoint.
+    _run_window_backfill(migrated_database_url, tmp_path, csv, FOUR_PERIODS, days=1)
+    repaired = _report(migrated_database_url)
+    assert repaired.ready is True
+    assert [item.notes for item in repaired.periods] == [()] * 4
+
+
 def test_hash_mismatch_detected_after_accepted_manual_revision(
     migrated_database_url: str,
     tmp_path: Path,
@@ -615,10 +739,26 @@ def test_cross_month_warnings_and_exact_boundaries_never_block(
 def test_report_writes_nothing_works_read_only_and_requires_idle_connection(
     migrated_database_url: str,
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _publish_definitions(migrated_database_url)
     csv = _synthetic_historical_csv(FOUR_PERIODS)
     _run_window_backfill(migrated_database_url, tmp_path, csv, FOUR_PERIODS)
+    settings: list[object] = []
+    load_source_id = backfill_report._load_source_id
+
+    def spy(connection: psycopg.Connection[tuple[object, ...]], source_code: str) -> UUID:
+        settings.append(
+            connection.execute(
+                "select current_setting('transaction_read_only'), "
+                "current_setting('transaction_isolation'), current_user"
+            ).fetchone()
+        )
+        return load_source_id(connection, source_code)
+
+    monkeypatch.setattr(backfill_report, "_load_source_id", spy)
+    assert _report(migrated_database_url).ready is True
+    assert settings == [("on", "repeatable read", "service_role")]
     before = _table_counts(migrated_database_url, AUDIT_AND_REPORTED_TABLES)
 
     with psycopg.connect(migrated_database_url) as ro_connection:
@@ -767,8 +907,8 @@ def test_cli_backfill_report_ready_output_and_exit_zero(
     assert captured == {"source_code": "cnbv_portfolio", "periods": ("202604", "202605")}
     assert "# Backfill quality report: cnbv_portfolio (2026-04 to 2026-05)" in result.output
     assert "Ready to extend: yes" in result.output
-    assert "| 202604 | ready | 24/24 | 24 | 0 | 0 | match | a1b2c3d4e5f6 | - |" in result.output
-    assert "| 202605 | ready | 24/24 | 24 | 0 | 0 | match | 1234567890ab | - |" in result.output
+    assert "| 202604 | ready | 24/24 | 24 | 0 | 0 | match | a1b2c3d4e5f6 | - | - |" in result.output
+    assert "| 202605 | ready | 24/24 | 24 | 0 | 0 | match | 1234567890ab | - | - |" in result.output
     assert "## Missing values" not in result.output
     assert "## Warnings" in result.output
     assert (

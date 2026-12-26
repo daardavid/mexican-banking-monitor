@@ -579,6 +579,7 @@ def test_history_load_is_manual_main_only_and_checks_quality_before_metrics() ->
     commands = [step["run"] for step in steps if "run" in step]
     assert [re.findall(r"mbm ([a-z-]+)", command) for command in commands] == [
         [],
+        [],
         ["publish-definitions"],
         ["backfill"],
         ["backfill-report"],
@@ -588,6 +589,27 @@ def test_history_load_is_manual_main_only_and_checks_quality_before_metrics() ->
     # `shell: bash` turns on pipefail, so a report that is not ready stops the job.
     report = next(step for step in steps if "backfill-report" in step.get("run", ""))
     assert report["shell"] == "bash"
+    # The report also runs after a failed load. No other step may outlive a failure.
+    assert [step["name"] for step in steps if "if" in step] == [report["name"]]
+    assert report["if"] == "${{ !cancelled() && steps.load.outcome != 'skipped' }}"
+    window = '--source cnbv_portfolio --from "$FROM_MONTH" --to "$TO_MONTH"'
+    load_step = next(step for step in steps if step.get("id") == "load")
+    assert load_step["run"].split() == (
+        f"uv run --no-sync mbm backfill {window} --store supabase --closed-months-only".split()
+    )
+    assert report["run"].replace("\\\n", " ").split() == (
+        f'uv run --no-sync mbm backfill-report {window} | tee -a "$GITHUB_STEP_SUMMARY"'.split()
+    )
+    assert load["timeout-minutes"] >= 30
+    assert "secrets." not in str(load["env"])
+    database = {"MBM_DATABASE_URL"}
+    assert [set(step.get("env", {})) for step in steps if "mbm " in step.get("run", "")] == [
+        database,
+        database | {"MBM_SUPABASE_URL", "MBM_SUPABASE_SECRET_KEY"},
+        database,
+        database,
+        database,
+    ]
     assert all("${{" not in command for command in commands)
     assert "continue-on-error" not in text
     assert "|| true" not in text
