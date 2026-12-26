@@ -323,6 +323,8 @@ not a changelog and does not make the roadmap executable.
   (`docs/operations/monthly-update.md`). It has no schedule: the owner has not activated a monthly update.
 - `feat/bank-capital-reader` reads the monthly ICAP table of the banks from CNBV PDFs and bulletins and checks one
   against the other (`docs/qa/cnbv-bank-capital.md`). Nothing is stored or published.
+- `feat/sofipo-readers` reads the SOFIPO history and the monthly NICAP from CNBV files and checks every company and
+  month (`docs/qa/cnbv-sofipo.md`). Nothing is stored or published.
 - Production has real facts, calculated metrics, and the public v1 dataset. See "Production data".
 
 ## Architecture status

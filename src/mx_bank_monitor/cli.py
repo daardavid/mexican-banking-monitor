@@ -4,6 +4,7 @@ import csv
 import io
 import platform
 import re
+from collections import Counter
 from datetime import UTC, date, datetime, timedelta
 from enum import StrEnum
 from hashlib import sha256
@@ -44,6 +45,16 @@ from mx_bank_monitor.ingestion.cnbv_capital import (
 )
 from mx_bank_monitor.ingestion.cnbv_period_window import period_window
 from mx_bank_monitor.ingestion.cnbv_portfolio import CnbvPortfolioAdapter, cnbv_ssl_context
+from mx_bank_monitor.ingestion.cnbv_sofipo import (
+    SofipoSourceError,
+    comparable_company_name,
+    iter_capital_rows,
+    iter_series_rows,
+    parse_sofipo_capital,
+    parse_sofipo_series,
+    write_capital_csv,
+    write_series_csv,
+)
 from mx_bank_monitor.ingestion.discovery import DiscoveryError
 from mx_bank_monitor.ingestion.http import HttpArtifactClient
 from mx_bank_monitor.persistence.backfill import (
@@ -826,6 +837,119 @@ def read_banxico_command(
     typer.echo(
         f"banxico csv written: rows={row_count} inflation_rows={inflation_count} output={output}"
     )
+
+
+@app.command("read-cnbv-sofipo")
+def read_cnbv_sofipo(
+    files: Annotated[Path, typer.Option("--files", help="Directory with the source files.")],
+    output_dir: Annotated[
+        Path, typer.Option("--output-dir", help="Directory for the two CSV outputs.")
+    ],
+    force: Annotated[
+        bool, typer.Option("--force", help="Overwrite existing CSV outputs.")
+    ] = False,
+) -> None:
+    """Read official CNBV SOFIPO files and write only verified values."""
+    if not files.is_dir():
+        typer.echo(f"file error: source directory not found: {files}", err=True)
+        raise typer.Exit(code=1)
+    workbook = files / "SH_Sofipos.xlsm"
+    pdf_paths = sorted(files.glob("ICAP_SOFIPOS_*.pdf"), key=lambda path: path.name)
+    if not workbook.is_file() and not pdf_paths:
+        typer.echo(f"file error: no SOFIPO source file in {files}", err=True)
+        raise typer.Exit(code=1)
+    series_path = output_dir / "sofipo_series.csv"
+    capital_path = output_dir / "sofipo_capital.csv"
+    if not force and (series_path.exists() or capital_path.exists()):
+        typer.echo(
+            f"file error: output already exists in {output_dir}; use --force to overwrite",
+            err=True,
+        )
+        raise typer.Exit(code=1)
+    try:
+        output_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as error:
+        typer.echo(f"file error: output directory unavailable: {error}", err=True)
+        raise typer.Exit(code=1) from None
+
+    exit_code = 0
+    series_rows: list[dict[str, object]] = []
+    capital_rows: list[dict[str, object]] = []
+    if not workbook.is_file():
+        typer.echo(f"series {workbook.name}: not found, so no history was read", err=True)
+    else:
+        try:
+            content = workbook.read_bytes()
+            digest = sha256(content).hexdigest()
+            series = parse_sofipo_series(content, workbook.name)
+        except (OSError, SofipoSourceError) as error:
+            code = getattr(error, "code", "file_read_error")
+            typer.echo(f"series {workbook.name}: error {code}: {error}", err=True)
+            exit_code = 1
+        else:
+            series_rows.extend(
+                iter_series_rows(series, source_file=workbook.name, source_sha256=digest)
+            )
+            good_months = {(item.period, item.company_code) for item in series.values}
+            failed_months = {
+                (item.period, item.company_code)
+                for item in series.failed_checks
+                if item.code
+                in ("accounting_identity_failed", "accounting_identity_incomplete")
+            }
+            typer.echo(
+                f"series {workbook.name}: values={len(series.values)} "
+                f"verified_company_months={len(good_months)} "
+                f"failed_company_months={len(failed_months)} "
+                f"failed_checks={len(series.failed_checks)}"
+            )
+            for failure in series.failed_checks:
+                typer.echo(
+                    f"  failed check: {failure.period} {failure.company_code} "
+                    f"{failure.code} {failure.reason}"
+                )
+    names: dict[str, str] = {}
+    for path in pdf_paths:
+        try:
+            content = path.read_bytes()
+            digest = sha256(content).hexdigest()
+            capital = parse_sofipo_capital(content, path.name)
+        except (OSError, SofipoSourceError) as error:
+            code = getattr(error, "code", "file_read_error")
+            typer.echo(f"capital {path.name}: error {code}: {error}", err=True)
+            exit_code = 1
+            continue
+        capital_rows.extend(
+            iter_capital_rows(capital, source_file=path.name, source_sha256=digest)
+        )
+        counts = Counter(row.status for row in capital.rows)
+        total = capital.total_check
+        extras = ""
+        if total.net_capital_difference is not None and total.net_capital_difference != 0:
+            extras += f" total_net_diff={total.net_capital_difference}"
+        if total.requirement_difference is not None and total.requirement_difference != 0:
+            extras += f" total_req_diff={total.requirement_difference}"
+        typer.echo(
+            f"capital {path.name} {capital.period}: verified={counts['verified']} "
+            f"not_available={counts['not_available']} "
+            f"not_verified={counts['not_verified']}{extras}"
+        )
+        # A crossed code would show here as a name that changes; most changes are real renames.
+        for row in capital.rows:
+            if not row.code:
+                continue
+            before = names.get(row.code, row.printed_name)
+            names[row.code] = row.printed_name
+            if comparable_company_name(before) != comparable_company_name(row.printed_name):
+                typer.echo(f"  new name for {row.code}: {before} -> {row.printed_name}")
+    try:
+        write_series_csv(series_path, series_rows)
+        write_capital_csv(capital_path, capital_rows)
+    except OSError as error:
+        typer.echo(f"file error: could not write outputs: {error}", err=True)
+        raise typer.Exit(code=1) from None
+    if exit_code:
+        raise typer.Exit(code=1)
 
 
 if __name__ == "__main__":
