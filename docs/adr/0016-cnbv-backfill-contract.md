@@ -1,0 +1,74 @@
+# ADR 0016: CNBV backfill contract
+
+- Status: Accepted
+- Date: 2026-12-26
+
+## Context
+
+The roadmap loads history month by month after the first slice: a 13-month pilot, then 2025–2026,
+then 2024, 2023, and 2022. A long load can stop halfway, and one bad month must not block the rest.
+The CNBV historical file already contains every month, so a backfill is one download and many small
+writes. This ADR fixes how the load is divided, resumed, and quarantined. ADR 0011 still governs
+parsing, and ADR 0012 still governs meaning, revisions, and review.
+
+## Decision
+
+### One window, one run per month
+
+`mbm backfill --from YYYY-MM --to YYYY-MM` observes and parses the CNBV package once. A window run
+stores the files and catalogs the release. Every month then has its own ingestion run, and its facts,
+decisions, and final status commit in one transaction.
+
+The completed run of a month is its checkpoint. No other table keeps progress, so the checkpoint and
+the facts cannot disagree. The run parameters keep the month, the number of source rows, and the
+SHA-256 of those rows.
+
+### Resume
+
+`--resume`, the default, skips a month only when a completed run exists with the same source file,
+source definition, parser, identity definitions, and row hash. Anything else is processed again.
+`--no-resume` processes every month. Both are safe: an equal value never creates a second fact.
+
+A month run that follows a failed run of the same month points to it as its restart.
+
+### Quarantine
+
+A month is complete when every target bank and concept has a value under both `saldo` codes. A month
+with an absent or blank value creates no fact. Its run fails, and a `BLOCKER` issue lists what is
+missing. The gap stays explicit; no value is estimated or carried forward. A month that fails for its
+own data is quarantined in the same way, and the load continues.
+
+An error that is not about one month stops the load: the database, changed definitions, a newer
+source snapshot, or an unknown concept, scope, or label. Committed months stay.
+
+### Acceptance
+
+Each month is a slice under ADR 0012, so the policy `cnbv_slice_clean_root` version `1` applies with
+that month as its newest target month. Its new facts are accepted only if the source already holds a
+later month. Revised values stay pending for a person.
+
+### Limits
+
+The first allowed month is January 2022. A stored fact is not a comparable one: canonical mappings
+are valid from `2026-01-01`, so earlier facts produce no metric until a mapping for their period is
+reviewed.
+
+## Invariants
+
+- One month commits completely or not at all.
+- A resumed load ends with the same facts as an uninterrupted one.
+- A month without complete data has no facts from that run and a visible reason.
+
+## Consequences
+
+Each load leaves one run per processed month in the audit history. A new source file makes every
+month eligible again, which costs a comparison but adds only the values that changed.
+
+A `BLOCKER` issue from a quarantined month stays open until a person resolves it, even after a later
+run completes the month.
+
+## Rejected alternatives
+
+- A checkpoint table: it repeats what the run history already says.
+- One transaction for the whole window: one bad month would discard all of them.
+- Storing the available banks of an incomplete month: the gap would be easy to miss.

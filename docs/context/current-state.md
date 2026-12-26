@@ -28,7 +28,8 @@ not a changelog and does not make the roadmap executable.
   `feat/quality-review-workflow` is MERGED / DEPLOYED. PR25
   `test/revisions-idempotency-point-in-time` is MERGED / COMPLETE. PR26
   `feat/serving-query-layer` is MERGED / DEPLOYED. PR27
-  `feat/dashboard-first-regulatory-slice` is IMPLEMENTED; it needs no deployment.
+  `feat/dashboard-first-regulatory-slice` is MERGED / COMPLETE. PR28
+  `feat/cnbv-backfill-runner` is IMPLEMENTED; it needs no deployment.
 
 ## Implemented now
 
@@ -254,7 +255,10 @@ not a changelog and does not make the roadmap executable.
 - PR27 `feat/dashboard-first-regulatory-slice` reads that table through the Supabase REST API with the
   publishable key only; it refuses secret keys. It shows one month by bank, one bank over time, the
   missing banks, and the scope, comparability, methodology, and source file of each value.
-- The repository still has no real production facts, production metric calculation, backfill, or public v1
+- PR28 `feat/cnbv-backfill-runner` implements ADR 0016: `mbm backfill` reads the CNBV package once
+  and commits each month in its own audited run, resumes finished months, and quarantines incomplete
+  ones. It has not run against real data.
+- The repository still has no real production facts, production metric calculation, or public v1
   dataset.
 
 ## Architecture status
@@ -273,7 +277,8 @@ PR20 MERGED / COMPLETE; PR20 NO DATABASE MIGRATION;
 PR21 MERGED / NOT RUN IN PRODUCTION; PR22 MERGED / DEPLOYED;
 PR23 MERGED / NOT RUN IN PRODUCTION; PR23 NO DATABASE MIGRATION;
 PR24 MERGED / DEPLOYED; PR25 MERGED / NO DATABASE MIGRATION;
-PR26 MERGED / DEPLOYED; PR27 IMPLEMENTED / NO DATABASE MIGRATION`
+PR26 MERGED / DEPLOYED; PR27 MERGED / NO DATABASE MIGRATION;
+PR28 IMPLEMENTED / NO DATABASE MIGRATION`
 
 Architecture ADRs 0003–0007 are accepted and frozen on `main`. They establish separate institution
 and registration identity, temporal/review and supersession semantics, controlled reporting scope,
@@ -564,7 +569,9 @@ parsing contract. This summary does not replace it.
 - `PR26 feat/serving-query-layer` — MERGED / DEPLOYED. ONE DATABASE MIGRATION. GitHub PR #40
   merged it at `6da62481b623b516dfc695f9422a48f26970cef8`; deployment run `51874223412` verified an
   aligned history and a no-op dry-run.
-- `PR27 feat/dashboard-first-regulatory-slice` — IMPLEMENTED. NO DATABASE MIGRATION.
+- `PR27 feat/dashboard-first-regulatory-slice` — MERGED / COMPLETE. NO DATABASE MIGRATION. GitHub
+  PR #41 merged it at `894efcf646f12f5ebd304042e568adab3a6dc6d7`.
+- `PR28 feat/cnbv-backfill-runner` — IMPLEMENTED. NO DATABASE MIGRATION.
 - Regulatory Data Core v1 schema work — STARTED / PR10 AND PR11 DEPLOYED / VERIFIED; PR12 MERGED /
   COMPLETE with production Storage PROVISIONED / VERIFIED; PR13 MERGED / COMPLETE with production
   deployment COMPLETE / VERIFIED; PR14 MERGED / COMPLETE with production deployment COMPLETE /

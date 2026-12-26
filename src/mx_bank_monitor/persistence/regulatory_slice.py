@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import calendar
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, date
@@ -22,11 +22,15 @@ from mx_bank_monitor.ingestion.artifacts import (
     ArtifactStoreError,
     StoredArtifact,
 )
-from mx_bank_monitor.ingestion.cnbv_historical_series import SourcePeriod
+from mx_bank_monitor.ingestion.cnbv_historical_series import (
+    ConceptCatalogRow,
+    HistoricalSeriesRow,
+    InstitutionCatalogRow,
+    SourcePeriod,
+)
 from mx_bank_monitor.ingestion.cnbv_portfolio import ArtifactFailure, ObservationOutcome
 from mx_bank_monitor.ingestion.cnbv_three_period_slice import (
     THREE_PERIOD_SELECTION,
-    ThreePeriodSlice,
     parse_three_period_slice,
 )
 from mx_bank_monitor.ingestion.discovery import (
@@ -119,6 +123,15 @@ class _EvidenceContext:
     source_release_id: UUID
     change: ReleaseChange
     artifact_id_by_role: dict[str, UUID]
+
+
+@dataclass(frozen=True, slots=True)
+class _FactSliceInput:
+    concept_catalog_rows: tuple[ConceptCatalogRow, ...]
+    institution_catalog_rows: tuple[InstitutionCatalogRow, ...]
+    rows: tuple[HistoricalSeriesRow, ...]
+    source_period_max: SourcePeriod
+    newest_target_period: SourcePeriod
 
 
 @dataclass(frozen=True, slots=True)
@@ -294,7 +307,10 @@ def _start_run(
     trigger_kind: str,
     parser_key: str,
     parser_version: str,
+    parameters: Mapping[str, object] | None = None,
+    restart_of_ingestion_run_id: UUID | None = None,
 ) -> _RunContext:
+    params_json = canonical_json({} if parameters is None else dict(parameters))
     with connection.transaction():
         connection.execute("set local role service_role")
         source_row = connection.execute(
@@ -330,19 +346,22 @@ def _start_run(
                 parser_implementation_key,
                 parser_implementation_version,
                 identity_definition_hash,
-                git_sha
+                git_sha,
+                restart_of_ingestion_run_id
             )
-            values (%s, %s, %s, '{}'::jsonb, %s, %s, %s, %s)
+            values (%s, %s, %s, %s::jsonb, %s, %s, %s, %s, %s)
             returning ingestion_run_id
             """,
             (
                 source_id,
                 source.definition_version,
                 trigger_kind,
+                params_json,
                 parser_key,
                 parser_version,
                 identity_hash,
                 git_sha,
+                restart_of_ingestion_run_id,
             ),
         ).fetchone()
         if run_row is None:
@@ -532,6 +551,48 @@ def _load_prior_family_state(
     return prior, release_id_by_identity, artifact_id_by_release_role
 
 
+def _insert_run_artifact_observations(
+    connection: Connection[tuple[object, ...]],
+    *,
+    ingestion_run_id: UUID,
+    release: ObservedRelease,
+    artifact_id_by_role: Mapping[str, UUID],
+    result_by_role: Mapping[str, str],
+) -> None:
+    for artifact in release.artifacts:
+        connection.execute(
+            """
+            insert into audit.ingestion_run_artifacts (
+                ingestion_run_id,
+                source_artifact_id,
+                observed_url,
+                final_url,
+                observed_at,
+                http_status_code,
+                http_etag,
+                http_last_modified,
+                http_content_length,
+                result,
+                error_code,
+                error_summary
+            )
+            values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, null, null)
+            """,
+            (
+                ingestion_run_id,
+                artifact_id_by_role[artifact.artifact_role],
+                artifact.http.requested_url,
+                artifact.http.final_url,
+                artifact.http.observed_at,
+                artifact.http.status_code,
+                artifact.http.etag,
+                artifact.http.last_modified,
+                artifact.http.content_length,
+                result_by_role[artifact.artifact_role],
+            ),
+        )
+
+
 def _persist_evidence(
     connection: Connection[tuple[object, ...]],
     *,
@@ -650,38 +711,13 @@ def _persist_evidence(
         result_by_role = {
             item.artifact_role: item.result.value for item in classification.artifacts
         }
-        for artifact in release.artifacts:
-            connection.execute(
-                """
-                insert into audit.ingestion_run_artifacts (
-                    ingestion_run_id,
-                    source_artifact_id,
-                    observed_url,
-                    final_url,
-                    observed_at,
-                    http_status_code,
-                    http_etag,
-                    http_last_modified,
-                    http_content_length,
-                    result,
-                    error_code,
-                    error_summary
-                )
-                values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, null, null)
-                """,
-                (
-                    run.ingestion_run_id,
-                    artifact_id_by_role[artifact.artifact_role],
-                    artifact.http.requested_url,
-                    artifact.http.final_url,
-                    artifact.http.observed_at,
-                    artifact.http.status_code,
-                    artifact.http.etag,
-                    artifact.http.last_modified,
-                    artifact.http.content_length,
-                    result_by_role[artifact.artifact_role],
-                ),
-            )
+        _insert_run_artifact_observations(
+            connection,
+            ingestion_run_id=run.ingestion_run_id,
+            release=release,
+            artifact_id_by_role=artifact_id_by_role,
+            result_by_role=result_by_role,
+        )
 
     return _EvidenceContext(
         source_release_id=source_release_id,
@@ -694,7 +730,7 @@ def _resolve_concepts(
     connection: Connection[tuple[object, ...]],
     *,
     source_id: UUID,
-    parsed_slice: ThreePeriodSlice,
+    concept_catalog_rows: Sequence[ConceptCatalogRow],
 ) -> dict[str, _ResolvedConcept]:
     codes = list(THREE_PERIOD_SELECTION.concepts)
     rows = connection.execute(
@@ -733,7 +769,7 @@ def _resolve_concepts(
             "One or more regulatory concepts are missing from the registry.",
         )
 
-    for catalog_row in parsed_slice.concept_catalog_rows:
+    for catalog_row in concept_catalog_rows:
         _, published_label, _, _ = raw_by_code[catalog_row.idconcepto]
         if catalog_row.descripcion != published_label:
             raise RegulatorySliceError(
@@ -904,7 +940,7 @@ def _verify_institution_labels(
     connection: Connection[tuple[object, ...]],
     *,
     source_id: UUID,
-    parsed_slice: ThreePeriodSlice,
+    institution_catalog_rows: Sequence[InstitutionCatalogRow],
     institution_ids_by_code: dict[str, set[UUID]],
     observed_utc_date: date,
 ) -> None:
@@ -925,7 +961,7 @@ def _verify_institution_labels(
     for row in alias_rows:
         aliases_by_institution.setdefault(_as_uuid(row[0]), set()).add(_as_str(row[1]))
 
-    for catalog_row in parsed_slice.institution_catalog_rows:
+    for catalog_row in institution_catalog_rows:
         inst_ids = institution_ids_by_code.get(catalog_row.entidad, set())
         if not inst_ids:
             raise RegulatorySliceError(
@@ -1061,12 +1097,14 @@ def _newest_selected_period() -> SourcePeriod:
     )
 
 
-def _is_package_eligible(parsed_slice: ThreePeriodSlice) -> bool:
-    newest_selected = _newest_selected_period()
+def _is_package_eligible(
+    source_period_max: SourcePeriod,
+    newest_target_period: SourcePeriod,
+) -> bool:
     return (
-        parsed_slice.source_period_max.year,
-        parsed_slice.source_period_max.month,
-    ) > (newest_selected.year, newest_selected.month)
+        source_period_max.year,
+        source_period_max.month,
+    ) > (newest_target_period.year, newest_target_period.month)
 
 
 def _persist_facts_and_finalize(
@@ -1075,9 +1113,10 @@ def _persist_facts_and_finalize(
     run: _RunContext,
     evidence: _EvidenceContext,
     release: ObservedRelease,
-    parsed_slice: ThreePeriodSlice,
+    fact_slice: _FactSliceInput,
     source: SourceDefinition,
     git_sha: str,
+    record_reused_artifacts: bool = False,
 ) -> SliceRunReport:
     historical_artifact = next(
         (item for item in release.artifacts if item.artifact_role == _HISTORICAL_ROLE),
@@ -1099,6 +1138,15 @@ def _persist_facts_and_finalize(
     with connection.transaction():
         connection.execute("set transaction isolation level read committed")
         connection.execute("set local role service_role")
+        if record_reused_artifacts:
+            reused = {artifact.artifact_role: "reused" for artifact in release.artifacts}
+            _insert_run_artifact_observations(
+                connection,
+                ingestion_run_id=run.ingestion_run_id,
+                release=release,
+                artifact_id_by_role=evidence.artifact_id_by_role,
+                result_by_role=reused,
+            )
         connection.execute(
             "select pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(%s, 0))",
             (lock_key,),
@@ -1142,11 +1190,11 @@ def _persist_facts_and_finalize(
         concepts_by_code = _resolve_concepts(
             connection,
             source_id=run.source_id,
-            parsed_slice=parsed_slice,
+            concept_catalog_rows=fact_slice.concept_catalog_rows,
         )
 
         needed_scope_codes: list[str] = []
-        for row in parsed_slice.rows:
+        for row in fact_slice.rows:
             scope_code = SCOPE_BY_SALDO.get(row.saldo)
             if scope_code is None:
                 raise RegulatorySliceError(
@@ -1183,7 +1231,7 @@ def _persist_facts_and_finalize(
         period_ends: set[date] = set()
         registration_ids: set[UUID] = set()
 
-        for row in parsed_slice.rows:
+        for row in fact_slice.rows:
             if row.valor is None:
                 raise SourceSliceIncompleteError("Selected slice row has a blank value.")
             concept = concepts_by_code[row.idconcepto]
@@ -1249,7 +1297,7 @@ def _persist_facts_and_finalize(
         _verify_institution_labels(
             connection,
             source_id=run.source_id,
-            parsed_slice=parsed_slice,
+            institution_catalog_rows=fact_slice.institution_catalog_rows,
             institution_ids_by_code=institution_ids_by_code,
             observed_utc_date=observed_utc_date,
         )
@@ -1365,8 +1413,8 @@ def _persist_facts_and_finalize(
                 )
             )
 
-        newest_selected = _newest_selected_period()
-        eligible = _is_package_eligible(parsed_slice)
+        newest_selected = fact_slice.newest_target_period
+        eligible = _is_package_eligible(fact_slice.source_period_max, newest_selected)
         facts_inserted = 0
         facts_accepted = 0
 
@@ -1511,7 +1559,7 @@ def _persist_facts_and_finalize(
                     code="package_not_eligible",
                     severity="REVIEW",
                     details={
-                        "source_period_max": parsed_slice.source_period_max.raw,
+                        "source_period_max": fact_slice.source_period_max.raw,
                         "newest_selected_period": newest_selected.raw,
                     },
                     ingestion_run_id=run.ingestion_run_id,
@@ -1521,7 +1569,8 @@ def _persist_facts_and_finalize(
 
         final_status = (
             "no_change"
-            if evidence.change is ReleaseChange.UNCHANGED and facts_inserted == 0
+            if (record_reused_artifacts or evidence.change is ReleaseChange.UNCHANGED)
+            and facts_inserted == 0
             else "succeeded"
         )
         connection.execute(
@@ -1549,6 +1598,9 @@ def _mark_run_failed(
     ingestion_run_id: UUID,
     error_code: str,
     error_summary: str,
+    *,
+    issue_details: Mapping[str, object] | None = None,
+    source_artifact_id: UUID | None = None,
 ) -> None:
     safe_code = error_code if is_audit_error_code(error_code) else "internal_error"
     safe_summary = sanitize_summary(error_summary) or "Regulatory slice ingestion failed."
@@ -1561,9 +1613,23 @@ def _mark_run_failed(
                 connect_timeout=CONNECT_TIMEOUT_SECONDS,
                 prepare_threshold=None,
             ) as replacement:
-                _finish_failed_run(replacement, ingestion_run_id, safe_code, safe_summary)
+                _finish_failed_run(
+                    replacement,
+                    ingestion_run_id,
+                    safe_code,
+                    safe_summary,
+                    issue_details=issue_details,
+                    source_artifact_id=source_artifact_id,
+                )
         else:
-            _finish_failed_run(connection, ingestion_run_id, safe_code, safe_summary)
+            _finish_failed_run(
+                connection,
+                ingestion_run_id,
+                safe_code,
+                safe_summary,
+                issue_details=issue_details,
+                source_artifact_id=source_artifact_id,
+            )
 
 
 def _finish_failed_run(
@@ -1571,6 +1637,9 @@ def _finish_failed_run(
     ingestion_run_id: UUID,
     error_code: str,
     error_summary: str,
+    *,
+    issue_details: Mapping[str, object] | None = None,
+    source_artifact_id: UUID | None = None,
 ) -> None:
     with connection.transaction():
         connection.execute("set local role service_role")
@@ -1585,12 +1654,16 @@ def _finish_failed_run(
             (error_code, error_summary, ingestion_run_id),
         )
         if error_code not in OPERATIONAL_ERROR_CODES:
+            details: Mapping[str, object] = (
+                {"error_summary": error_summary} if issue_details is None else issue_details
+            )
             insert_issue(
                 connection,
                 code=error_code,
                 severity="BLOCKER",
-                details={"error_summary": error_summary},
+                details=details,
                 ingestion_run_id=ingestion_run_id,
+                source_artifact_id=source_artifact_id,
             )
 
 
@@ -1668,12 +1741,19 @@ def ingest_regulatory_slice(
             stored_by_role=stored_by_role,
         )
         parsed_slice = parse_three_period_slice(release)
+        fact_slice = _FactSliceInput(
+            concept_catalog_rows=parsed_slice.concept_catalog_rows,
+            institution_catalog_rows=parsed_slice.institution_catalog_rows,
+            rows=parsed_slice.rows,
+            source_period_max=parsed_slice.source_period_max,
+            newest_target_period=_newest_selected_period(),
+        )
         report = _persist_facts_and_finalize(
             connection,
             run=run,
             evidence=evidence,
             release=release,
-            parsed_slice=parsed_slice,
+            fact_slice=fact_slice,
             source=source,
             git_sha=git_sha,
         )

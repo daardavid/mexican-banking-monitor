@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import platform
+import re
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
@@ -19,8 +20,10 @@ from mx_bank_monitor.ingestion.artifacts import (
     LocalArtifactStore,
     SupabaseArtifactStore,
 )
+from mx_bank_monitor.ingestion.cnbv_period_window import period_window
 from mx_bank_monitor.ingestion.cnbv_portfolio import CnbvPortfolioAdapter, cnbv_ssl_context
 from mx_bank_monitor.ingestion.http import HttpArtifactClient
+from mx_bank_monitor.persistence.backfill import run_backfill
 from mx_bank_monitor.persistence.definitions import (
     DefinitionPublishError,
     canonical_json,
@@ -115,6 +118,13 @@ class FlagSeverity(StrEnum):
 
 
 _LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+_CLI_MONTH_RE = re.compile(r"^[0-9]{4}-[0-9]{2}$")
+
+
+def _parse_cli_month(raw: str, option: str) -> str:
+    if _CLI_MONTH_RE.fullmatch(raw) is None:
+        raise typer.BadParameter(f"{option} must use YYYY-MM format")
+    return raw.replace("-", "")
 
 
 def _require_database(settings: Settings) -> SecretStr:
@@ -196,6 +206,81 @@ def ingest_cnbv_slice(
         f"accepted={report.facts_accepted} pending={report.facts_pending} "
         f"unchanged={report.facts_unchanged}"
     )
+
+
+@app.command("backfill")
+def backfill_command(
+    source: Annotated[str, typer.Option("--source", help="Source code to backfill.")],
+    from_period: Annotated[str, typer.Option("--from", help="First month in YYYY-MM format.")],
+    to_period: Annotated[str, typer.Option("--to", help="Last month in YYYY-MM format.")],
+    store: Annotated[
+        StoreChoice, typer.Option(help="Where the exact source files are kept.")
+    ],
+    resume: Annotated[
+        bool,
+        typer.Option(
+            "--resume/--no-resume",
+            help="Skip months that already have a matching completed checkpoint.",
+        ),
+    ] = True,
+    config_dir: Path = Path("config"),
+) -> None:
+    """Observe the CNBV package once and backfill one audited run per month."""
+    if source != "cnbv_portfolio":
+        raise typer.BadParameter("only cnbv_portfolio is supported")
+    first = _parse_cli_month(from_period, "--from")
+    last = _parse_cli_month(to_period, "--to")
+    try:
+        periods = period_window(first, last)
+    except ValueError as error:
+        raise typer.BadParameter(str(error)) from None
+
+    settings = get_settings()
+    database_url = _require_database(settings)
+    bundle, git_sha = _load_reviewed_bundle(config_dir)
+    source_def = next(item for item in bundle.sources.sources if item.code == source)
+    artifact_store = _artifact_store(store, settings, database_url)
+    with HttpArtifactClient(verify=cnbv_ssl_context()) as client:
+        outcome = CnbvPortfolioAdapter(source_def, clock=lambda: datetime.now(UTC)).observe(
+            client
+        )
+    try:
+        with PostgresRepository(database_url).connection() as connection:
+            report = run_backfill(
+                connection,
+                outcome,
+                artifact_store,
+                source=source_def,
+                git_sha=git_sha,
+                periods=periods,
+                resume=resume,
+            )
+    except (DatabasePreflightError, RegulatorySliceError) as error:
+        _fail("backfill failed", error)
+
+    for item in report.periods:
+        extras: list[str] = []
+        if item.missing_count:
+            extras.append(f"missing={item.missing_count}")
+        if item.error_code is not None:
+            extras.append(f"error={item.error_code}")
+        suffix = f" {' '.join(extras)}" if extras else ""
+        typer.echo(
+            f"period {item.period} {item.status}: run={item.ingestion_run_id} "
+            f"rows={item.row_count} sha256={item.rows_sha256[:12]} "
+            f"inserted={item.facts_inserted} accepted={item.facts_accepted} "
+            f"pending={item.facts_pending} unchanged={item.facts_unchanged}{suffix}"
+        )
+    typer.echo(
+        f"backfill total: window_run={report.window_ingestion_run_id} "
+        f"release={report.release_identity_hash} "
+        f"succeeded={report.succeeded_count} no_change={report.no_change_count} "
+        f"skipped={report.skipped_count} quarantined={report.quarantined_count} "
+        f"inserted={report.facts_inserted} accepted={report.facts_accepted} "
+        f"pending={report.facts_pending} unchanged={report.facts_unchanged}"
+    )
+    if report.quarantined_periods:
+        raise typer.Exit(code=1)
 
 
 @app.command("calculate-metrics")
