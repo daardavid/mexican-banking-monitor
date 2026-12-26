@@ -25,6 +25,7 @@ SIE_TIMEOUT_SECONDS: Final = 30.0
 MAX_ATTEMPTS: Final = 3
 ANNUAL_INFLATION_CODE: Final = "inpc_annual"
 _RETRY_DELAY_SECONDS: Final = (1.0, 2.0)
+_TOKEN_PATTERN = re.compile(r"[\x21-\x7e]+")
 _DATE_PATTERN = re.compile(r"[0-9]{2}/[0-9]{2}/[0-9]{4}")
 _NUMBER_PATTERN = re.compile(r"-?(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?")
 
@@ -36,19 +37,23 @@ class SeriesDefinition:
     code: str
     series_id: str
     title_alternatives: tuple[tuple[str, ...], ...]
+    # Words of the sibling series: another subject, unit or average.
+    rejected_phrases: tuple[str, ...] = ()
 
 
-# The CETES id could not be checked with a real token yet, so its title is checked too.
+# The ids were checked on the public SIE site. The titles that the API returns were not seen yet,
+# so each title is checked and an unexpected one rejects the response.
 SERIES: Final[tuple[SeriesDefinition, ...]] = (
     SeriesDefinition(
         code="udi",
         series_id="SP68257",
-        title_alternatives=(("udi",), ("unidades de inversion",)),
+        title_alternatives=(("udi",), ("udis",), ("unidades de inversion",)),
     ),
     SeriesDefinition(
         code="inpc",
         series_id="SP1",
         title_alternatives=(("indice nacional de precios al consumidor",), ("inpc",)),
+        rejected_phrases=("subyacente", "no subyacente", "variacion", "alimentos", "inflacion"),
     ),
     SeriesDefinition(
         code="cetes_28",
@@ -57,6 +62,7 @@ SERIES: Final[tuple[SeriesDefinition, ...]] = (
             ("cetes", "28"),
             ("certificados de la tesoreria", "28"),
         ),
+        rejected_phrases=("monto", "plazo en dias", "promedio", "mensual", "precio"),
     ),
 )
 _SERIES_BY_ID: Final[dict[str, SeriesDefinition]] = {
@@ -156,6 +162,8 @@ def _contains_words(tokens: list[str], phrase: str) -> bool:
 
 def _title_matches(title: str, definition: SeriesDefinition) -> bool:
     tokens = re.findall(r"[a-z0-9]+", _normalize_title(title))
+    if any(_contains_words(tokens, phrase) for phrase in definition.rejected_phrases):
+        return False
     return any(
         all(_contains_words(tokens, phrase) for phrase in alternative)
         for alternative in definition.title_alternatives
@@ -201,9 +209,14 @@ def _parse_series(
         raise SieParseError(f"unknown series {series_id}")
     seen_ids.add(series_id)
 
+    if "error" in item:
+        raise SieParseError(f"series {series_id} was returned with an error")
     title = item.get("titulo")
     if type(title) is not str:
         raise SieParseError(f"series {series_id} has no string title")
+    # The title goes to a CSV file: a spreadsheet must not run it.
+    if not title.isprintable() or title[:1] in ("=", "+", "-", "@"):
+        raise SieParseError(f"series {series_id} has an unsafe title")
     if not _title_matches(title, definition):
         raise SieParseError(f"series {series_id} title does not match the reviewed definition")
 
@@ -247,7 +260,7 @@ def parse_sie_response(content: bytes) -> SieResponse:
         raise SieParseError("the Banxico SIE response is not valid UTF-8") from None
     try:
         payload: object = json.loads(text, parse_constant=_reject_json_constant)
-    except json.JSONDecodeError:
+    except (json.JSONDecodeError, RecursionError):
         raise SieParseError("the Banxico SIE response is not valid JSON") from None
 
     root = _require_mapping(payload, "the Banxico SIE response root is not an object")
@@ -294,6 +307,9 @@ def fetch_sie(
     secret = token.get_secret_value()
     if not secret:
         raise SieFetchError("the Banxico SIE token is empty")
+    # httpx puts an invalid header value in its error, so it never receives one.
+    if _TOKEN_PATTERN.fullmatch(secret) is None:
+        raise SieFetchError("the Banxico SIE token has an invalid format")
     url = sie_url(start, end)
     headers = {"Bmx-Token": secret, "Accept": "application/json"}
 

@@ -583,6 +583,8 @@ def read_banxico_command(
 ) -> None:
     """Read the Banxico SIE series and write a CSV with annual inflation."""
     start, end = _banxico_range(from_period, to_period)
+    if response_path is not None and output.resolve() == response_path.resolve():
+        raise typer.BadParameter("--output must not be the saved response")
     if output.exists() and not force:
         _fail(
             "banxico read failed",
@@ -618,7 +620,11 @@ def read_banxico_command(
             for item in series.observations
         ):
             raise SieError("the response has dates outside the requested months")
-        source_url = sie_url(start, end)
+        for series in parsed.series:
+            if not series.observations:
+                raise SieError(f"series {series.series_id} has no data in the requested months")
+        # A saved file does not say which address it came from.
+        source_url = sie_url(start, end) if response_path is None else ""
         csv_text, row_count = _render_banxico_csv(
             parsed,
             source_url=source_url,
@@ -632,7 +638,10 @@ def read_banxico_command(
         output.write_bytes(csv_text.encode("utf-8"))
     except OSError:
         _fail("banxico read failed", SieError("the CSV output could not be written"))
-    typer.echo(f"banxico csv written: rows={row_count} output={output}")
+    inflation_count = len(annual_inflation(parsed.by_code("inpc")))
+    typer.echo(
+        f"banxico csv written: rows={row_count} inflation_rows={inflation_count} output={output}"
+    )
 
 
 if __name__ == "__main__":

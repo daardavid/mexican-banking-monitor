@@ -47,7 +47,7 @@ def _official_payload() -> dict[str, object]:
             "series": [
                 {
                     "idSerie": "SP68257",
-                    "titulo": "Unidades de Inversi\u00f3n (UDI)",
+                    "titulo": "Valor de UDIS",
                     "datos": [
                         {"fecha": "01/01/2024", "dato": "8.123456"},
                         {"fecha": "02/01/2024", "dato": "N/E"},
@@ -55,7 +55,7 @@ def _official_payload() -> dict[str, object]:
                 },
                 {
                     "idSerie": "SP1",
-                    "titulo": "\u00cdndice Nacional de Precios al Consumidor",
+                    "titulo": "Precios al Consumidor (INPC)",
                     "datos": [
                         {"fecha": "01/01/2023", "dato": "100"},
                         {"fecha": "01/02/2023", "dato": "101.5"},
@@ -99,7 +99,7 @@ def test_parse_official_format_synthetic_response() -> None:
     assert [item.series_id for item in parsed.series] == ["SP68257", "SP1", "SF43936"]
 
     udi = parsed.by_code("udi")
-    assert udi.title == "Unidades de Inversi\u00f3n (UDI)"
+    assert udi.title == "Valor de UDIS"
     assert udi.observations == (
         SieObservation(date=date(2024, 1, 1), value=Decimal("8.123456")),
         SieObservation(date=date(2024, 1, 2), value=None),
@@ -559,9 +559,8 @@ def test_cli_reads_saved_response_without_token(tmp_path, monkeypatch) -> None:
     assert annual["value"] == "0.082500000000000000"
     assert annual["status"] == "calculated"
     digest = sha256(content).hexdigest()
-    source_url = sie_url(date(2023, 1, 1), date(2024, 12, 31))
     assert len(rows) == 10
-    assert all(row["source_url"] == source_url for row in rows)
+    assert all(row["source_url"] == "" for row in rows)
     assert all(row["response_sha256"] == digest for row in rows)
     assert TOKEN not in output.read_text(encoding="utf-8")
 
@@ -769,7 +768,7 @@ def test_replace_keeps_frozen_series_usable() -> None:
     udi = parsed.by_code("udi")
     changed = replace(udi, title="UDI changed")
     assert changed.title == "UDI changed"
-    assert parsed.by_code("udi").title == "Unidades de Inversi\u00f3n (UDI)"
+    assert parsed.by_code("udi").title == "Valor de UDIS"
 
 
 def test_cli_rejects_dates_outside_the_requested_months(tmp_path) -> None:
@@ -778,7 +777,7 @@ def test_cli_rejects_dates_outside_the_requested_months(tmp_path) -> None:
     output = tmp_path / "out.csv"
 
     result = runner.invoke(
-        app,
+        cli.app,
         [
             "read-banxico",
             "--from",
@@ -795,3 +794,65 @@ def test_cli_rejects_dates_outside_the_requested_months(tmp_path) -> None:
     assert result.exit_code == 1
     assert "outside the requested months" in result.output
     assert not output.exists()
+
+
+@pytest.mark.parametrize(
+    ("index", "title"),
+    [
+        (1, "INPC subyacente"),
+        (1, "\u00cdndice Nacional de Precios al Consumidor, Variaci\u00f3n anual"),
+        (2, "Cetes a 28 d\u00edas, Monto asignado"),
+        (2, "Cetes a 28 d\u00edas, Plazo en d\u00edas"),
+        (2, "Cetes a 28 d\u00edas, promedio mensual"),
+        (0, "=UDIS"),
+        (0, "UDIS\n"),
+    ],
+)
+def test_parse_rejects_sibling_series_and_unsafe_titles(index: int, title: str) -> None:
+    payload = _official_payload()
+    _series(payload, index)["titulo"] = title
+
+    with pytest.raises(SieParseError, match="title"):
+        parse_sie_response(_payload_bytes(payload))
+
+
+def test_parse_rejects_a_series_error_and_deep_nesting() -> None:
+    payload = _official_payload()
+    _series(payload, 0)["error"] = BODY_MARKER
+    with pytest.raises(SieParseError, match="returned with an error") as caught:
+        parse_sie_response(_payload_bytes(payload))
+    assert BODY_MARKER not in str(caught.value)
+    with pytest.raises(SieParseError):
+        parse_sie_response(b"[" * 200_000)
+
+
+@pytest.mark.parametrize("token", [TOKEN + "\n", TOKEN + "\u00f1", TOKEN + " x"])
+def test_a_malformed_token_is_never_sent_or_shown(token: str) -> None:
+    def refuse(request: httpx.Request) -> httpx.Response:
+        raise AssertionError("no request may be sent")
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(refuse)) as client,
+        pytest.raises(SieFetchError, match="invalid format") as caught,
+    ):
+        fetch_sie(client, SecretStr(token), date(2024, 1, 1), date(2024, 1, 31))
+    assert caught.value.__context__ is None
+    assert TOKEN not in str(caught.value)
+
+
+def test_cli_rejects_a_series_without_data_and_keeps_the_saved_response(tmp_path) -> None:
+    payload = _official_payload()
+    del _series(payload, 0)["datos"]
+    response = tmp_path / "response.json"
+    response.write_bytes(_payload_bytes(payload))
+    output = tmp_path / "out.csv"
+    base = ["read-banxico", "--from", "2023-01", "--to", "2024-12", "--response", str(response)]
+
+    empty = runner.invoke(cli.app, [*base, "--output", str(output)])
+    same = runner.invoke(cli.app, [*base, "--output", str(response), "--force"])
+
+    assert empty.exit_code == 1
+    assert "SP68257 has no data" in empty.output
+    assert not output.exists()
+    assert same.exit_code != 0
+    assert response.read_bytes() == _payload_bytes(payload)
