@@ -87,8 +87,7 @@ person one by one, even after a later month arrives. Publishing always covers ev
 ### Limits
 
 The first allowed month is January 2022. A stored fact is not a comparable one: canonical mappings
-are valid from `2026-01-01`, so earlier facts produce no metric until a mapping for their period is
-reviewed.
+start on the first reviewed day in `config/mappings.yml`, and earlier facts produce no metric.
 
 ## Invariants
 

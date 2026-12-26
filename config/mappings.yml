@@ -27,7 +27,7 @@ regulatory_concepts:
     lifecycle: active
     valid_from: 2000-12-01
 
-# Validity starts with the reviewed fiscal year. CNBV states that January 2022 broke comparability,
+# Validity starts with the first reviewed fiscal year. CNBV states that January 2022 broke comparability,
 # so earlier periods need their own reviewed mapping versions.
 mappings:
   - source_code: cnbv_portfolio
@@ -35,34 +35,34 @@ mappings:
     regulatory_concept_definition_version: 1
     canonical_concept_code: gross_loans
     reporting_scope_code: individual_legal_entity
-    definition_version: 1
+    definition_version: 2
     transformation_key: null
     comparability: EXACT
     lifecycle: active
     methodology_notes: CNBV reports this total before "Cartera de crédito (neto)". Deferred items and loan-loss allowances sit outside it.
-    provenance: ADR 0011 reviewed source selection and ADR 0012.
-    valid_from: 2026-01-01
+    provenance: ADR 0012 and docs/qa/cnbv-historical-mappings.md.
+    valid_from: 2025-01-01
   - source_code: cnbv_portfolio
     regulatory_concept_code: "40100085"
     regulatory_concept_definition_version: 1
     canonical_concept_code: traditional_deposits
     reporting_scope_code: individual_legal_entity
-    definition_version: 1
+    definition_version: 2
     transformation_key: null
     comparability: EXACT
     lifecycle: active
     methodology_notes: The canonical concept follows the CNBV line, which includes issued debt securities.
-    provenance: ADR 0011 reviewed source selection and ADR 0012.
-    valid_from: 2026-01-01
+    provenance: ADR 0012 and docs/qa/cnbv-historical-mappings.md.
+    valid_from: 2025-01-01
   - source_code: cnbv_portfolio
     regulatory_concept_code: "40100013"
     regulatory_concept_definition_version: 1
     canonical_concept_code: net_income_ytd
     reporting_scope_code: individual_legal_entity
-    definition_version: 1
+    definition_version: 2
     transformation_key: null
     comparability: EXACT
     lifecycle: active
     methodology_notes: The source value is already cumulative for the fiscal year. No conversion is applied.
-    provenance: ADR 0011 reviewed source selection and ADR 0012.
-    valid_from: 2026-01-01
+    provenance: ADR 0012 and docs/qa/cnbv-historical-mappings.md.
+    valid_from: 2025-01-01

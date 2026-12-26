@@ -312,7 +312,11 @@ def test_first_publish_populates_full_row_lineage_and_hides_private_fields(
         assert entry["value"] == expected_val
         assert entry["unit_code"] == "MXN"
         assert entry["comparability"] == "EXACT"
-        assert entry["mapping_version"] == 1
+        assert entry["mapping_version"] == next(
+            item.definition_version
+            for item in _bundle_and_source()[0].mappings.mappings
+            if item.canonical_concept_code == concept_code
+        )
         assert entry["reported_fact_id"] == meta[1]
         assert entry["accepted_by"] == "SYSTEM_POLICY"
         assert isinstance(entry["accepted_at"], str)
