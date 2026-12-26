@@ -24,21 +24,33 @@ not a changelog and does not make the roadmap executable.
   MERGED / COMPLETE. NO PRODUCTION DEPLOYMENT REQUIRED. NO DATABASE MIGRATION. PR20
   `feat/cnbv-three-period-parser` is MERGED / COMPLETE. PR21 `feat/cnbv-regulatory-slice` is
   MERGED / NOT RUN IN PRODUCTION. PR22 `feat/versioned-metric-engine-schema` is MERGED /
-  DEPLOYED. PR23 `feat/metric-loans-to-deposits` is MERGED / NOT RUN IN PRODUCTION. PR24
+  DEPLOYED. PR23 `feat/metric-loans-to-deposits` is MERGED / RUN IN PRODUCTION. PR24
   `feat/quality-review-workflow` is MERGED / DEPLOYED. PR25
   `test/revisions-idempotency-point-in-time` is MERGED / COMPLETE. PR26
   `feat/serving-query-layer` is MERGED / DEPLOYED. PR27
   `feat/dashboard-first-regulatory-slice` is MERGED / COMPLETE. PR28
-  `feat/cnbv-backfill-runner` is MERGED / NOT RUN IN PRODUCTION. PR29
-  `feat/cnbv-backfill-pilot-13-months` is MERGED / RUN LOCALLY ONLY. PR30
-  `feat/cnbv-historical-mappings-2025-2026` is MERGED / NOT PUBLISHED. PR31
-  `feat/cnbv-historical-mappings-2022-2024` is MERGED / NOT PUBLISHED. PR32
+  `feat/cnbv-backfill-runner` is MERGED / RUN IN PRODUCTION. PR29
+  `feat/cnbv-backfill-pilot-13-months` is MERGED / PILOT RUN LOCALLY ONLY. PR30
+  `feat/cnbv-historical-mappings-2025-2026` is MERGED / PUBLISHED. PR31
+  `feat/cnbv-historical-mappings-2022-2024` is MERGED / PUBLISHED. PR32
   `feat/market-share-metrics` is MERGED / DEPLOYED. PR33
-  `feat/growth-and-percentiles` is MERGED / NOT PUBLISHED. PR34
-  `feat/comparable-bank-rankings` is MERGED / NOT PUBLISHED. PR35
-  `feat/banking-alerts-and-drivers` is MERGED / NOT PUBLISHED. PR36
-  `docs/multi-regulator-readiness-review` is COMPLETE with the merge of this change. It is the last PR of the
-  ordered roadmap. The history load in production is still pending and needs the owner's approval.
+  `feat/growth-and-percentiles` is MERGED / PUBLISHED. PR34
+  `feat/comparable-bank-rankings` is MERGED / COMPLETE. PR35
+  `feat/banking-alerts-and-drivers` is MERGED / COMPLETE. PR36
+  `docs/multi-regulator-readiness-review` is MERGED / COMPLETE. It is the last PR of the ordered roadmap.
+
+## Production data
+
+- The owner approved the first production load. Run `51904481935` of `Load CNBV history` finished on
+  26 December 2026 (UTC) for January 2022 to September 2026: 57 months, all `ready`, 1,710 facts, no pending
+  decision, and no open issue in the report.
+- It calculated 1,044 metric observations without a gap (228 each for `loans_to_deposits`,
+  `loans_market_share`, and `deposits_market_share`; 180 each for the two yearly growth metrics) and published
+  the same 1,044 rows in `public.regulatory_bank_metrics_v1`.
+- The `rows_sha256` of the 57 months equals the one of a separate local load of the CNBV file.
+- Sentences below that call a production table, view, or the Storage bucket empty, or that report zero
+  production rows, describe the day of that deployment, before this load.
+- The dashboard is not hosted. It runs locally with the public URL and the publishable key.
 
 ## Implemented now
 
@@ -291,8 +303,7 @@ not a changelog and does not make the roadmap executable.
 - PR36 `docs/multi-regulator-readiness-review` adds ADR 0022 and a test-only fictitious regulator. The database
   core, the metric engine, and publication accept a second regulator without a migration. Configuration,
   publication of definitions, ingestion, and the subject perimeter of the metrics remain tied to one system.
-- The repository still has no real production facts, production metric calculation, or public v1
-  dataset.
+- Production has real facts, calculated metrics, and the public v1 dataset. See "Production data".
 
 ## Architecture status
 
@@ -308,7 +319,7 @@ PR18 PRODUCTION DEPLOYMENT COMPLETE / VERIFIED; PR19 MERGED / COMPLETE;
 PR19 NO PRODUCTION DEPLOYMENT REQUIRED; PR19 NO DATABASE MIGRATION;
 PR20 MERGED / COMPLETE; PR20 NO DATABASE MIGRATION;
 PR21 MERGED / NOT RUN IN PRODUCTION; PR22 MERGED / DEPLOYED;
-PR23 MERGED / NOT RUN IN PRODUCTION; PR23 NO DATABASE MIGRATION;
+PR23 MERGED / RUN IN PRODUCTION; PR23 NO DATABASE MIGRATION;
 PR24 MERGED / DEPLOYED; PR25 MERGED / NO DATABASE MIGRATION;
 PR26 MERGED / DEPLOYED; PR27 MERGED / NO DATABASE MIGRATION;
 PR28 MERGED / NO DATABASE MIGRATION; PR29 MERGED / NO DATABASE MIGRATION;
@@ -316,7 +327,7 @@ PR30 MERGED / NO DATABASE MIGRATION; PR31 MERGED / NO DATABASE MIGRATION;
 PR32 MERGED / DEPLOYED; PR33 MERGED / NO DATABASE MIGRATION;
 PR34 MERGED / NO DATABASE MIGRATION;
 PR35 MERGED / NO DATABASE MIGRATION;
-PR36 COMPLETE / NO DATABASE MIGRATION`
+PR36 MERGED / NO DATABASE MIGRATION`
 
 Architecture ADRs 0003–0007 are accepted and frozen on `main`. They establish separate institution
 and registration identity, temporal/review and supersession semantics, controlled reporting scope,
@@ -383,7 +394,7 @@ parsing contract. This summary does not replace it.
   view, the deployed PR22 metric engine schema, the deployed PR24 quality schema, the deployed PR26 serving layer, and the deployed PR32 metric input addressing. Production has exactly fourteen migrations.
   Production contains `semantic.canonical_observations_v1`. Production contains the five empty
   PR17 semantic tables. There is no dual-write.
-- `public.regulatory_bank_metrics_v1` exists in production since PR26 and is empty.
+- `public.regulatory_bank_metrics_v1` exists in production since PR26 and holds the 1,044 rows of the first load.
 
 ## Operational state
 
@@ -409,8 +420,8 @@ parsing contract. This summary does not replace it.
   - `20261226120000 / metric_input_addressing`
 - This repository snapshot contains exactly fourteen migrations and production has exactly fourteen
   migrations. Pending production migrations: none.
-  Production contains `semantic.canonical_observations_v1`. Production data remains
-  unchanged from PR18: zero real CNBV artifacts, zero evidence rows, zero reported facts,
+  Production contains `semantic.canonical_observations_v1`. Production data remained
+  unchanged from PR18 to PR19: zero real CNBV artifacts, zero evidence rows, zero reported facts,
   zero review decisions, and zero canonical observations. PR19 required no database
   migration and no production deployment, and it performed no DB, Supabase, or
   ArtifactStore write.
@@ -530,7 +541,7 @@ parsing contract. This summary does not replace it.
 - GitHub PR #32 merged PR19 at `e5d828abc3ad7204f6c5198aa4b6f258795ed4ca`. Post-merge main
   CI run `37190054915` passed. PR19 required no database migration and no production
   deployment. Repository migrations: 14. Production migrations: 14.
-  Pending production migrations: none. Production data remains unchanged from PR18.
+  Pending production migrations: none. PR19 left production data unchanged.
 - GitHub PR #36 merged PR22 at `4fe5b181f5fff4fd710ed546d9fc43e6611d0456`. The production project was
   paused by the free plan, so deployment runs `51857601467` and `51860828803` failed before any
   change. Run `51861397947` applied only `20261225210000_versioned_metric_engine_schema.sql`; its
@@ -596,9 +607,10 @@ parsing contract. This summary does not replace it.
 - `PR20 feat/cnbv-three-period-parser` — MERGED / COMPLETE. NO PRODUCTION DEPLOYMENT REQUIRED.
   NO DATABASE MIGRATION.
 - `PR21 feat/cnbv-regulatory-slice` — MERGED / NOT RUN IN PRODUCTION. NO DATABASE MIGRATION.
+  Its one-off command `ingest-cnbv-slice` did not run there; the load reuses its code through `mbm backfill`.
   GitHub PR #35 merged it at `c48d9f88a998c7c77321bba11b15b6e54bfb2c49`.
 - `PR22 feat/versioned-metric-engine-schema` — MERGED / DEPLOYED. ONE DATABASE MIGRATION.
-- `PR23 feat/metric-loans-to-deposits` — MERGED / NOT RUN IN PRODUCTION. NO DATABASE
+- `PR23 feat/metric-loans-to-deposits` — MERGED / RUN IN PRODUCTION. NO DATABASE
   MIGRATION. GitHub PR #37 merged it at `cdaa52506c841270476e66512f3631c42f40cd4f`.
 - `PR24 feat/quality-review-workflow` — MERGED / DEPLOYED. ONE DATABASE MIGRATION. GitHub
   PR #38 merged it at `1671c5cc1e3ad6f4e0401c291c67d61c434baa57`; deployment run `51868674199`
@@ -613,8 +625,8 @@ parsing contract. This summary does not replace it.
 - `PR28 feat/cnbv-backfill-runner` — MERGED / COMPLETE. NO DATABASE MIGRATION. GitHub PR #42 merged
   it at `465455349c032ee6034a12752af2d2fd8ba95a2c`.
 - `PR29 feat/cnbv-backfill-pilot-13-months` — MERGED / COMPLETE. NO DATABASE MIGRATION. GitHub PR #45 merged
-  it at `592266409b1c30f2a0668cfb74b692afbe4272e1`. The production pilot
-  has not run.
+  it at `592266409b1c30f2a0668cfb74b692afbe4272e1`. The first production
+  load covered the whole history, so the 13-month pilot did not run there.
 - `PR30 feat/cnbv-historical-mappings-2025-2026` — MERGED / COMPLETE. NO DATABASE MIGRATION.
 - `PR31 feat/cnbv-historical-mappings-2022-2024` — MERGED / COMPLETE. NO DATABASE MIGRATION. GitHub
   PR #47 merged it at `e5ff5d78b2c1692e4155a15296e80b66c7980bbb`.
@@ -627,7 +639,8 @@ parsing contract. This summary does not replace it.
   `65fa1fb08e0a23aec25309ddca6f96d63565756a`.
 - `PR35 feat/banking-alerts-and-drivers` — MERGED / COMPLETE. NO DATABASE MIGRATION. GitHub PR #51 merged it at
   `2fae4a32e16d61d6a0d85ee13c12bce6dcbbe644`.
-- `PR36 docs/multi-regulator-readiness-review` — COMPLETE with the merge of this change. NO DATABASE MIGRATION.
+- `PR36 docs/multi-regulator-readiness-review` — MERGED / COMPLETE. NO DATABASE MIGRATION. GitHub PR #52 merged
+  it at `0ec3a53f27a76dc2c3ab3964f438bda1f3b9b549`.
 - Regulatory Data Core v1 schema work — STARTED / PR10 AND PR11 DEPLOYED / VERIFIED; PR12 MERGED /
   COMPLETE with production Storage PROVISIONED / VERIFIED; PR13 MERGED / COMPLETE with production
   deployment COMPLETE / VERIFIED; PR14 MERGED / COMPLETE with production deployment COMPLETE /
@@ -642,7 +655,7 @@ parsing contract. This summary does not replace it.
 
 - PR15 `feat/reported-fact-schema` is fully merged, deployed, and independently verified. PR15a
   `feat/review-decision-events` is MERGED / COMPLETE; production deployment is COMPLETE /
-  VERIFIED. No `review_decisions` rows exist anywhere.
+  VERIFIED. No `review_decisions` rows existed when it was deployed.
 - Before the first at-least-once writer of review decisions exists, that writer PR must either
   guarantee exactly-once transactional decision insertion or add a client-supplied
   request/idempotency key with a `UNIQUE` contract. PR15a intentionally adds no such column and
@@ -655,8 +668,7 @@ parsing contract. This summary does not replace it.
   ancestor.
 - Quality issues and their review workflow are defined by ADR 0014. A revised fact is never accepted
   automatically.
-- PR21 definitions-publishing gate: the publisher is implemented and tested. Production still has
-  zero published definitions.
+- PR21 definitions-publishing gate: discharged. The first production load published 24 definitions.
 - The `period_end` convention, registration-period behavior, dimensional behavior, and source units
   are decided in ADR 0012. PR19 does not discharge these semantic gates.
 - PR21 `saldo` gate: discharged by ADR 0012. That the historical series uses the CNBV R12
@@ -672,12 +684,11 @@ parsing contract. This summary does not replace it.
   Before PR21 performs the first real CNBV ArtifactStore/Supabase upload, a separately
   reviewed Storage capacity and/or upload-transport solution must be completed and verified.
   ADR 0017 is that reviewed solution: `SupabaseArtifactStore` stores a file of more than 40 MiB as verified
-  parts plus a manifest. It has not been used against production Storage yet.
+  parts plus a manifest. The first production load used it.
 - PR21 package-consistency gate: ADR 0012 defines package consistency and publication eligibility,
   and PR21 enforces them before any automatic acceptance. PR19 intentionally defines no arbitrary
   quiet window.
-- First production run: it needs the Storage solution above and an explicit authorization to publish
-  definitions and facts in the shared database.
+- First production run: discharged. The Storage solution above exists, and the owner authorized the load.
 - `PR20_FULL_ZIP_STREAM_CAP_REQUIRED`: when PR20 performs the full decompressed read of
   `sh_datos_40.csv`, the parser must enforce a runtime decompressed-byte limit while
   streaming. It must not rely solely on `ZipInfo.file_size`. PR19 structural validation

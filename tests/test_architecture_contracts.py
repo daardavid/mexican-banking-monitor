@@ -274,7 +274,7 @@ def test_pr7_operational_amendment_and_roadmap_state_are_current() -> None:
     assert "`audit.review_decisions` is absent" not in current_state
     assert "PR16 fact-level current/as-of objects\n  remain absent." not in current_state
     assert "`public.regulatory_bank_metrics_v1` remains absent" in current_state
-    assert "No `review_decisions` rows exist anywhere." in current_state
+    assert "No `review_decisions` rows existed when it was deployed." in current_state
     assert "PR15 `feat/reported-fact-schema` is NEXT and is not yet implemented." not in (
         current_state
     )
@@ -840,8 +840,8 @@ def test_pr21_state_and_adr_0012_are_recorded() -> None:
         "ADR 0012 is Accepted.",
         "`130` is `individual_legal_entity` and `133` is `bank_with_sofom_er`.",
         "remains an approved inference, not a CNBV statement about the series.",
-        "Production still has zero published definitions.",
-        "it needs the Storage solution above and an explicit authorization",
+        "The first production load published 24 definitions.",
+        "First production run: discharged.",
     ):
         assert statement in current_state
     for statement in (
@@ -862,7 +862,7 @@ def test_pr22_state_and_adr_0013_are_recorded() -> None:
 
     for statement in (
         "`PR22 feat/versioned-metric-engine-schema` — MERGED / DEPLOYED.",
-        "`PR23 feat/metric-loans-to-deposits` — MERGED / NOT RUN IN PRODUCTION.",
+        "`PR23 feat/metric-loans-to-deposits` — MERGED / RUN IN PRODUCTION.",
         "`PR24 feat/quality-review-workflow` — MERGED / DEPLOYED.",
         "ADR 0014 is Accepted.",
         "`20261225210000_versioned_metric_engine_schema.sql`",
