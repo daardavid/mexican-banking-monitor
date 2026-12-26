@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from hashlib import sha256
 from uuid import UUID
@@ -308,32 +308,46 @@ def _load_inputs(
     definition: _Definition,
     expected_subjects: Sequence[tuple[UUID, str, date]],
 ) -> list[_Input]:
-    rows = connection.execute(
-        "select declared.input_role, subject.institution_id, subject.institution_code, "
-        "subject.period_end, o.reported_fact_id, o.concept_mapping_version_id, "
-        "o.comparability, o.canonical_value "
-        "from unnest(%(institution_ids)s::uuid[], %(institution_codes)s::text[], "
-        "%(period_ends)s::date[]) as subject(institution_id, institution_code, period_end) "
-        "join metrics.metric_definition_version_inputs declared "
-        "on declared.metric_definition_version_id = %(version)s "
-        "join semantic.canonical_observations_v2 o "
-        "on o.canonical_concept_id = declared.canonical_concept_id "
-        "and o.reporting_scope_id = declared.reporting_scope_id "
-        "and o.institution_id = coalesce(declared.institution_id, subject.institution_id) "
-        "and o.period_end = ("
-        "(subject.period_end + 1) "
-        "- pg_catalog.make_interval(months => declared.period_offset_months)"
-        ")::date - 1 "
-        "order by subject.institution_code, subject.period_end, declared.input_role, "
-        "o.reported_fact_id",
-        {
-            "institution_ids": [item[0] for item in expected_subjects],
-            "institution_codes": [item[1] for item in expected_subjects],
-            "period_ends": [item[2] for item in expected_subjects],
-            "version": definition.version_id,
-        },
+    """Read the observations of the declared concepts once and match them to each subject here.
+
+    One SQL join of subjects, declared inputs, and observations stalls: with many declared inputs
+    the planner expects one observation and scans everything for each subject.
+    """
+    declared = connection.execute(
+        "select input_role, canonical_concept_id, reporting_scope_id, institution_id, "
+        "period_offset_months from metrics.metric_definition_version_inputs "
+        "where metric_definition_version_id = %s order by input_role",
+        (definition.version_id,),
     ).fetchall()
-    return [_Input(*row) for row in rows]  # type: ignore[arg-type]
+    observed: dict[tuple[object, ...], list[tuple[object, ...]]] = {}
+    for row in connection.execute(
+        "select canonical_concept_id, reporting_scope_id, institution_id, period_end, "
+        "reported_fact_id, concept_mapping_version_id, comparability, canonical_value "
+        "from semantic.canonical_observations_v2 where canonical_concept_id = any(%s) "
+        "order by reported_fact_id",
+        (list({item[1] for item in declared}),),
+    ):
+        observed.setdefault(row[:4], []).append(row[4:])
+    return [
+        _Input(role, institution_id, institution_code, period_end, *found)  # type: ignore[arg-type]
+        for institution_id, institution_code, period_end in expected_subjects
+        for role, concept_id, scope_id, fixed_institution_id, offset in declared
+        for found in observed.get(
+            (
+                concept_id,
+                scope_id,
+                fixed_institution_id or institution_id,
+                _months_before(period_end, offset),  # type: ignore[arg-type]
+            ),
+            (),
+        )
+    ]
+
+
+def _months_before(period_end: date, months: int) -> date:
+    """Return the month end that lies the given number of months before a month end."""
+    index = period_end.year * 12 + period_end.month - months  # The month after the result.
+    return date(index // 12, index % 12 + 1, 1) - timedelta(days=1)
 
 
 def _calculate(
@@ -356,7 +370,9 @@ def _calculate(
                 raise MetricUndefinedError("missing_input")
             if len(group) != len(declared):
                 raise MetricUndefinedError("ambiguous_input")
-            exact = implementation.calculate({item.role: item.value for item in group})
+            exact = implementation.value(
+                {item.role: item.value for item in group}, period_end.month
+            )
             value = round_half_even(exact, metric.rounding.calculation_decimal_places)
             if abs(value) >= _VALUE_LIMIT:
                 raise MetricUndefinedError("value_out_of_range")

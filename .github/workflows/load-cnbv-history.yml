@@ -11,6 +11,16 @@ on:
         description: "Last month, YYYY-MM. The source must already hold a later month."
         required: true
         type: string
+  workflow_call:
+    inputs:
+      from_month:
+        description: "First month, YYYY-MM"
+        required: true
+        type: string
+      to_month:
+        description: "Last month, YYYY-MM. The source must already hold a later month."
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -38,7 +48,7 @@ jobs:
     name: Load and check one window
     needs: main-guard
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 120
     environment: production
     env:
       NO_COLOR: "1"

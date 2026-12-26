@@ -29,3 +29,39 @@ concepts:
     canonical_unit_code: MXN
     reporting_scope_codes: [individual_legal_entity]
     lifecycle: active
+  - code: loans_stages_1_2
+    definition_version: 1
+    label: Stage 1 and 2 loans
+    definition: Loan portfolio with credit risk in stages 1 and 2 at period end, excluding fair value.
+    data_nature: stock
+    period_kind: instant
+    canonical_unit_code: MXN
+    reporting_scope_codes: [individual_legal_entity]
+    lifecycle: active
+  - code: loans_stage_3
+    definition_version: 1
+    label: Stage 3 loans
+    definition: Loan portfolio with credit risk in stage 3 at period end, excluding fair value.
+    data_nature: stock
+    period_kind: instant
+    canonical_unit_code: MXN
+    reporting_scope_codes: [individual_legal_entity]
+    lifecycle: active
+  - code: total_assets
+    definition_version: 1
+    label: Total assets
+    definition: Total assets at period end.
+    data_nature: stock
+    period_kind: instant
+    canonical_unit_code: MXN
+    reporting_scope_codes: [individual_legal_entity]
+    lifecycle: active
+  - code: shareholders_equity
+    definition_version: 1
+    label: Shareholders' equity
+    definition: Shareholders' equity at period end.
+    data_nature: stock
+    period_kind: instant
+    canonical_unit_code: MXN
+    reporting_scope_codes: [individual_legal_entity]
+    lifecycle: active

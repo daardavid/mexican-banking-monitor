@@ -112,8 +112,8 @@ total. Until now it covered four banks.
   `config/institutions.yml` has the first month and, if it applies, the last month with source figures. The
   reader repeats those dates and a test keeps both equal. Outside its dates a bank is not expected. Inside
   them, an absent bank or value still quarantines the month.
-- **Reviewed gap.** CNBV prints net income, but no loans or deposits row, for Citi México (`040124`) from
-  January to July 2022. Those values are not expected and nothing replaces them. The metrics that need them
+- **Reviewed gap.** CNBV prints net income, but no loans (total or by stage) or deposits row, for Citi México
+  (`040124`) from January to July 2022. Those values are not expected and nothing replaces them. The metrics that need them
   have no value and record `missing_input`. A blank value still blocks the month.
 - **Labels.** The catalog label is checked for the banks with rows in the month.
 - **Unknown banks.** A bank code with values but without a definition does not stop the load. The month keeps

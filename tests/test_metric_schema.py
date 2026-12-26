@@ -13,7 +13,7 @@ from uuid import UUID
 import psycopg
 import pytest
 from psycopg import errors, sql
-from test_backfill import _synthetic_historical_csv
+from test_backfill import _synthetic_concept_catalog_csv, _synthetic_historical_csv
 from test_regulatory_slice import (
     FIXTURE_DIR,
     GIT_SHA,
@@ -809,7 +809,11 @@ def test_input_addressing_guard_fixed_institution_and_leap_year_offset(
         _publish(conn, bundle)
         run_backfill(
             conn,
-            _build_outcome(source, historical_csv=csv),
+            _build_outcome(
+                source,
+                historical_csv=csv,
+                concept_csv=_synthetic_concept_catalog_csv(),
+            ),
             store,
             source=source,
             git_sha=GIT_SHA,
