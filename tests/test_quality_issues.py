@@ -968,6 +968,7 @@ def test_failed_run_creates_one_blocker_and_operational_failure_creates_none(
             "artifact_retrieval_failed",
             "artifact_transport_failed",
             "artifact_http_status",
+            "window_beyond_source",
         }
     ) == OPERATIONAL_ERROR_CODES
 
