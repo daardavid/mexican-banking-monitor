@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from datetime import date
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -154,6 +155,7 @@ def _valid_documents() -> dict[str, dict[str, Any]]:
             "rankings": [],
             "drivers": [],
             "alerts": [],
+            "minimum_amounts": [],
         },
     }
 
@@ -386,6 +388,21 @@ def test_repository_config_bundle_is_valid_and_deterministic() -> None:
         "loans_yoy_growth",
         "deposits_yoy_growth",
     )
+    assert len(first.analytics.minimum_amounts) == 1
+    minimum = first.analytics.minimum_amounts[0]
+    assert minimum.code == "minimum_ratio_base"
+    assert minimum.definition_version == 1
+    assert minimum.lifecycle.value == "active"
+    assert minimum.minimum_amount == Decimal("250000000")
+    assert minimum.unit_code == "MXN"
+    assert [
+        (spec.metric_code, spec.base_roles) for spec in minimum.metrics
+    ] == [
+        ("loans_to_deposits", ("denominator",)),
+        ("delinquency_ratio", ("stage_3", "stages_1_2")),
+        ("loans_yoy_growth", ("base",)),
+        ("deposits_yoy_growth", ("base",)),
+    ]
     assert "formula:" not in (repository_root / "config" / "metrics.yml").read_text(
         encoding="utf-8"
     )
@@ -1252,6 +1269,118 @@ def _percentile() -> dict[str, Any]:
         "methodology_description": "Bank compared with its own trailing history.",
         "metric_codes": ["loans_to_deposits"],
     }
+
+
+def _minimum_amount() -> dict[str, Any]:
+    return {
+        "code": "minimum_ratio_base",
+        "definition_version": 1,
+        "label": "Minimum ratio base",
+        "lifecycle": "active",
+        "minimum_amount": "250000000",
+        "unit_code": "MXN",
+        "methodology_description": "Hide a ratio when its base amount is too low.",
+        "metrics": [
+            {
+                "metric_code": "loans_to_deposits",
+                "base_roles": ["denominator"],
+            }
+        ],
+    }
+
+
+def test_analytics_minimum_amount_validation_and_hash(tmp_path: Path) -> None:
+    config_dir = tmp_path / "config"
+    documents = _valid_documents()
+    documents["analytics.yml"]["minimum_amounts"] = [_minimum_amount()]
+    _write_bundle(config_dir, documents)
+
+    bundle = load_config_bundle(config_dir)
+    assert len(bundle.analytics.minimum_amounts) == 1
+    minimum = bundle.analytics.minimum_amounts[0]
+    assert minimum.minimum_amount == Decimal("250000000")
+    assert len(analytics_definition_hash(minimum)) == 64
+
+    # Extra fields are rejected.
+    extra = _minimum_amount()
+    extra["extra_key"] = "forbidden"
+    documents["analytics.yml"]["minimum_amounts"] = [extra]
+    _write_bundle(config_dir, documents)
+    with pytest.raises(ConfigValidationError, match="Extra inputs are not permitted"):
+        load_config_bundle(config_dir)
+
+    # The amount is exact positive decimal text, never a number or float.
+    for bad_amount in ("0", "-1", "abc", "Infinity", 250000000, 250000000.0, True):
+        item = _minimum_amount()
+        item["minimum_amount"] = bad_amount
+        documents["analytics.yml"]["minimum_amounts"] = [item]
+        _write_bundle(config_dir, documents)
+        with pytest.raises(ConfigValidationError):
+            load_config_bundle(config_dir)
+
+    # Empty roles, duplicate roles, empty metrics, and duplicate metric codes are rejected.
+    item = _minimum_amount()
+    item["metrics"][0]["base_roles"] = []
+    documents["analytics.yml"]["minimum_amounts"] = [item]
+    _write_bundle(config_dir, documents)
+    with pytest.raises(ConfigValidationError, match="base_roles must not be empty"):
+        load_config_bundle(config_dir)
+
+    item = _minimum_amount()
+    item["metrics"][0]["base_roles"] = ["denominator", "denominator"]
+    documents["analytics.yml"]["minimum_amounts"] = [item]
+    _write_bundle(config_dir, documents)
+    with pytest.raises(ConfigValidationError, match="duplicate base role: denominator"):
+        load_config_bundle(config_dir)
+
+    item = _minimum_amount()
+    item["metrics"] = []
+    documents["analytics.yml"]["minimum_amounts"] = [item]
+    _write_bundle(config_dir, documents)
+    with pytest.raises(ConfigValidationError, match="metrics must not be empty"):
+        load_config_bundle(config_dir)
+
+    item = _minimum_amount()
+    item["metrics"].append(deepcopy(item["metrics"][0]))
+    documents["analytics.yml"]["minimum_amounts"] = [item]
+    _write_bundle(config_dir, documents)
+    with pytest.raises(
+        ConfigValidationError, match="duplicate minimum amount metric code: loans_to_deposits"
+    ):
+        load_config_bundle(config_dir)
+
+    # Unknown metric and unknown role are cross-validated against metrics.yml.
+    item = _minimum_amount()
+    item["metrics"][0]["metric_code"] = "missing_metric"
+    documents["analytics.yml"]["minimum_amounts"] = [item]
+    _write_bundle(config_dir, documents)
+    with pytest.raises(ConfigValidationError, match="references unknown metric missing_metric"):
+        load_config_bundle(config_dir)
+
+    item = _minimum_amount()
+    item["metrics"][0]["base_roles"] = ["unknown_role"]
+    documents["analytics.yml"]["minimum_amounts"] = [item]
+    _write_bundle(config_dir, documents)
+    with pytest.raises(ConfigValidationError, match="unknown input role unknown_role"):
+        load_config_bundle(config_dir)
+
+    # Duplicate definition code and two active definitions for the same metric are rejected.
+    documents = _valid_documents()
+    documents["analytics.yml"]["minimum_amounts"] = [_minimum_amount(), _minimum_amount()]
+    _write_bundle(config_dir, documents)
+    with pytest.raises(ConfigValidationError, match="duplicate minimum amount code"):
+        load_config_bundle(config_dir)
+
+    second = _minimum_amount()
+    second["code"] = "other_minimum"
+    documents["analytics.yml"]["minimum_amounts"] = [_minimum_amount(), second]
+    _write_bundle(config_dir, documents)
+    with pytest.raises(ConfigValidationError, match="metric with an active minimum amount"):
+        load_config_bundle(config_dir)
+
+    second["lifecycle"] = "retired"
+    _write_bundle(config_dir, documents)
+    assert len(load_config_bundle(config_dir).analytics.minimum_amounts) == 2
 
 
 def test_analytics_percentile_contract_and_extra_fields_rejected(tmp_path: Path) -> None:

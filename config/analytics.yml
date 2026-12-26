@@ -105,3 +105,21 @@ alerts:
       - deposits_market_share
       - loans_yoy_growth
       - deposits_yoy_growth
+
+minimum_amounts:
+  - code: minimum_ratio_base
+    definition_version: 1
+    label: Minimum ratio base
+    lifecycle: active
+    minimum_amount: "250000000"
+    unit_code: MXN
+    methodology_description: Do not show a ratio for a bank when the exact sum of the configured base-role amounts is below the minimum amount in the configured unit. The stored and published values are unchanged.
+    metrics:
+      - metric_code: loans_to_deposits
+        base_roles: [denominator]
+      - metric_code: delinquency_ratio
+        base_roles: [stage_3, stages_1_2]
+      - metric_code: loans_yoy_growth
+        base_roles: [base]
+      - metric_code: deposits_yoy_growth
+        base_roles: [base]

@@ -18,7 +18,7 @@ from mx_bank_monitor.config.models import (
     percentile_definition_hash,
 )
 from mx_bank_monitor.dashboard import data as dashboard_data
-from mx_bank_monitor.dashboard.data import DEFAULT_ANALYTICS_PATH
+from mx_bank_monitor.dashboard.data import DEFAULT_ANALYTICS_PATH, LOW_AMOUNT_TEXT_ES
 from mx_bank_monitor.settings import get_settings
 
 APP_PATH = (
@@ -761,6 +761,8 @@ def test_app_missing_or_invalid_analytics_config_warns_and_keeps_page_working(
     assert "alertas del mes" in at.warning[0].value
     assert "ranking comparable" in at.warning[0].value
     assert "percentil histórico" in at.warning[0].value
+    assert "monto mínimo" in at.warning[0].value
+    assert "no se aplicó" in at.warning[0].value
     assert "Alertas del mes" not in [el.value for el in at.subheader]
     assert "Ranking de bancos cubiertos" not in [el.value for el in at.subheader]
     assert ("Mes", "junio 2026") in [(m.label, m.value) for m in at.metric]
@@ -1123,13 +1125,189 @@ def test_app_ranking_counts_a_bank_known_only_by_another_metric(
     assert any("de cualquier indicador" in el.value for el in at.caption)
 
 
+def test_app_hidden_low_amount_bank_hides_ratio_and_shows_notice_and_inputs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("MBM_SUPABASE_URL", BASE_URL)
+    monkeypatch.setenv("MBM_SUPABASE_PUBLISHABLE_KEY", PUBLISHABLE_KEY)
+
+    def deposits_row(
+        *,
+        institution_code: str,
+        institution_label: str,
+        period_end: str,
+        observation_id: int,
+        metric_value: str,
+        denominator: str,
+        numerator: str,
+    ) -> dict[str, Any]:
+        row = _row(
+            institution_code=institution_code,
+            institution_label=institution_label,
+            period_end=period_end,
+            observation_id=observation_id,
+            metric_value=metric_value,
+        )
+        row["inputs"][0]["value"] = denominator
+        row["inputs"][1]["value"] = numerator
+        return row
+
+    dataset = [
+        deposits_row(
+            institution_code="bank_alfa",
+            institution_label="Banco Alfa",
+            period_end="2026-06-30",
+            observation_id=1,
+            metric_value="0.950000000000000000",
+            denominator="1000000000",
+            numerator="950000000",
+        ),
+        deposits_row(
+            institution_code="bank_bajo",
+            institution_label="Banco Bajo",
+            period_end="2026-04-30",
+            observation_id=2,
+            metric_value="0.500000000000000000",
+            denominator="1000000000",
+            numerator="500000000",
+        ),
+        deposits_row(
+            institution_code="bank_bajo",
+            institution_label="Banco Bajo",
+            period_end="2026-05-31",
+            observation_id=3,
+            metric_value="0.600000000000000000",
+            denominator="1000000000",
+            numerator="600000000",
+        ),
+        deposits_row(
+            institution_code="bank_bajo",
+            institution_label="Banco Bajo",
+            period_end="2026-06-30",
+            observation_id=4,
+            metric_value="0.888812345678900000",
+            denominator="100000000.00",
+            numerator="88881234.56",
+        ),
+        deposits_row(
+            institution_code="bank_oculto",
+            institution_label="Banco Oculto",
+            period_end="2026-06-30",
+            observation_id=5,
+            metric_value="0.777700000000000000",
+            denominator="50000000.00",
+            numerator="38885000.00",
+        ),
+        deposits_row(
+            institution_code="bank_gamma",
+            institution_label="Banco Gamma",
+            period_end="2026-05-31",
+            observation_id=6,
+            metric_value="0.650000000000000000",
+            denominator="1000000000",
+            numerator="650000000",
+        ),
+    ]
+    _install_mock_http(monkeypatch, lambda req: _json_response(req, dataset))
+
+    at = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
+
+    assert not at.exception
+    assert at.selectbox[1].options == [
+        "Banco Alfa",
+        "Banco Bajo",
+        "Banco Gamma",
+        "Banco Oculto",
+    ]
+    assert [(m.label, m.value) for m in at.metric] == [
+        ("Mes", "junio 2026"),
+        ("Bancos con dato publicado", "3 de 4"),
+        ("Alcance", "Banco individual"),
+    ]
+
+    page_md = "\n".join(el.value for el in at.markdown)
+    assert (
+        "No se muestra el indicador de un banco cuando el monto entre el que se divide es "
+        "menor a 250 millones de pesos."
+    ) in page_md
+    assert "Monto muy bajo para calcular: Banco Bajo, Banco Oculto." in page_md
+    assert "Sin dato publicado para este mes: Banco Gamma." in page_md
+    missing_ranking = next(
+        el.value for el in at.markdown if "Bancos cubiertos excluidos del ranking" in el.value
+    )
+    assert "Banco Gamma." in missing_ranking
+    assert "Banco Bajo" not in missing_ranking
+    assert "Banco Oculto" not in missing_ranking
+    assert "1 de 4 bancos cubiertos con dato comparable" in page_md
+
+    page_text = _collect_page_text(at)
+    assert "88.88%" not in page_text
+    assert "0.888812345678900000" not in page_text
+    assert "77.77%" not in page_text
+    assert "0.777700000000000000" not in page_text
+    assert "Banco Bajo: no tiene dato publicado" not in page_text
+    assert "Banco Oculto: no tiene dato publicado" not in page_text
+
+    month_df = next(
+        table.value for table in at.dataframe if "Valor exacto" in table.value.columns
+    )
+    for label in ("Banco Bajo", "Banco Oculto"):
+        hidden_row = month_df[month_df["Banco"] == label].iloc[0]
+        assert hidden_row["Valor"] == LOW_AMOUNT_TEXT_ES
+        assert hidden_row["Valor exacto"] == ""
+    alfa_row = month_df[month_df["Banco"] == "Banco Alfa"].iloc[0]
+    assert alfa_row["Valor"] == "95.00%"
+
+    # Hidden bank detail: notice, gap in the line chart, and inputs in the expander.
+    at.selectbox[1].select("Banco Bajo").run()
+    assert not at.exception
+    assert "monto muy bajo para calcular" in "\n".join(
+        el.value for el in at.markdown
+    ).lower()
+    assert "**Banco Bajo** (junio 2026): monto muy bajo para calcular." in [
+        el.value for el in at.markdown
+    ]
+    line_trace = _plotly_specs(at)[1]["data"][0]
+    assert line_trace["x"] == ["abril 2026", "mayo 2026", "junio 2026"]
+    assert line_trace["y"][:2] == [50.0, 60.0]
+    assert line_trace["y"][2] is None
+    lineage = _expander(at, "De dónde sale este dato")
+    inputs_df = lineage.dataframe[0].value
+    assert list(inputs_df["Valor"]) == [
+        "100,000,000.00 MXN",
+        "88,881,234.56 MXN",
+    ]
+    assert "monto muy bajo para calcular" in "\n".join(
+        el.value for el in lineage.markdown
+    ).lower()
+    assert "88.88%" not in _collect_page_text(at)
+    assert "Meses sin dato dentro de la ventana histórica: junio 2026" not in "\n".join(
+        el.value for el in at.markdown
+    )
+
+    # A bank whose rows are all hidden is still offered and keeps its inputs visible.
+    at.selectbox[1].select("Banco Oculto").run()
+    assert not at.exception
+    assert "**Banco Oculto** (junio 2026): monto muy bajo para calcular." in [
+        el.value for el in at.markdown
+    ]
+    occult_inputs = _expander(at, "De dónde sale este dato").dataframe[0].value
+    assert list(occult_inputs["Valor"]) == [
+        "50,000,000.00 MXN",
+        "38,885,000.00 MXN",
+    ]
+    assert "77.77%" not in _collect_page_text(at)
+    _assert_no_secrets(at)
+
+
 def test_app_opens_on_the_same_indicator_when_a_new_one_sorts_first(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("MBM_SUPABASE_URL", BASE_URL)
     monkeypatch.setenv("MBM_SUPABASE_PUBLISHABLE_KEY", PUBLISHABLE_KEY)
-    dataset = [
-        _row(
+    dataset: list[dict[str, Any]] = []
+    for number, code in enumerate(("delinquency_ratio", "deposits_market_share"), start=1):
+        row = _row(
             metric_code=code,
             institution_code="bank_alpha",
             institution_label="Banco Alfa",
@@ -1137,8 +1315,12 @@ def test_app_opens_on_the_same_indicator_when_a_new_one_sorts_first(
             observation_id=number,
             metric_value="0.05",
         )
-        for number, code in enumerate(("delinquency_ratio", "deposits_market_share"), start=1)
-    ]
+        if code == "delinquency_ratio":
+            row["inputs"][0]["role"] = "stage_3"
+            row["inputs"][0]["concept_code"] = "loans_stage_3"
+            row["inputs"][1]["role"] = "stages_1_2"
+            row["inputs"][1]["concept_code"] = "loans_stages_1_2"
+        dataset.append(row)
     _install_mock_http(monkeypatch, lambda req: _json_response(req, dataset))
 
     at = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
@@ -1146,3 +1328,28 @@ def test_app_opens_on_the_same_indicator_when_a_new_one_sorts_first(
     assert not at.exception
     assert at.selectbox[0].options[0] == "Índice de morosidad (IMOR)"
     assert at.selectbox[0].value == "Participación en captación tradicional"
+
+
+def test_app_shows_no_value_when_the_minimum_amount_cannot_be_checked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("MBM_SUPABASE_URL", BASE_URL)
+    monkeypatch.setenv("MBM_SUPABASE_PUBLISHABLE_KEY", PUBLISHABLE_KEY)
+    row = _row(
+        institution_code="bank_alfa",
+        institution_label="Banco Alfa",
+        period_end="2026-06-30",
+        observation_id=1,
+        metric_value="0.950000000000000000",
+    )
+    row["inputs"][0]["unit_code"] = "USD"
+    _install_mock_http(monkeypatch, lambda req: _json_response(req, [row]))
+
+    at = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
+
+    assert not at.exception
+    assert [item.value for item in at.error] == [
+        "No fue posible revisar los montos mínimos de los indicadores. "
+        "Intenta de nuevo más tarde."
+    ]
+    assert "95.00%" not in _collect_page_text(at)
