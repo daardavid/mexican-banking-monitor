@@ -6,6 +6,7 @@ from datetime import date
 from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
+from uuid import UUID
 
 import pytest
 from test_metric_engine import _backfill_periods, _calculate, _metric_by_code
@@ -19,6 +20,7 @@ from mx_bank_monitor.dashboard.data import (
 )
 from mx_bank_monitor.domain.metric_engine import METRIC_IMPLEMENTATIONS, MetricUndefinedError
 from mx_bank_monitor.ingestion.artifacts import LocalArtifactStore
+from mx_bank_monitor.persistence import metric_runs
 
 _RETURN = METRIC_IMPLEMENTATIONS["return_on_average_balance"]
 # The thirteen months that end in June 2026.
@@ -59,6 +61,38 @@ def test_december_uses_the_full_year_figure() -> None:
     inputs["income_m00"] = Decimal("0.03")
     # The other year-to-date figures cancel out.
     assert _RETURN.value(inputs, 12) == Fraction(3, 10_000)
+
+
+def test_the_engine_passes_the_calendar_month_of_each_observation() -> None:
+    periods = (date(2025, 1, 31), date(2025, 6, 30), date(2025, 12, 31))
+    inputs = [
+        metric_runs._Input(role, UUID(int=1), "bank", period, 1, UUID(int=2), "EXACT", value)
+        for period in periods
+        for role, value in _inputs(["7", *["1"] * 12], period.month, ["48"] * 12).items()
+    ]
+    observations, skipped = metric_runs._calculate(
+        _metric_by_code("return_on_assets"), _RETURN, inputs, []
+    )
+    assert [(item.period_end, item.value) for item in observations] == [
+        (period, Decimal("0.25")) for period in periods
+    ]
+    assert not skipped
+
+
+@pytest.mark.parametrize(
+    ("months", "expected"),
+    [
+        (0, date(2026, 3, 31)),
+        (1, date(2026, 2, 28)),
+        (2, date(2026, 1, 31)),
+        (3, date(2025, 12, 31)),
+        (12, date(2025, 3, 31)),
+        (25, date(2024, 2, 29)),
+        (120, date(2016, 3, 31)),
+    ],
+)
+def test_months_before_keeps_the_month_end(months: int, expected: date) -> None:
+    assert metric_runs._months_before(date(2026, 3, 31), months) == expected
 
 
 def test_losses_give_a_negative_return() -> None:

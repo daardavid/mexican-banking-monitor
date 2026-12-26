@@ -22,14 +22,15 @@ there is no migration. The formula is told the calendar month, because January s
 ## Checks
 
 1. **The formula is CNBV's.** CNBV publishes in the same file the twelve-month net income (`40200015`), the ROA
-   (`40200001`), and the ROE (`40200002`). Our formula gives the same twelve-month income in 5,888 of 5,888 cases,
-   and the same ROA and ROE in 5,896 of 5,896 cases each. The cases are every covered bank and the total, with both
-   `saldo` codes.
+   (`40200001`), and the ROE (`40200002`). Adding the monthly results gives the same twelve-month income in 5,888 of
+   5,888 cases. CNBV's own twelve-month income over the average balance gives the same ROA and ROE in 5,896 of 5,896
+   cases each. The whole formula, with its 25 inputs, can be calculated in 5,886 of them and is equal in all. The cases
+   are every covered bank and the total, January 2022 to October 2026, with both `saldo` codes.
 2. **The stored values are right.** The metric engine stored 1,644 values of each metric for January 2024 to September
    2026. All of them equal CNBV's ROA and ROE.
 3. **Three published values are not calculated**, for each metric: Bineo in December 2024, Openbank in October 2025,
    and Hey Banco in January 2026. It is the twelfth month of each bank. CNBV gives a value then, and our metric also
-   needs the month before the first one. From the thirteenth month on, no value is missing.
+   asks for the month before the first one (for Bineo that input would not change the result). From the thirteenth month on, no value is missing.
 4. **Local load.** The file ran over databases that already held the 57 months of the three earlier concepts. No month
    was quarantined, no fact was pending, and the earlier facts did not change.
 

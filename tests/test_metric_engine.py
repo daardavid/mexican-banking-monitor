@@ -29,6 +29,7 @@ from typer.testing import CliRunner
 
 from mx_bank_monitor import cli
 from mx_bank_monitor.config.models import ConfigBundle, MetricDefinition
+from mx_bank_monitor.domain import metric_engine
 from mx_bank_monitor.domain.metric_engine import (
     METRIC_IMPLEMENTATIONS,
     MetricImplementation,
@@ -141,6 +142,13 @@ def test_implementation_changes_need_a_new_definition_version() -> None:
         if item.lifecycle.value == "active"
     }
     assert current == REVIEWED_IMPLEMENTATIONS
+    # These also decide the result.
+    shared = sha256(inspect.getsource(MetricImplementation.value).encode()).hexdigest()
+    assert shared == "30c3c758159572f2be198cd49c5b7b26e5b9339bddf74e29aa6c335e65b57751"
+    assert metric_engine._YEAR == 12
+    assert {key for key, item in METRIC_IMPLEMENTATIONS.items() if item.uses_month} == {
+        "return_on_average_balance"
+    }
 
 
 @pytest.fixture
