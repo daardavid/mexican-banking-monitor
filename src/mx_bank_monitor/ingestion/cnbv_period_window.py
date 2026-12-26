@@ -56,8 +56,10 @@ WINDOW_INSTITUTIONS: Final[tuple[str, ...]] = (
 WINDOW_CONCEPTS: Final[tuple[str, ...]] = THREE_PERIOD_SELECTION.concepts
 
 # Months in which a bank reports, when they do not span the whole window. They repeat the
-# registration dates of config/institutions.yml, and a test keeps both equal. Outside them a bank
-# is not expected; inside them an absent bank is a gap that blocks the month.
+# registration dates of config/institutions.yml, and a test keeps both equal. A bank that stops
+# after its registration was published gets its last month only here, because a published
+# registration cannot be closed (ADR 0016). Outside its months a bank is not expected; inside them
+# an absent bank is a gap that blocks the month.
 FIRST_PERIOD_BY_INSTITUTION: Final[Mapping[str, str]] = MappingProxyType(
     {
         "040165": "202401",

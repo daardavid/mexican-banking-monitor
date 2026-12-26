@@ -306,8 +306,9 @@ not a changelog and does not make the roadmap executable.
 - `feat/all-banks-window` extends the reviewed definitions and `mbm backfill` from four banks to the 56 banks
   with figures since January 2022, each with its own first and last month (ADR 0016 amendment, evidence in
   `docs/qa/cnbv-all-banks.md`). It has no migration. Production still holds the four banks and the system total:
-  the other banks need a new run of `Load CNBV history`, which the owner has not authorized yet. Until that run,
-  `mbm backfill-report` shows the loaded months as incomplete.
+  the other banks need one new run of `Load CNBV history` over the whole window (January 2022 to the last closed
+  month), which the owner has not authorized yet. Until that run, `mbm backfill-report` shows the loaded months as
+  incomplete. Before it, the owner must decide how to treat ratios with a divisor close to zero (same evidence).
 - Production has real facts, calculated metrics, and the public v1 dataset. See "Production data".
 
 ## Architecture status

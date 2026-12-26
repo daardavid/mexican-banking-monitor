@@ -583,8 +583,8 @@ def _build_month_report(
         notes.append("unfinished_run")
     if hash_state == "text_differs":
         notes.append("text_differs")
-    if latest_completed_run is not None:
-        notes.extend(f"unregistered_{code}" for code in latest_completed_run.unregistered)
+    if latest_finished_run is not None:
+        notes.extend(f"unregistered_{code}" for code in latest_finished_run.unregistered)
 
     sorted_reasons = tuple(sorted(reasons))
     status: MonthStatus = "ready" if not sorted_reasons else "blocked"

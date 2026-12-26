@@ -10,6 +10,7 @@ from pathlib import Path
 
 import psycopg
 import pytest
+from conftest import FIRST_REVIEWED_INSTITUTIONS, first_reviewed_bundle
 from test_regulatory_slice import (
     CONFIG_DIR,
     GIT_SHA,
@@ -35,6 +36,7 @@ from mx_bank_monitor.persistence.backfill import run_backfill
 from mx_bank_monitor.persistence.backfill_report import build_backfill_report
 
 _WINDOW_START = date(2022, 1, 1)
+_FIRST_LATER_ENDING = date(2026, 9, 30)
 
 
 def _full_bundle_and_source() -> tuple[ConfigBundle, SourceDefinition]:
@@ -129,10 +131,17 @@ def test_window_institutions_and_bounds_match_yaml_config() -> None:
         for registration in registrations
         if registration.valid_to is not None
     }
-    assert yaml_valid_to == {
+    reader_valid_to = {
         code: _month_last_day(period)
         for code, period in LAST_PERIOD_BY_INSTITUTION.items()
     }
+    assert yaml_valid_to.items() <= reader_valid_to.items()
+    # A published registration cannot be closed, so a later ending exists only in the reader.
+    assert all(
+        last_day >= _FIRST_LATER_ENDING
+        for code, last_day in reader_valid_to.items()
+        if code not in yaml_valid_to
+    )
 
     yaml_late_starts = {
         registration.registration_code: registration.valid_from
@@ -432,3 +441,92 @@ def test_backfill_records_unregistered_bank_note_and_preserves_on_resume(
 
     assert [item.status for item in second.periods] == ["skipped", "skipped"]
     assert [item.unregistered for item in second.periods] == [(), ("040999",)]
+
+
+def test_quarantined_month_still_shows_its_unregistered_bank(
+    migrated_database_url: str,
+    tmp_path: Path,
+) -> None:
+    bundle, source = _full_bundle_and_source()
+    outcome = _build_outcome(
+        source,
+        historical_csv=_historical_csv(
+            ("202306",),
+            drop=lambda _period, entidad, _concept, _saldo: entidad == "040012",
+            extra_rows=('40,40100185,"040999","202306",130,5000.25',),
+        ),
+        institution_csv=_institution_catalog_csv(bundle, extra_codes=("040999",)),
+    )
+
+    with psycopg.connect(migrated_database_url) as connection:
+        _publish(connection, bundle)
+        report = run_backfill(
+            connection,
+            outcome,
+            LocalArtifactStore(tmp_path),
+            source=source,
+            git_sha=GIT_SHA,
+            periods=("202306",),
+            resume=True,
+        )
+        quality = build_backfill_report(
+            connection, source_code="cnbv_portfolio", periods=("202306",)
+        )
+
+    assert [item.status for item in report.periods] == ["quarantined"]
+    assert report.periods[0].unregistered == ("040999",)
+    assert quality.ready is False
+    assert quality.periods[0].notes == ("unregistered_040999",)
+
+
+def test_every_bank_loads_over_a_month_that_held_only_the_first_banks(
+    migrated_database_url: str,
+    tmp_path: Path,
+) -> None:
+    bundle, source = _full_bundle_and_source()
+    period = "202306"
+    outcome = _build_outcome(
+        source,
+        historical_csv=_historical_csv((period,)),
+        institution_csv=_institution_catalog_csv(bundle),
+    )
+    store = LocalArtifactStore(tmp_path)
+    first_count = sum(
+        entidad in FIRST_REVIEWED_INSTITUTIONS
+        for entidad, _concept, _saldo in expected_combinations(period)
+    )
+    full_count = len(expected_combinations(period))
+
+    with psycopg.connect(migrated_database_url) as connection:
+        with pytest.MonkeyPatch.context() as patch:
+            for module in ("ingestion.cnbv_period_window", "persistence.backfill_report"):
+                patch.setattr(
+                    f"mx_bank_monitor.{module}.WINDOW_INSTITUTIONS", FIRST_REVIEWED_INSTITUTIONS
+                )
+            _publish(connection, first_reviewed_bundle(bundle))
+            before = run_backfill(
+                connection, outcome, store, source=source, git_sha=GIT_SHA, periods=(period,)
+            )
+        _publish(connection, bundle)
+        after = run_backfill(
+            connection, outcome, store, source=source, git_sha=GIT_SHA, periods=(period,)
+        )
+        again = run_backfill(
+            connection, outcome, store, source=source, git_sha=GIT_SHA, periods=(period,)
+        )
+        quality = build_backfill_report(
+            connection, source_code="cnbv_portfolio", periods=(period,)
+        )
+
+    assert before.facts_inserted == first_count < full_count
+    assert (after.facts_inserted, after.facts_unchanged) == (full_count - first_count, first_count)
+    assert [item.status for item in again.periods] == ["skipped"]
+    assert quality.ready is True
+    assert (
+        _scalar(
+            migrated_database_url,
+            "select count(*) from reported.reported_facts "
+            "where predecessor_reported_fact_id is not null",
+        )
+        == 0
+    )

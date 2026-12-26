@@ -119,8 +119,12 @@ total. Until now it covered four banks.
 - **Unknown banks.** A bank code with values but without a definition does not stop the load. The month keeps
   the code in its run, and the output and the quality report show it, until a reviewed definition adds it.
 - **A bank that stops reporting later.** The first month without it is quarantined until a person reviews
-  the reason and adds its last month to the reader. A published registration cannot be closed, so its
+  the reason and adds its last month to the reader only. A published registration cannot be closed, so its
   metrics keep recording `missing_input`.
+- **Loading over existing months.** New banks change the rows of every month, so a run over loaded months
+  adds the missing values and keeps the stored ones. Load the whole window in one run: the metrics expect every
+  registered bank in every stored month, and a partial load records thousands of `missing_input` warnings that
+  close only when the other months arrive.
 
 The code identifies the bank, not its name: `040138` was ABC Capital and is now Ualá. A registration date is
 the start of evidence, not a licensing date (ADR 0012).
