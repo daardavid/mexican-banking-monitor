@@ -82,6 +82,16 @@ def _pdf_bytes(items: list[tuple[int, int, str]]) -> bytes:
     return bytes(output)
 
 
+TOTAL_TEXT = {"CCF": "16.44", "CCB": "18.13", "ICAP": "19.61"}
+
+
+def _with_total(rows, values):  # type: ignore[no-untyped-def]
+    """The readers require the total row, so the tests that do not care about it get one."""
+    if not rows or any(str(name).startswith("Total") for name, _, _ in rows):
+        return rows
+    return [*rows, ("Total Banca Múltiple", values, None)]
+
+
 def _make_pdf(
     *,
     period_text: str = _PERIOD_202401,
@@ -89,7 +99,9 @@ def _make_pdf(
     rows: list[tuple[str, dict[str, str], str | None]] | None = None,
     name_offset: float = -1.5,
     start_top: int = 130,
+    total: bool = True,
 ) -> bytes:
+    rows = _with_total(rows, TOTAL_TEXT) if total else rows
     column_x = {"CCF": 220, "CCB": 320, "ICAP": 420}
     labels = {"CCF": "CCF3/", "CCB": "CCB4/", "ICAP": "ICAP"}
     items: list[tuple[int, int, str]] = [(50, 80, period_text)]
@@ -112,7 +124,9 @@ def _xlsx_bytes(
     order: tuple[str, str, str] = ("CCF", "CCB", "ICAP"),
     rows: list[tuple[str, list[object], object]] | None = None,
     footnote: bool = True,
+    total: bool = True,
 ) -> bytes:
+    rows = _with_total(rows, [16.44, 18.13, 19.61]) if total else rows
     workbook = Workbook()
     sheet = workbook.active
     sheet.title = "Art_121"
@@ -227,7 +241,10 @@ def test_pdf_reads_column_order_from_header_both_ways() -> None:
 def test_bulletin_reads_column_order_from_header_both_ways() -> None:
     content = _xlsx_bytes(
         order=("ICAP", "CCB", "CCF"),
-        rows=[("BBVA México", [22.03, 21.02, 20.01], "I")],
+        rows=[
+            ("BBVA México", [22.03, 21.02, 20.01], "I"),
+            ("Total Banca Múltiple", [22.03, 21.02, 20.01], None),
+        ],
     )
     table = parse_capital_bulletin(content, "BE_BM_202402.xlsx")
     assert table.period == "202401"
@@ -257,18 +274,17 @@ def test_pdf_name_above_numbers_and_footnote_names() -> None:
         "CIBanco",
         "Bankaool",
         "Openbank México",
+        "Total Banca Múltiple",
     ]
-    assert [row.institution_code for row in table.rows] == ["cibanco", "bankaool", "openbank"]
+    assert [row.institution_code for row in table.rows] == ["cibanco", "bankaool", "openbank", None]
     assert table.rows[0].locator.startswith("page 1, line ")
     assert normalize_bank_name("Bankaool 6/") == "Bankaool"
 
 
-def test_pdf_image_only_is_table_not_readable() -> None:
+def test_pdf_without_a_readable_table_is_table_not_readable() -> None:
     content = _pdf_bytes(
         [
             (50, 80, "CIFRAS AL 31 DE ENERO DE 2025 1/"),
-            (50, 100, "C C B 2 / C C F 3 / I C A P 4 /"),
-            (50, 130, "B a n c o A z t e c a 1 3 . 8 9"),
         ]
     )
     assert _error_code(parse_capital_pdf, content, "ICAP_BM_202501.pdf") == "table_not_readable"
@@ -479,18 +495,18 @@ def test_single_file_months_and_two_bulletins() -> None:
     assert only_bulletin.status == "single_file"
     assert only_bulletin.files == ("BE_BM_202402.xlsx",)
     assert only_bulletin.rows[0].ccf == Decimal("12.153835")
-    bulletin_two = parse_capital_bulletin(xlsx_bytes, "BE_BM_202403.xlsx")
+    bulletin_two = parse_capital_bulletin(xlsx_bytes, "BE_BM_202401.xlsx")
     first_bulletin = parse_capital_bulletin(xlsx_bytes, "BE_BM_202402.xlsx")
     month = reconcile_capital([pdf, first_bulletin, bulletin_two])[0]
     assert month.status == "verified_two_files"
     assert month.rows[0].files == (
+        "BE_BM_202401.xlsx",
         "BE_BM_202402.xlsx",
-        "BE_BM_202403.xlsx",
         "ICAP_BM_202401.pdf",
     )
     bad_two = parse_capital_bulletin(
         _xlsx_bytes(rows=[("BBVA México", [12.16, 12.3, 12.45], "I")]),
-        "BE_BM_202403.xlsx",
+        "BE_BM_202401.xlsx",
     )
     conflict = reconcile_capital([pdf, first_bulletin, bad_two])[0]
     assert conflict.status == "conflict"
@@ -517,7 +533,7 @@ def test_cli_writes_csv_and_handles_warnings_conflicts_and_force(tmp_path: Path)
     )
     assert result.exit_code == 0
     assert "period 202401 verified_two_files banks=2" in result.output
-    assert "period 202402 single_file banks=1" in result.output
+    assert "period 202402 single_file banks=2" in result.output
     assert "ICAP_BM_202501.pdf" in result.output
     assert "table_not_readable" in result.output
     with output.open(encoding="utf-8", newline="") as handle:
@@ -535,7 +551,7 @@ def test_cli_writes_csv_and_handles_warnings_conflicts_and_force(tmp_path: Path)
         "sha256",
         "locators",
     ]
-    assert len(rows) == 3
+    assert len(rows) == 4
     assert rows[0]["period"] == "202401"
     assert rows[0]["institution_code"] == "bbva_mexico"
     assert rows[0]["bank_label"] == "BBVA México"
@@ -627,3 +643,105 @@ def test_capital_module_uses_no_inexact_binary_numbers() -> None:
     assert "float" not in source
     assert "round(" not in source
     assert isinstance(CapitalRow, type)
+
+
+def _letter_spaced(items: list[tuple[int, int, str]]) -> bytes:
+    """Place each letter on its own, as some official files do."""
+    placed: list[tuple[int, int, str]] = []
+    for left, top, text in items:
+        for character in text.replace(" ", ""):
+            placed.append((left, top, character))
+            left += 6 if character in "Il/.i" else 9
+    return _pdf_bytes(placed)
+
+
+def test_pdf_with_separated_letters_is_read_by_cell() -> None:
+    content = _letter_spaced(
+        [
+            (20, 80, "CIFRAS AL 31 DE ENERO DE 2025"),
+            (240, 100, "CCB2/"),
+            (340, 100, "CCF3/"),
+            (440, 100, "ICAP4/"),
+            (20, 130, "Banco Azteca"),
+            (240, 130, "13.89"),
+            (340, 130, "12.89"),
+            (440, 130, "14.43"),
+            (540, 130, "I"),
+            (100, 143, "6/"),
+            (20, 146, "Bankaool"),
+            (240, 145, "8.79"),
+            (340, 145, "8.79"),
+            (440, 145, "8.79"),
+            (540, 145, "II"),
+            (20, 160, "Total Banca Múltiple"),
+            (240, 160, "17.61"),
+            (340, 160, "16.16"),
+            (440, 160, "19.46"),
+            (20, 175, "1/Proporcionada"),
+        ]
+    )
+    table = parse_capital_pdf(content, "ICAP_BM_202501.pdf")
+    assert [
+        (r.source_label, str(r.ccf), str(r.ccb), str(r.icap), r.category) for r in table.rows
+    ] == [
+        ("Banco Azteca", "12.89", "13.89", "14.43", "I"),
+        ("Bankaool", "8.79", "8.79", "8.79", "II"),
+        ("Total Banca Múltiple", "16.16", "17.61", "19.46", None),
+    ]
+
+
+def test_a_table_cut_before_its_total_is_rejected() -> None:
+    values = {"CCF": "10.00", "CCB": "11.00", "ICAP": "12.00"}
+    pdf = _make_pdf(rows=[("Banorte", values, "I")], total=False)
+    assert _error_code(parse_capital_pdf, pdf, "ICAP_BM_202401.pdf") == "table_incomplete"
+    bulletin = _xlsx_bytes(rows=[("Banorte", [10.0, 11.0, 12.0], "I")], total=False)
+    assert _error_code(parse_capital_bulletin, bulletin, "BE_BM_202402.xlsx") == "table_incomplete"
+
+
+def _table_with(extra: list[tuple[int, int, str]]) -> bytes:
+    return _pdf_bytes(
+        [
+            (50, 80, _PERIOD_202401),
+            (220, 100, "CCF3/"),
+            (320, 100, "CCB4/"),
+            (420, 100, "ICAP"),
+            *extra,
+            (50, 160, "Total Banca Múltiple"),
+            (220, 160, "16.44"),
+            (320, 160, "18.13"),
+            (420, 160, "19.61"),
+        ]
+    )
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        [(50, 130, "HSBC")],
+        [(50, 130, "HSBC"), (320, 130, "12.15"), (420, 130, "12.30"), (520, 130, "12.45")],
+        [
+            (50, 130, "HSBC"),
+            (220, 130, "12.15"),
+            (320, 130, "12.30"),
+            (420, 130, "12.45"),
+            (500, 130, "N.A. x"),
+        ],
+        [
+            (50, 175, "HSBC"),
+            (220, 175, "12.15"),
+            (320, 175, "12.30"),
+            (420, 175, "12.45"),
+        ],
+    ],
+    ids=["no numbers", "shifted columns", "unknown category", "after the total"],
+)
+def test_a_bank_line_is_never_skipped_or_shifted(extra: list[tuple[int, int, str]]) -> None:
+    content = _table_with(extra)
+    assert _error_code(parse_capital_pdf, content, "ICAP_BM_202401.pdf") == "row_not_recognized"
+
+
+def test_corrupt_files_and_wrong_bulletin_months_have_their_own_code() -> None:
+    assert _error_code(parse_capital_pdf, b"x", "ICAP_BM_202401.pdf") == "file_corrupt"
+    assert _error_code(parse_capital_bulletin, b"x", "BE_BM_202401.xlsx") == "file_corrupt"
+    late = _xlsx_bytes(rows=_xlsx_rows())
+    assert _error_code(parse_capital_bulletin, late, "BE_BM_202404.xlsx") == "period_mismatch"

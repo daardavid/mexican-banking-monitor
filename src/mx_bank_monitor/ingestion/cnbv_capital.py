@@ -7,6 +7,7 @@ inexact binary numbers.
 
 from __future__ import annotations
 
+import ctypes
 import io
 import re
 import unicodedata
@@ -20,6 +21,8 @@ from typing import Any, Final, Literal
 
 import openpyxl  # type: ignore[import-untyped]
 import pdfplumber
+import pypdfium2  # type: ignore[import-untyped]
+import pypdfium2.raw as pdfium_raw  # type: ignore[import-untyped]
 
 type CapitalKind = Literal["pdf", "bulletin"]
 type CapitalStatus = Literal["verified_two_files", "single_file", "conflict"]
@@ -33,6 +36,16 @@ _PERIOD_RE: Final = re.compile(
     r"cifras\s+al\s+\d{1,2}\s+de\s+([^\W\d_]+)(?:\s+de)?\s+(20\d{2})",
     re.IGNORECASE,
 )
+_COMPACT_PERIOD_RE: Final = re.compile(
+    r"cifrasal\d{1,2}de([^\W\d_]+?)(?:de)?(20\d{2})", re.IGNORECASE
+)
+# The only text without numbers that stands between the header and the first bank.
+_HEADER_FRAGMENT_RE: Final = re.compile(
+    r"(?:(?:instituci[oó]n|categor[ií]a|%|\d\s*/)\s*)+", re.IGNORECASE
+)
+_CATEGORIES: Final = frozenset({"I", "II", "III", "IV", "V"})
+_CELL_GAP: Final = Decimal(6)
+_BASELINE_GAP: Final = Decimal("0.6")
 _FILENAME_PERIOD_RE: Final = re.compile(
     r"(20\d{2}(?:0[1-9]|1[0-2]))\.(?:pdf|xlsx)$", re.IGNORECASE
 )
@@ -55,7 +68,9 @@ _MONTHS: Final[Mapping[str, int]] = MappingProxyType(
 _NUMBER_RE: Final = re.compile(r"^-?(?:\d{1,3}(?:,\d{3})*|\d+)\.\d{2}$")
 _NUMERIC_LIKE_RE: Final = re.compile(r"^[+-]?[\d,]+(?:\.\d+)?%?$")
 _HEADER_KEY_RE: Final = re.compile(r"^(CCF|CCB|ICAP)(?![A-Z])")
-_FOOTER_MARK_RE: Final = re.compile(r"^\d+\s*/")
+_FOOTER_MARK_RE: Final = re.compile(r"^\d+\s*/\s*[^\W\d_]")
+# A raised footnote number can be a line of its own next to a bank name.
+_LONE_MARK_RE: Final = re.compile(r"^(?:\d+\s*/\s*)+$")
 _LINE_TOLERANCE: Final = Decimal("2.5")
 _TOLERANCE: Final = Decimal("0.005")
 
@@ -135,6 +150,16 @@ BANK_INSTITUTION_CODES: Final[Mapping[str, str]] = MappingProxyType(
         "CBM Banco": "citi_mexico",
         "Openbank México": "openbank",
     }
+)
+
+
+def _compact(text: str) -> str:
+    return _SPACE_RE.sub("", text).casefold()
+
+
+# Some PDFs separate every letter, so their names can only be compared without spaces.
+_NAMES_WITHOUT_SPACES: Final[Mapping[str, str]] = MappingProxyType(
+    {_compact(name): name for name in BANK_INSTITUTION_CODES}
 )
 
 
@@ -283,7 +308,7 @@ def _fold_month(raw: str) -> str:
 
 def _period_from_text(text: str) -> str | None:
     normalized = _SPACE_RE.sub(" ", text).strip()
-    match = _PERIOD_RE.search(normalized)
+    match = _PERIOD_RE.search(normalized) or _COMPACT_PERIOD_RE.search(_compact(text))
     if match is None:
         if _CIFRAS_RE.search(normalized) is not None:
             raise CapitalTableError(
@@ -308,7 +333,7 @@ def _extract_pdf_lines(content: bytes) -> list[_Line]:
         document = pdfplumber.open(io.BytesIO(content))
     except Exception as error:
         raise CapitalTableError(
-            "table_not_readable", f"PDF could not be opened: {error}"
+            "file_corrupt", f"PDF could not be opened: {error}"
         ) from error
     try:
         with document:
@@ -329,26 +354,86 @@ def _extract_pdf_lines(content: bytes) -> list[_Line]:
                             y=(_coord(raw["top"]) + _coord(raw["bottom"])) / 2,
                         )
                     )
-                page_lines: list[_Line] = []
-                for word in sorted(words, key=lambda item: (item.y, item.x0)):
-                    if page_lines and abs(page_lines[-1].y - word.y) <= _LINE_TOLERANCE:
-                        page_lines[-1].words.append(word)
-                    else:
-                        page_lines.append(
-                            _Line(
-                                page=page_number,
-                                number=len(page_lines) + 1,
-                                y=word.y,
-                                words=[word],
-                            )
-                        )
-                lines.extend(page_lines)
+                lines.extend(_group_lines(words, page_number))
     except CapitalTableError:
         raise
     except Exception as error:
         raise CapitalTableError(
-            "table_not_readable", f"PDF could not be read: {error}"
+            "file_corrupt", f"PDF could not be read: {error}"
         ) from error
+    return lines
+
+
+type _Character = tuple[Decimal, Decimal, Decimal, str]  # Baseline, left, right, text.
+
+
+def _extract_letter_spaced_lines(content: bytes) -> list[_Line]:
+    """Read the characters one by one and join those of a cell, without any space.
+
+    In some months pdfplumber returns each letter as a word. A gap wider than ``_CELL_GAP``
+    separates two cells. Coordinates only decide what belongs together, never a value.
+    """
+    lines: list[_Line] = []
+    document = pypdfium2.PdfDocument(content)
+    try:
+        for page_number, page in enumerate(document, start=1):
+            text_page = page.get_textpage()
+            height = page.get_height()
+            characters: list[_Character] = []
+            for index in range(text_page.count_chars()):
+                character = chr(pdfium_raw.FPDFText_GetUnicode(text_page, index))
+                if not character.strip():
+                    continue
+                left, right, bottom, top = (ctypes.c_double() for _ in range(4))
+                x, y = ctypes.c_double(), ctypes.c_double()
+                pdfium_raw.FPDFText_GetCharBox(text_page, index, left, right, bottom, top)
+                pdfium_raw.FPDFText_GetCharOrigin(text_page, index, x, y)
+                characters.append(
+                    (
+                        _coord(height - y.value),
+                        _coord(left.value),
+                        _coord(right.value),
+                        character,
+                    )
+                )
+            baselines: list[list[_Character]] = []
+            for item in sorted(characters):
+                if baselines and item[0] - baselines[-1][0][0] <= _BASELINE_GAP:
+                    baselines[-1].append(item)
+                else:
+                    baselines.append([item])
+            words: list[_Word] = []
+            for baseline in baselines:
+                cells: list[list[_Character]] = []
+                for item in sorted(baseline, key=lambda value: value[1]):
+                    if cells and item[1] - cells[-1][-1][2] <= _CELL_GAP:
+                        cells[-1].append(item)
+                    else:
+                        cells.append([item])
+                words.extend(
+                    _Word(
+                        text="".join(value[3] for value in cell),
+                        x0=cell[0][1],
+                        x1=cell[-1][2],
+                        y=cell[0][0],
+                    )
+                    for cell in cells
+                )
+            # A raised footnote number would separate a bank name from its values.
+            cells_only = [word for word in words if _LONE_MARK_RE.fullmatch(word.text) is None]
+            lines.extend(_group_lines(cells_only, page_number))
+    finally:
+        document.close()
+    return lines
+
+
+def _group_lines(words: Iterable[_Word], page_number: int) -> list[_Line]:
+    lines: list[_Line] = []
+    for word in sorted(words, key=lambda item: (item.y, item.x0)):
+        if lines and abs(lines[-1].y - word.y) <= _LINE_TOLERANCE:
+            lines[-1].words.append(word)
+        else:
+            lines.append(_Line(page=page_number, number=len(lines) + 1, y=word.y, words=[word]))
     return lines
 
 
@@ -365,14 +450,21 @@ def _header_key(text: str) -> str | None:
     return None if match is None else match.group(1)
 
 
-def _find_pdf_header(lines: list[_Line]) -> tuple[int, tuple[str, ...]] | None:
+type _HeaderKeys = tuple[tuple[str, Decimal], ...]
+
+
+def _middle(word: _Word) -> Decimal:
+    return (word.x0 + word.x1) / 2
+
+
+def _find_pdf_header(lines: list[_Line]) -> tuple[int, _HeaderKeys] | None:
+    """Return the header line and the columns with their horizontal middle, left to right."""
     for index, line in enumerate(lines):
         ordered = _line_words(line)
-        matches = [(_header_key(word.text), word.x0) for word in ordered]
+        matches = [(_header_key(word.text), _middle(word)) for word in ordered]
         keys = [(key, x0) for key, x0 in matches if key is not None]
         if len(keys) == 3 and len({key for key, _ in keys}) == 3:
-            ordered_keys = tuple(key for key, _ in sorted(keys, key=lambda item: item[1]))
-            return index, ordered_keys
+            return index, tuple(sorted(keys, key=lambda item: item[1]))
     return None
 
 
@@ -414,6 +506,8 @@ def _build_row(
     label = normalize_bank_name(raw_name)
     if not label:
         raise CapitalTableError("row_not_recognized", f"Bank name is blank at {locator}")
+    if label not in BANK_INSTITUTION_CODES:
+        label = _NAMES_WITHOUT_SPACES.get(_compact(label), label)
     code = BANK_INSTITUTION_CODES.get(label)
     if code is None:
         raise CapitalTableError("unknown_bank", f"Unknown bank {label!r} at {locator}")
@@ -429,6 +523,10 @@ def _build_row(
     cleaned_category = (
         None if category is None else _SPACE_RE.sub(" ", category).strip() or None
     )
+    if cleaned_category is not None and cleaned_category not in _CATEGORIES:
+        raise CapitalTableError(
+            "row_not_recognized", f"Unknown category {cleaned_category!r} at {locator}"
+        )
     institution_code = None if code == _TOTAL_CODE else code
     return CapitalRow(
         source_label=label,
@@ -443,7 +541,7 @@ def _build_row(
 
 def _parse_pdf_row(
     line: _Line,
-    header_keys: tuple[str, ...],
+    header_keys: _HeaderKeys,
     locator: str,
     seen_codes: set[str],
 ) -> CapitalRow:
@@ -476,11 +574,27 @@ def _parse_pdf_row(
     category_words = words[first_number + 3 :]
     raw_name = " ".join(word.text for word in name_words)
     category = " ".join(word.text for word in category_words) if category_words else None
-    values = {
-        key: Decimal(word.text.replace(",", ""))
-        for key, (_, word) in zip(header_keys, numbers, strict=True)
-    }
+    values: dict[str, Decimal] = {}
+    for (key, _), (_, word) in zip(header_keys, numbers, strict=True):
+        nearest = min(header_keys, key=lambda column: abs(column[1] - _middle(word)))
+        if nearest[0] != key:
+            raise CapitalTableError(
+                "row_not_recognized", f"{word.text!r} is not under its column at {locator}"
+            )
+        values[key] = Decimal(word.text.replace(",", ""))
     return _build_row(raw_name, values, category, locator, seen_codes)
+
+
+def _month_index(period: str) -> int:
+    return int(period[:4]) * 12 + int(period[4:])
+
+
+def _require_total(rows: list[CapitalRow], filename: str) -> None:
+    """The total closes the table: without it, banks could be missing in silence."""
+    if rows[-1].institution_code is not None:
+        raise CapitalTableError(
+            "table_incomplete", f"{filename}: the table does not end with the total row"
+        )
 
 
 def parse_capital_pdf(content: bytes, filename: str) -> CapitalTable:
@@ -488,8 +602,13 @@ def parse_capital_pdf(content: bytes, filename: str) -> CapitalTable:
     expected = _period_from_filename(filename)
     digest = sha256(content).hexdigest()
     lines = _extract_pdf_lines(content)
-    covered = _period_from_text(" ".join(_line_text(line) for line in lines))
     header = _find_pdf_header(lines)
+    if header is None:
+        spaced_lines = _extract_letter_spaced_lines(content)
+        spaced_header = _find_pdf_header(spaced_lines)
+        if spaced_header is not None:
+            lines, header = spaced_lines, spaced_header
+    covered = _period_from_text(" ".join(_line_text(line) for line in lines))
     table_text = (
         header is not None
         or any(_has_header_token(line) for line in lines)
@@ -525,10 +644,19 @@ def parse_capital_pdf(content: bytes, filename: str) -> CapitalTable:
         text = _line_text(line)
         if not text:
             continue
+        if _LONE_MARK_RE.fullmatch(text) is not None:
+            continue
         if _is_footer_line(text):
             break
+        if rows and rows[-1].institution_code is None:
+            if _has_decimal_token(line):
+                raise CapitalTableError(
+                    "row_not_recognized",
+                    f"page {line.page}, line {line.number}: numbers after the total row",
+                )
+            continue
         if not _has_number_token(line):
-            if not started:
+            if not started and _HEADER_FRAGMENT_RE.fullmatch(text) is not None:
                 continue
             raise CapitalTableError(
                 "row_not_recognized",
@@ -540,6 +668,7 @@ def parse_capital_pdf(content: bytes, filename: str) -> CapitalTable:
         rows.append(_parse_pdf_row(line, header_keys, locator, seen_codes))
     if not rows:
         raise CapitalTableError("empty", f"{filename}: table has no bank rows")
+    _require_total(rows, filename)
     return CapitalTable(
         period=covered,
         kind="pdf",
@@ -664,12 +793,12 @@ def parse_capital_bulletin(content: bytes, filename: str) -> CapitalTable:
         )
     except Exception as error:
         raise CapitalTableError(
-            "table_not_readable", f"{filename}: workbook could not be opened: {error}"
+            "file_corrupt", f"{filename}: workbook could not be opened: {error}"
         ) from error
     try:
         if "Art_121" not in workbook.sheetnames:
             raise CapitalTableError(
-                "table_not_readable", f"{filename}: sheet Art_121 was not found"
+                "sheet_missing", f"{filename}: sheet Art_121 was not found"
             )
         sheet = workbook["Art_121"]
         covered: str | None = None
@@ -737,6 +866,15 @@ def parse_capital_bulletin(content: bytes, filename: str) -> CapitalTable:
             )
         if not rows:
             raise CapitalTableError("empty", f"{filename}: table has no bank rows")
+        _require_total(rows, filename)
+        expected = _period_from_filename(filename)
+        # A bulletin holds the capital of its own month or of the month before.
+        lag = _month_index(expected) - _month_index(covered)
+        if lag not in (0, 1):
+            raise CapitalTableError(
+                "period_mismatch",
+                f"{filename}: covered period {covered} does not fit filename month {expected}",
+            )
         return CapitalTable(
             period=covered,
             kind="bulletin",

@@ -15,7 +15,11 @@ bank bulletin (`BE_BM_YYYYMM.xlsx`, sheet `Art_121`), in real cells.
 - Each printed name must be a known name of one bank of `config/institutions.yml`. An unknown or repeated bank, or a
   line that is not name + three numbers, is an error.
 - CCF <= CCB <= ICAP must hold in every row.
-- The month comes from the text of the table ("Cifras al ..."). For a PDF it must equal the month of the filename.
+- The table must end with the total of the system. Without it, the table may be cut, and the file is rejected.
+- In some months the PDF separates every letter. Then the reader joins the letters of each cell by position and applies
+  the same checks.
+- The month comes from the text of the table ("Cifras al ..."). For a PDF it must equal the month of
+  the filename; a bulletin can hold the month before.
 - When both files exist, every bank must be in both, with the same category and with values within 0.005 points (the
   PDF prints two decimals). One difference rejects the whole month.
 
@@ -27,20 +31,22 @@ Each row keeps the names, hashes, and positions of its files, and one of these s
 | `single_file` | Only one file could be read. The row checks passed, but no second source confirms the values |
 
 A month with a difference is a `conflict` and has no rows.
+So is a month with several bulletins and no PDF; there is none today.
+
+The bank printed as Finterra is now Banco Covalto. CNBV itself prints "Banco Covalto (antes: Finterra)".
 
 ## Result with the official files
 
-57 PDFs and 39 bulletins, January 2022 to October 2026:
+57 PDFs and 38 bulletins, January 2022 to October 2026:
 
-- 32 months are confirmed by two files, with no difference in any bank.
-- 23 months come from one file: 20 only from the PDF, and June 2024, May 2026, and August 2026 only from the bulletin.
-- **January 2025, June 2026, and July 2026 have no value.** Their PDF is an image and no bulletin with that month was
-  available.
-- The PDF of June 2024 is not available on the official site (404).
+- 34 months are confirmed by two files, with no difference in any bank.
+- 24 months come from one file: 23 only from the PDF, and June 2024 only from the bulletin, because its PDF is not
+  available on the official site (404).
+- No month is missing. An audit read the 57 PDFs again with another library and found no crossed value.
+- January 2025 has a note from CNBV: it lowered the ICAP of Bankaool from 14.05% to 8.79%. The table has the lower value.
 
 ## Not done yet
 
 - Storing the values. The current load is written for the CNBV portfolio file only (ADR 0022), so capital needs its own
   source, concepts, and review.
-- Reading image PDFs. A text recognition tool could misread a digit, and there is no second file to detect it.
 - Downloading the files automatically.
