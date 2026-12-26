@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import re
 import tempfile
@@ -10,14 +11,24 @@ from enum import StrEnum
 from hashlib import sha256
 from pathlib import Path
 from threading import Lock
-from typing import Protocol
+from typing import NoReturn, Protocol
 from urllib.parse import quote
 
 import httpx
 
 REGULATORY_ARTIFACTS_BUCKET = "regulatory-artifacts"
+PART_BYTES = 40 * 1024 * 1024
+_MAX_PART_BYTES = 50 * 1024 * 1024
+_MAX_MANIFEST_BYTES = 64 * 1024
+_MANIFEST_FORMAT = 1
+_MANIFEST_KEYS = frozenset({"format", "sha256", "byte_length", "parts"})
+_MANIFEST_PART_KEYS = frozenset({"sha256", "byte_length"})
 _SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 _CANONICAL_KEY_PATTERN = re.compile(r"^sha256/([0-9a-f]{2})/([0-9a-f]{64})$")
+_MANIFEST_KEY_PATTERN = re.compile(r"^sha256-parts/([0-9a-f]{2})/([0-9a-f]{64})$")
+# Supabase sends these as HTTP 400, so the code decides and not the status.
+_NOT_FOUND_CODES = frozenset({"NoSuchKey", "not_found"})
+_TRANSIENT_CODES = frozenset({"LockTimeout"})
 _DUPLICATE_CODES = frozenset(
     {"ResourceAlreadyExists", "KeyAlreadyExists", "already_exists"}
 )
@@ -93,11 +104,137 @@ def canonical_artifact_key(artifact_sha256: str) -> str:
     return f"sha256/{validated[:2]}/{validated}"
 
 
-def _sha256_from_key(storage_key: str) -> str:
+def _manifest_artifact_key(artifact_sha256: str) -> str:
+    validated = _validate_sha256(
+        artifact_sha256,
+        error_type=InvalidArtifactPayloadError,
+    )
+    return f"sha256-parts/{validated[:2]}/{validated}"
+
+
+def _is_manifest_key(storage_key: str) -> bool:
+    return storage_key.startswith("sha256-parts/")
+
+
+def _sha256_from_key(storage_key: str, *, allow_manifest: bool = False) -> str:
     match = _CANONICAL_KEY_PATTERN.fullmatch(storage_key)
+    if match is None and allow_manifest:
+        match = _MANIFEST_KEY_PATTERN.fullmatch(storage_key)
     if match is None or match.group(1) != match.group(2)[:2]:
         raise InvalidArtifactLocationError("Storage key is not a canonical artifact key")
     return match.group(2)
+
+
+@dataclass(frozen=True, slots=True)
+class _ManifestPart:
+    sha256: str
+    byte_length: int
+
+
+@dataclass(frozen=True, slots=True)
+class _ArtifactManifest:
+    sha256: str
+    byte_length: int
+    parts: tuple[_ManifestPart, ...]
+
+
+def _parse_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Duplicate JSON key")
+        result[key] = value
+    return result
+
+
+def _reject_json_constant(_token: str) -> NoReturn:
+    raise ValueError("Non-standard JSON constant")
+
+
+def _encode_manifest(payload: ArtifactPayload, parts: tuple[_ManifestPart, ...]) -> bytes:
+    document = {
+        "format": _MANIFEST_FORMAT,
+        "sha256": payload.sha256,
+        "byte_length": payload.byte_length,
+        "parts": [{"sha256": part.sha256, "byte_length": part.byte_length} for part in parts],
+    }
+    return json.dumps(
+        document,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+    ).encode("utf-8")
+
+
+def _parse_manifest_part(entry: object, *, storage_key: str) -> _ManifestPart:
+    if not isinstance(entry, dict) or set(entry.keys()) != _MANIFEST_PART_KEYS:
+        raise ArtifactCorruptionError(
+            f"Supabase artifact manifest has invalid part entry: {storage_key}"
+        )
+    part_sha256: object = entry["sha256"]
+    part_length: object = entry["byte_length"]
+    if not isinstance(part_sha256, str) or not _SHA256_PATTERN.fullmatch(part_sha256):
+        raise ArtifactCorruptionError(
+            f"Supabase artifact manifest has invalid part SHA-256: {storage_key}"
+        )
+    if type(part_length) is not int or not 0 < part_length <= _MAX_PART_BYTES:
+        raise ArtifactCorruptionError(
+            f"Supabase artifact manifest has invalid part byte length: {storage_key}"
+        )
+    return _ManifestPart(sha256=part_sha256, byte_length=part_length)
+
+
+def _parse_manifest(
+    manifest_bytes: bytes,
+    *,
+    expected_sha256: str,
+    storage_key: str,
+) -> _ArtifactManifest:
+    try:
+        raw: object = json.loads(
+            manifest_bytes.decode("utf-8"),
+            object_pairs_hook=_parse_json_object,
+            parse_constant=_reject_json_constant,
+        )
+    except (RecursionError, UnicodeDecodeError, ValueError):
+        raise ArtifactCorruptionError(
+            f"Supabase artifact manifest is not valid JSON: {storage_key}"
+        ) from None
+
+    if not isinstance(raw, dict) or set(raw.keys()) != _MANIFEST_KEYS:
+        raise ArtifactCorruptionError(
+            f"Supabase artifact manifest has invalid structure: {storage_key}"
+        )
+    manifest_format: object = raw["format"]
+    if type(manifest_format) is not int or manifest_format != _MANIFEST_FORMAT:
+        raise ArtifactCorruptionError(
+            f"Supabase artifact manifest has unsupported format: {storage_key}"
+        )
+    manifest_sha256: object = raw["sha256"]
+    if (
+        not isinstance(manifest_sha256, str)
+        or not _SHA256_PATTERN.fullmatch(manifest_sha256)
+        or manifest_sha256 != expected_sha256
+    ):
+        raise ArtifactCorruptionError(
+            f"Supabase artifact manifest SHA-256 does not match key: {storage_key}"
+        )
+    byte_length: object = raw["byte_length"]
+    if type(byte_length) is not int or byte_length <= 0:
+        raise ArtifactCorruptionError(
+            f"Supabase artifact manifest has invalid byte length: {storage_key}"
+        )
+    raw_parts: object = raw["parts"]
+    if not isinstance(raw_parts, list) or len(raw_parts) < 2:
+        raise ArtifactCorruptionError(
+            f"Supabase artifact manifest must list at least two parts: {storage_key}"
+        )
+    parts = tuple(_parse_manifest_part(entry, storage_key=storage_key) for entry in raw_parts)
+    if sum(part.byte_length for part in parts) != byte_length:
+        raise ArtifactCorruptionError(
+            f"Supabase artifact manifest part lengths do not match total: {storage_key}"
+        )
+    return _ArtifactManifest(sha256=manifest_sha256, byte_length=byte_length, parts=parts)
 
 
 @dataclass(frozen=True, slots=True)
@@ -147,16 +284,17 @@ class StoredArtifactLocation:
     storage_key: str
 
     def __post_init__(self) -> None:
-        _sha256_from_key(self.storage_key)
         if self.storage_backend is StorageBackend.LOCAL:
             if self.storage_bucket is not None:
                 raise InvalidArtifactLocationError("Local artifact locations cannot name a bucket")
+            _sha256_from_key(self.storage_key, allow_manifest=False)
             return
         if self.storage_backend is StorageBackend.SUPABASE:
             if self.storage_bucket != REGULATORY_ARTIFACTS_BUCKET:
                 raise InvalidArtifactLocationError(
                     "Supabase artifact location uses an unexpected bucket"
                 )
+            _sha256_from_key(self.storage_key, allow_manifest=True)
             return
         raise InvalidArtifactLocationError("Unsupported artifact storage backend")
 
@@ -171,7 +309,9 @@ class StoredArtifact:
         _validate_sha256(self.sha256, error_type=InvalidArtifactLocationError)
         if self.byte_length <= 0:
             raise InvalidArtifactLocationError("Stored artifact byte length must be positive")
-        if self.location.storage_key != canonical_artifact_key(self.sha256):
+        allow_manifest = self.location.storage_backend is StorageBackend.SUPABASE
+        key_sha256 = _sha256_from_key(self.location.storage_key, allow_manifest=allow_manifest)
+        if key_sha256 != self.sha256:
             raise InvalidArtifactLocationError(
                 "Stored artifact identity does not match its canonical location"
             )
@@ -380,6 +520,7 @@ class SupabaseArtifactStore:
         read_attempts: int = 3,
         create_attempts: int = 2,
         retry_backoff_seconds: float = 0.1,
+        part_bytes: int = PART_BYTES,
     ) -> None:
         if not supabase_url.strip():
             raise ValueError("Supabase URL must not be blank")
@@ -389,6 +530,10 @@ class SupabaseArtifactStore:
             raise ValueError("Artifact retry attempts must be positive")
         if retry_backoff_seconds < 0:
             raise ValueError("Artifact retry backoff must not be negative")
+        if isinstance(part_bytes, bool) or part_bytes < 1 or part_bytes > _MAX_PART_BYTES:
+            raise ValueError(
+                f"Artifact part size must be between 1 and {_MAX_PART_BYTES} bytes"
+            )
         self._supabase_url = supabase_url.rstrip("/")
         self._secret_key = secret_key
         self._client = client or httpx.Client(timeout=60.0)
@@ -396,6 +541,7 @@ class SupabaseArtifactStore:
         self._read_attempts = read_attempts
         self._create_attempts = create_attempts
         self._retry_backoff_seconds = retry_backoff_seconds
+        self._part_bytes = part_bytes
 
     def __repr__(self) -> str:
         return f"SupabaseArtifactStore(bucket={REGULATORY_ARTIFACTS_BUCKET!r})"
@@ -412,11 +558,14 @@ class SupabaseArtifactStore:
 
     def put_if_absent(self, payload: ArtifactPayload, /) -> PutArtifactResult:
         LocalArtifactStore._validate_payload(payload)
-        artifact = self._artifact_for(payload)
-        return self._create(payload, artifact, attempt=1)
+        if payload.byte_length <= self._part_bytes:
+            return self._create(payload, self._artifact_for(payload), attempt=1)
+        return self._put_multipart(payload)
 
     def get(self, location: StoredArtifactLocation, /) -> bytes:
         self._validate_location(location)
+        if _is_manifest_key(location.storage_key):
+            return self._get_multipart(location)
         content = self._read_with_retries(location)
         expected_sha256 = _sha256_from_key(location.storage_key)
         if sha256(content).hexdigest() != expected_sha256:
@@ -433,6 +582,163 @@ class SupabaseArtifactStore:
                 "Supabase artifact failed byte-length verification: "
                 f"{artifact.location.storage_key}"
             )
+
+    def _put_multipart(self, payload: ArtifactPayload) -> PutArtifactResult:
+        artifact = self._manifest_artifact_for(payload)
+        # Check the manifest first so a rerun skips part uploads.
+        try:
+            self._assert_remote_payload(artifact.location, payload, collision=True)
+        except ArtifactNotFoundError:
+            pass
+        else:
+            return PutArtifactResult(artifact=artifact, outcome=PutOutcome.REUSED)
+
+        parts = self._upload_parts(payload)
+        manifest_bytes = _encode_manifest(payload, parts)
+        if len(manifest_bytes) > _MAX_MANIFEST_BYTES:
+            raise ArtifactBackendError(
+                f"Supabase artifact manifest exceeds size limit: {artifact.location.storage_key}"
+            )
+        return self._create_manifest(payload, artifact, manifest_bytes, attempt=1)
+
+    def _upload_parts(self, payload: ArtifactPayload) -> tuple[_ManifestPart, ...]:
+        parts: list[_ManifestPart] = []
+        for offset in range(0, payload.byte_length, self._part_bytes):
+            chunk = payload.content[offset : offset + self._part_bytes]
+            part_payload = ArtifactPayload.from_bytes(chunk, mime_type="application/octet-stream")
+            self._create(part_payload, self._artifact_for(part_payload), attempt=1)
+            parts.append(
+                _ManifestPart(sha256=part_payload.sha256, byte_length=part_payload.byte_length)
+            )
+        return tuple(parts)
+
+    def _create_manifest(
+        self,
+        payload: ArtifactPayload,
+        artifact: StoredArtifact,
+        manifest_bytes: bytes,
+        *,
+        attempt: int,
+    ) -> PutArtifactResult:
+        try:
+            response = self._client.post(
+                self._upload_url(artifact.location),
+                headers={
+                    "apikey": self._secret_key,
+                    "Content-Type": "application/json",
+                    "x-upsert": "false",
+                },
+                content=manifest_bytes,
+            )
+        except (httpx.TimeoutException, httpx.TransportError):
+            return self._resolve_ambiguous_manifest(
+                payload, artifact, manifest_bytes, attempt=attempt
+            )
+
+        if response.is_success:
+            self._verify_uploaded_manifest(artifact.location, manifest_bytes)
+            return PutArtifactResult(artifact=artifact, outcome=PutOutcome.STORED)
+
+        code = self._error_code(response)
+        if code in _DUPLICATE_CODES:
+            try:
+                self._assert_remote_payload(artifact.location, payload, collision=True)
+            except ArtifactNotFoundError:
+                raise ArtifactWriteOutcomeUnknownError(
+                    f"Supabase object exists but cannot be read: {artifact.location.storage_key}"
+                ) from None
+            return PutArtifactResult(artifact=artifact, outcome=PutOutcome.REUSED)
+        if self._is_transient(response):
+            return self._resolve_ambiguous_manifest(
+                payload, artifact, manifest_bytes, attempt=attempt
+            )
+        self._raise_response_error(response, operation="upload")
+        raise AssertionError("unreachable")
+
+    def _verify_uploaded_manifest(
+        self,
+        location: StoredArtifactLocation,
+        manifest_bytes: bytes,
+    ) -> None:
+        try:
+            stored_manifest = self._read_with_retries(location, max_bytes=_MAX_MANIFEST_BYTES)
+            if stored_manifest != manifest_bytes:
+                raise ArtifactCorruptionError(
+                    f"Supabase artifact manifest failed verification: {location.storage_key}"
+                )
+        except ArtifactIntegrityError:
+            raise
+        except ArtifactStoreError:
+            raise ArtifactWriteOutcomeUnknownError(
+                f"Supabase upload could not be verified: {location.storage_key}"
+            ) from None
+
+    def _resolve_ambiguous_manifest(
+        self,
+        payload: ArtifactPayload,
+        artifact: StoredArtifact,
+        manifest_bytes: bytes,
+        *,
+        attempt: int,
+    ) -> PutArtifactResult:
+        try:
+            self._assert_remote_payload(artifact.location, payload, collision=False)
+        except ArtifactNotFoundError:
+            if attempt < self._create_attempts:
+                return self._create_manifest(
+                    payload, artifact, manifest_bytes, attempt=attempt + 1
+                )
+            raise ArtifactWriteOutcomeUnknownError(
+                f"Supabase upload outcome is unresolved: {artifact.location.storage_key}"
+            ) from None
+        except ArtifactIntegrityError:
+            raise
+        except ArtifactStoreError:
+            raise ArtifactWriteOutcomeUnknownError(
+                f"Supabase upload outcome is unresolved: {artifact.location.storage_key}"
+            ) from None
+        return PutArtifactResult(artifact=artifact, outcome=PutOutcome.REUSED)
+
+    def _get_multipart(self, location: StoredArtifactLocation) -> bytes:
+        expected_sha256 = _sha256_from_key(location.storage_key, allow_manifest=True)
+        manifest_bytes = self._read_with_retries(location, max_bytes=_MAX_MANIFEST_BYTES)
+        manifest = _parse_manifest(
+            manifest_bytes,
+            expected_sha256=expected_sha256,
+            storage_key=location.storage_key,
+        )
+        chunks = [
+            self._read_part(part, manifest_key=location.storage_key)
+            for part in manifest.parts
+        ]
+        content = b"".join(chunks)
+        if len(content) != manifest.byte_length or sha256(content).hexdigest() != expected_sha256:
+            raise ArtifactCorruptionError(
+                f"Supabase artifact failed SHA-256 verification: {location.storage_key}"
+            )
+        return content
+
+    def _read_part(self, part: _ManifestPart, *, manifest_key: str) -> bytes:
+        part_location = StoredArtifactLocation(
+            storage_backend=StorageBackend.SUPABASE,
+            storage_bucket=REGULATORY_ARTIFACTS_BUCKET,
+            storage_key=canonical_artifact_key(part.sha256),
+        )
+        try:
+            part_bytes = self._read_with_retries(part_location)
+        except ArtifactNotFoundError:
+            raise ArtifactCorruptionError(
+                f"Supabase artifact part is missing: {manifest_key}"
+            ) from None
+        if len(part_bytes) != part.byte_length:
+            raise ArtifactCorruptionError(
+                f"Supabase artifact part failed byte-length verification: {manifest_key}"
+            )
+        if sha256(part_bytes).hexdigest() != part.sha256:
+            raise ArtifactCorruptionError(
+                f"Supabase artifact part failed SHA-256 verification: {manifest_key}"
+            )
+        return part_bytes
 
     def _create(
         self,
@@ -467,9 +773,14 @@ class SupabaseArtifactStore:
 
         code = self._error_code(response)
         if code in _DUPLICATE_CODES:
-            self._assert_remote_payload(artifact.location, payload, collision=True)
+            try:
+                self._assert_remote_payload(artifact.location, payload, collision=True)
+            except ArtifactNotFoundError:
+                raise ArtifactWriteOutcomeUnknownError(
+                    f"Supabase object exists but cannot be read: {artifact.location.storage_key}"
+                ) from None
             return PutArtifactResult(artifact=artifact, outcome=PutOutcome.REUSED)
-        if response.status_code in _TRANSIENT_STATUS_CODES:
+        if self._is_transient(response):
             return self._resolve_ambiguous(payload, artifact, attempt=attempt)
         self._raise_response_error(response, operation="upload")
         raise AssertionError("unreachable")
@@ -497,11 +808,18 @@ class SupabaseArtifactStore:
             ) from None
         return PutArtifactResult(artifact=artifact, outcome=PutOutcome.REUSED)
 
-    def _read_with_retries(self, location: StoredArtifactLocation) -> bytes:
+    def _read_with_retries(
+        self,
+        location: StoredArtifactLocation,
+        *,
+        max_bytes: int | None = None,
+    ) -> bytes:
         last_transient = False
         for attempt in range(1, self._read_attempts + 1):
             try:
-                return self._read_once(location)
+                if max_bytes is None:
+                    return self._read_once(location)
+                return self._read_bounded_once(location, max_bytes=max_bytes)
             except _TransientBackendError:
                 last_transient = True
                 if attempt < self._read_attempts:
@@ -518,18 +836,61 @@ class SupabaseArtifactStore:
                 self._download_url(location),
                 headers={"apikey": self._secret_key},
             )
-        except (httpx.TimeoutException, httpx.TransportError):
+        except httpx.RequestError:
             raise _TransientBackendError(
                 f"Transient Supabase read failure: {location.storage_key}"
             ) from None
         if response.is_success:
             return response.content
-        if response.status_code in _TRANSIENT_STATUS_CODES:
+        if self._is_transient(response):
             raise _TransientBackendError(
                 f"Transient Supabase read failure: {location.storage_key}"
             )
         self._raise_response_error(response, operation="read")
         raise AssertionError("unreachable")
+
+    def _read_bounded_once(
+        self,
+        location: StoredArtifactLocation,
+        *,
+        max_bytes: int,
+    ) -> bytes:
+        try:
+            with self._client.stream(
+                "GET",
+                self._download_url(location),
+                headers={"apikey": self._secret_key},
+            ) as response:
+                if response.is_success:
+                    return self._read_bounded(response, location, max_bytes)
+                response.read()
+                if self._is_transient(response):
+                    raise _TransientBackendError(
+                        f"Transient Supabase read failure: {location.storage_key}"
+                    )
+                self._raise_response_error(response, operation="read")
+        except httpx.RequestError:
+            raise _TransientBackendError(
+                f"Transient Supabase read failure: {location.storage_key}"
+            ) from None
+        raise AssertionError("unreachable")
+
+    @staticmethod
+    def _read_bounded(
+        response: httpx.Response,
+        location: StoredArtifactLocation,
+        max_bytes: int,
+    ) -> bytes:
+        chunks: list[bytes] = []
+        total = 0
+        for chunk in response.iter_bytes():
+            total += len(chunk)
+            if total > max_bytes:
+                raise ArtifactCorruptionError(
+                    f"Supabase artifact manifest exceeds size limit: {location.storage_key}"
+                )
+            chunks.append(chunk)
+        return b"".join(chunks)
 
     def _assert_remote_payload(
         self,
@@ -552,13 +913,20 @@ class SupabaseArtifactStore:
             raise ArtifactAuthorizationError(
                 f"Supabase artifact {operation} was unauthorized ({safe_code})"
             )
-        if code == "NoSuchKey":
+        if code in _NOT_FOUND_CODES:
             raise ArtifactNotFoundError("Supabase artifact was not found")
         if code == "NoSuchBucket":
             raise ArtifactBackendError("Supabase artifact bucket does not exist")
         raise ArtifactBackendError(
             f"Supabase artifact {operation} failed with status "
             f"{response.status_code} ({safe_code})"
+        )
+
+    @classmethod
+    def _is_transient(cls, response: httpx.Response) -> bool:
+        return (
+            response.status_code in _TRANSIENT_STATUS_CODES
+            or cls._error_code(response) in _TRANSIENT_CODES
         )
 
     @staticmethod
@@ -583,7 +951,7 @@ class SupabaseArtifactStore:
             raise InvalidArtifactLocationError(
                 "Location does not belong to the Supabase artifact store"
             )
-        _sha256_from_key(location.storage_key)
+        _sha256_from_key(location.storage_key, allow_manifest=True)
 
     @staticmethod
     def _artifact_for(payload: ArtifactPayload) -> StoredArtifact:
@@ -592,6 +960,18 @@ class SupabaseArtifactStore:
                 storage_backend=StorageBackend.SUPABASE,
                 storage_bucket=REGULATORY_ARTIFACTS_BUCKET,
                 storage_key=canonical_artifact_key(payload.sha256),
+            ),
+            sha256=payload.sha256,
+            byte_length=payload.byte_length,
+        )
+
+    @staticmethod
+    def _manifest_artifact_for(payload: ArtifactPayload) -> StoredArtifact:
+        return StoredArtifact(
+            location=StoredArtifactLocation(
+                storage_backend=StorageBackend.SUPABASE,
+                storage_bucket=REGULATORY_ARTIFACTS_BUCKET,
+                storage_key=_manifest_artifact_key(payload.sha256),
             ),
             sha256=payload.sha256,
             byte_length=payload.byte_length,
