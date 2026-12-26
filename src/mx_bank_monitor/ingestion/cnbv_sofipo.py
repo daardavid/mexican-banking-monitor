@@ -13,6 +13,7 @@ import csv
 import io
 import math
 import re
+import unicodedata
 import xml.etree.ElementTree as ET
 import zipfile
 from collections.abc import Iterator
@@ -192,6 +193,8 @@ class _GuardedReader:
         self._count += len(data)
         if self._count > self._limit:
             _fail(_ERROR_TABLE_NOT_READABLE, "The workbook member exceeds its size limit.")
+        if b"\x00" in data:  # UTF-16 or UTF-32 would hide a forbidden declaration.
+            _fail(_ERROR_TABLE_NOT_READABLE, "The workbook XML is not UTF-8.")
         lowered = (self._tail + data).lower()
         if any(marker in lowered for marker in _XML_FORBIDDEN):
             _fail(_ERROR_TABLE_NOT_READABLE, "The workbook XML contains a forbidden declaration.")
@@ -480,11 +483,15 @@ def _parse_definition_fields(data: bytes) -> tuple[list[list[str]], dict[str, in
             for item in child:
                 tag = _local_name(item.tag)
                 if tag not in ("n", "s"):
-                    continue
+                    # Records point to an item by its position, so none may be left out.
+                    _fail(_ERROR_TABLE_NOT_READABLE, "A pivot cache shared item is not a value.")
                 value = item.get("v")
                 if value is None:
                     _fail(_ERROR_TABLE_NOT_READABLE, "A pivot cache shared item has no value.")
                 shared_items.append(value)
+            declared_count = child.get("count")
+            if declared_count is not None and declared_count != str(len(shared_items)):
+                _fail(_ERROR_TABLE_NOT_READABLE, "The pivot cache shared items are incomplete.")
         fields.append((name, shared_items))
     names = [name for name, _ in fields]
     expected = ["cve_concepto", "cve_periodo", "cve_institucion", "valor"]
@@ -514,6 +521,8 @@ def _resolve_dimension(item: ET.Element, shared: list[str]) -> str:
 def _parse_excel_number(text: str) -> Decimal:
     if _EXCEL_NUMBER_RE.fullmatch(text) is None:
         _fail(_ERROR_TABLE_NOT_READABLE, "A pivot cache number is invalid.")
+    # Excel writes the binary number (589784736.71000004). Its shortest form is the amount that was
+    # typed. No calculation uses a float.
     try:
         number = float(text)
     except ValueError:
@@ -980,6 +989,17 @@ def _extract_period_from_pdf(page: Any) -> str:
     return f"{match.group(2)}{month}"
 
 
+_COMPANY_CODE_INSIDE_RE: Final = re.compile(r"0270\d{2}")
+_NAME_NOTE_RE: Final = re.compile(r"(?:\d+/|\*)+$")
+
+
+def comparable_company_name(printed_name: str) -> str:
+    """Return the name without footnote marks, spaces, accents, or case, to compare two months."""
+    decomposed = unicodedata.normalize("NFKD", _strip_all(printed_name).casefold())
+    plain = "".join(character for character in decomposed if not unicodedata.combining(character))
+    return _NAME_NOTE_RE.sub("", plain)
+
+
 def _row_code_index(cells: list[str]) -> int | None:
     for index, cell in enumerate(cells):
         cleaned = _strip_all(cell)
@@ -1048,6 +1068,21 @@ def _parse_capital_page(
             continue
         code_position = _row_code_index(cells)
         if code_position is None:
+            if _COMPANY_CODE_INSIDE_RE.search(_strip_all("".join(cells))) is not None:
+                locator += 1
+                parsed_rows.append(
+                    SofipoCapitalRow(
+                        code="",
+                        printed_name=" ".join(cell for cell in cells if cell),
+                        net_capital=None,
+                        requirement=None,
+                        nicap_percent=None,
+                        category=None,
+                        status="not_verified",
+                        reason="unrecognized_company_code",
+                        locator=locator,
+                    )
+                )
             continue
         locator += 1
         raw_code = _strip_all(cells[code_position])
@@ -1103,7 +1138,10 @@ def _parse_capital_page(
             summed_capital += net_capital_value
         if requirement_value is not None:
             summed_requirement += requirement_value
-        if (
+        # CNBV writes a mark when it has no value. An empty cell is a reading failure.
+        if "blank" in (capital_marker, requirement_marker, percent_marker):
+            invalid_value = True
+        if not invalid_value and (
             capital_marker is not None
             or requirement_marker is not None
             or percent_marker is not None
@@ -1252,6 +1290,12 @@ def parse_sofipo_capital(content: bytes, filename: str) -> SofipoCapitalResult:
                         _fail(
                             _ERROR_TABLE_NOT_READABLE,
                             "The capitalization PDF table columns are unreadable.",
+                        )
+                    page_text = _strip_all(page.extract_text() or "")
+                    if _COMPANY_CODE_INSIDE_RE.search(page_text) is not None:
+                        _fail(
+                            _ERROR_TABLE_NOT_READABLE,
+                            f"Page {page_number + 1} has companies in unreadable columns.",
                         )
                     continue
                 rows, cap, req, page_cap, page_req, locator = _parse_capital_page(

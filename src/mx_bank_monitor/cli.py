@@ -26,6 +26,7 @@ from mx_bank_monitor.ingestion.cnbv_period_window import period_window
 from mx_bank_monitor.ingestion.cnbv_portfolio import CnbvPortfolioAdapter, cnbv_ssl_context
 from mx_bank_monitor.ingestion.cnbv_sofipo import (
     SofipoSourceError,
+    comparable_company_name,
     iter_capital_rows,
     iter_series_rows,
     parse_sofipo_capital,
@@ -501,6 +502,11 @@ def read_cnbv_sofipo(
     if not files.is_dir():
         typer.echo(f"file error: source directory not found: {files}", err=True)
         raise typer.Exit(code=1)
+    workbook = files / "SH_Sofipos.xlsm"
+    pdf_paths = sorted(files.glob("ICAP_SOFIPOS_*.pdf"), key=lambda path: path.name)
+    if not workbook.is_file() and not pdf_paths:
+        typer.echo(f"file error: no SOFIPO source file in {files}", err=True)
+        raise typer.Exit(code=1)
     series_path = output_dir / "sofipo_series.csv"
     capital_path = output_dir / "sofipo_capital.csv"
     if not force and (series_path.exists() or capital_path.exists()):
@@ -518,8 +524,9 @@ def read_cnbv_sofipo(
     exit_code = 0
     series_rows: list[dict[str, object]] = []
     capital_rows: list[dict[str, object]] = []
-    workbook = files / "SH_Sofipos.xlsm"
-    if workbook.is_file():
+    if not workbook.is_file():
+        typer.echo(f"series {workbook.name}: not found, so no history was read", err=True)
+    else:
         try:
             content = workbook.read_bytes()
             digest = sha256(content).hexdigest()
@@ -545,7 +552,12 @@ def read_cnbv_sofipo(
                 f"failed_company_months={len(failed_months)} "
                 f"failed_checks={len(series.failed_checks)}"
             )
-    pdf_paths = sorted(files.glob("ICAP_SOFIPOS_*.pdf"), key=lambda path: path.name)
+            for failure in series.failed_checks:
+                typer.echo(
+                    f"  failed check: {failure.period} {failure.company_code} "
+                    f"{failure.code} {failure.reason}"
+                )
+    names: dict[str, str] = {}
     for path in pdf_paths:
         try:
             content = path.read_bytes()
@@ -571,6 +583,14 @@ def read_cnbv_sofipo(
             f"not_available={counts['not_available']} "
             f"not_verified={counts['not_verified']}{extras}"
         )
+        # A crossed code would show here as a name that changes; most changes are real renames.
+        for row in capital.rows:
+            if not row.code:
+                continue
+            before = names.get(row.code, row.printed_name)
+            names[row.code] = row.printed_name
+            if comparable_company_name(before) != comparable_company_name(row.printed_name):
+                typer.echo(f"  new name for {row.code}: {before} -> {row.printed_name}")
     try:
         write_series_csv(series_path, series_rows)
         write_capital_csv(capital_path, capital_rows)

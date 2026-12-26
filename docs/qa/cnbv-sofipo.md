@@ -24,17 +24,22 @@ reserves, and traditional deposits.
 
 The capital level is the net capital divided by the requirement. The minimum for the best category is 131%.
 
-- **Check of each row:** the printed NICAP must equal net capital / requirement within its own rounding. A value read
-  from another company would fail.
+- **Check of each row:** the printed NICAP must equal net capital / requirement within its own rounding. So the three
+  numbers are of the same company. When the requirement is only a few pesos, the check is weak.
+- **Check of the name:** the numbers belong to the code that is printed on the same line. The command reports each
+  code whose printed name changes from one month to the next, because a crossed code would show there.
+- **Lines that cannot be read:** a line with a company code that is not in its place is reported as `not_verified`.
 - **Result:** 58 PDFs and 2,096 rows. 1,876 are verified, 153 have no value from CNBV, and 67 are not verified.
-- **The 67 rows are all from January and February 2022.** Those files print two decimals that are always zero
-  (`217.00%`), so the value was rounded to a whole number and the strict check fails. No value is kept for them.
+- **The 67 rows are all from January and February 2022.** Those files print two decimals (`217.00%`), but
+  almost every value was rounded to a whole number, so the strict check fails. No value is kept for them.
 - **Total row:** the sum of the companies is compared with the printed total. In many months they differ, because CNBV
   leaves some companies out of the total or includes some without a printed value. The difference is reported and
-  does not reject the month: the row check already ties each value to its company.
+  does not reject the month.
+- **Independent reading:** an audit read the 58 PDFs with another library. The code, name, and numbers are equal in the
+  1,876 verified rows, and no company is missing.
 - **Second source:** of 807 NICAP values that are also in the quarterly bulletins, 769 are equal. Of the 38
-  differences, 34 are in bulletins published later than the date of the value, where CNBV can correct it. The other
-  four are from bulletins of the same date (December 2024).
+  differences, 35 are in bulletins published later than the date of the value, where CNBV can correct it. The other
+  three are from bulletins of the same date (December 2024).
 
 A CSV row says what CNBV printed that month. It is not updated when a later bulletin corrects it.
 

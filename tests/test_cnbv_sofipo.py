@@ -12,6 +12,9 @@ from typer.testing import CliRunner
 from mx_bank_monitor import cli
 from mx_bank_monitor.ingestion.cnbv_sofipo import (
     SofipoSourceError,
+    _GuardedReader,
+    _parse_definition_fields,
+    comparable_company_name,
     parse_sofipo_capital,
     parse_sofipo_series,
 )
@@ -615,3 +618,64 @@ def test_cli_writes_csvs_refuses_overwrite_and_keeps_partial_results(tmp_path: P
         )
     )
     assert len(partial_capital) == 2
+
+
+@pytest.mark.parametrize(
+    ("cells", "reason"),
+    [
+        (["0270093/", "Beta", "1000", "500", "200%", "1", "FINE"], "unrecognized_company_code"),
+        (["027009", "Beta", "1000", "500", "", "1", "FINE"], "unreadable_value"),
+    ],
+    ids=["code with a footnote mark", "empty value"],
+)
+def test_capital_reading_failures_are_reported(cells: list[str], reason: str) -> None:
+    rows = [
+        ["027001", "Alfa", "1000", "500", "200%", "1", "FINE"],
+        cells,
+        ["", "Total SOFIPOS", "2000", "1000", "200%", "", ""],
+    ]
+    result = parse_sofipo_capital(_capital_pdf_7(rows), "ICAP_SOFIPOS_202201.pdf")
+    assert [row.status for row in result.rows] == ["verified", "not_verified"]
+    assert result.rows[1].reason == reason
+
+
+def test_company_names_are_compared_without_notes_accents_or_case() -> None:
+    assert comparable_company_name("Financiera Planfía 3/") == comparable_company_name(
+        "FINANCIERA PLANFIA"
+    )
+    assert comparable_company_name("Klar") != comparable_company_name("SEFIA")
+
+
+def test_cli_without_any_source_file_fails_and_keeps_the_previous_output(tmp_path: Path) -> None:
+    files = tmp_path / "files"
+    files.mkdir()
+    output = tmp_path / "out"
+    output.mkdir()
+    (output / "sofipo_series.csv").write_text("previous", encoding="utf-8")
+    result = runner.invoke(
+        cli.app,
+        ["read-cnbv-sofipo", "--files", str(files), "--output-dir", str(output), "--force"],
+    )
+    assert result.exit_code == 1
+    assert (output / "sofipo_series.csv").read_text(encoding="utf-8") == "previous"
+
+
+@pytest.mark.parametrize(
+    "xml",
+    [
+        b'<sharedItems><m/><n v="1"/></sharedItems>',
+        b'<sharedItems count="3"><n v="1"/></sharedItems>',
+    ],
+    ids=["item without value", "missing items"],
+)
+def test_shared_items_that_would_shift_positions_are_rejected(xml: bytes) -> None:
+    content = b'<d><cacheField name="cve_concepto">' + xml + b"</cacheField></d>"
+    with pytest.raises(SofipoSourceError) as caught:
+        _parse_definition_fields(content)
+    assert caught.value.code == "table_not_readable"
+
+
+def test_xml_that_is_not_utf8_is_rejected() -> None:
+    reader = _GuardedReader(io.BytesIO("<!DOCTYPE a><a/>".encode("utf-16")), 1000)
+    with pytest.raises(SofipoSourceError):
+        reader.read()
