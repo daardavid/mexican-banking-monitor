@@ -88,8 +88,9 @@ The canonical migration, cutover, and recovery rules are in
 
 Bootstrap foundation exists: package, exact domain formulas, basic configuration, one legacy SQL
 schema, audit primitives, a read-only legacy publication surface, tests, CI, scheduled-job shell,
-and a dashboard for the public metrics table. Regulatory Data Core v1 is approved but not yet implemented. See the
-compact [current-state snapshot](docs/context/current-state.md) for what exists and what comes next;
+and a dashboard for the public metrics table. Regulatory Data Core v1 is being built
+in stages. See the compact [current-state snapshot](docs/context/current-state.md) for what exists
+and what comes next;
 the later CNBV source-format work remains described in [docs/source-spike.md](docs/source-spike.md).
 
 ## License

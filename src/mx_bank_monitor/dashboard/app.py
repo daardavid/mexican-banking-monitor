@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import logging
+import re
 from collections.abc import Sequence
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 import httpx
@@ -35,18 +37,31 @@ from mx_bank_monitor.dashboard.data import (
     missing_institutions_for_month,
     rows_for_metric,
     rows_for_month,
+    with_unique_labels,
 )
 from mx_bank_monitor.settings import get_settings
 
 _PRIMARY_COLOR = "#2a78d6"
 _GRID_COLOR = "rgba(128,128,128,0.25)"  # Faint on the light and the dark theme.
 _CACHE_TTL_SECONDS = 600
+_LOGGER = logging.getLogger("mx_bank_monitor.dashboard")
 
 
 @st.cache_data(ttl=_CACHE_TTL_SECONDS)
-def _load_metrics_cached(base_url: str, publishable_key: str) -> tuple[PublishedMetric, ...]:
+def _load_metrics_cached(
+    base_url: str, publishable_key: str
+) -> tuple[tuple[PublishedMetric, ...], datetime]:
     with httpx.Client(follow_redirects=False, timeout=REQUEST_TIMEOUT_SECONDS) as client:
-        return load_published_metrics(client, base_url, publishable_key)
+        read_at = datetime.now(UTC)
+        return load_published_metrics(client, base_url, publishable_key), read_at
+
+
+def _markdown_text(value: str) -> str:
+    return re.sub(r"([\\`*_\[\]$<~:])", r"\\\1", value)
+
+
+def _plotly_text(value: str) -> str:
+    return value.replace("&", "&amp;").replace("<", "&lt;")
 
 
 def _plotly_value(row: PublishedMetric) -> float:
@@ -67,7 +82,7 @@ def _build_bar_chart(rows: Sequence[PublishedMetric]) -> go.Figure:
             go.Bar(
                 orientation="h",
                 x=[_plotly_value(row) for row in ordered],
-                y=[row.institution_label for row in ordered],
+                y=[_plotly_text(row.institution_label) for row in ordered],
                 text=labels,
                 textposition="outside",
                 cliponaxis=False,
@@ -92,22 +107,22 @@ def _build_bar_chart(rows: Sequence[PublishedMetric]) -> go.Figure:
 
 
 def _build_line_chart(series: Sequence[SeriesPoint]) -> go.Figure:
-    x_labels = [format_month_es(point.period_end) for point in series]
-    y_values: list[float | None] = [
-        _plotly_value(point.metric) if point.metric is not None else None for point in series
-    ]
-    hover_values = [
-        (
-            f"{format_metric_value(point.metric)} (aproximado)"
-            if point.metric.comparability == "PROXY"
-            else format_metric_value(point.metric)
-        )
-        if point.metric is not None
-        else "Sin dato publicado"
+    """Draw comparable values only; PROXY months are gaps, as in the bar chart."""
+    shown = [
+        point.metric
+        if point.metric is not None and point.metric.comparability != "PROXY"
+        else None
         for point in series
     ]
+    x_labels = [format_month_es(point.period_end) for point in series]
+    y_values: list[float | None] = [
+        _plotly_value(metric) if metric is not None else None for metric in shown
+    ]
+    hover_values = [
+        format_metric_value(metric) if metric is not None else None for metric in shown
+    ]
     is_percent = any(
-        point.metric is not None and point.metric.display_format == "percent" for point in series
+        metric is not None and metric.display_format == "percent" for metric in shown
     )
     fig = go.Figure(
         data=[
@@ -199,6 +214,10 @@ def _render_summary_tiles(
     col_month.metric("Mes", format_month_es(selected_month))
     col_banks.metric("Bancos con dato publicado", f"{len(month_rows)} de {total_banks}")
     col_scope.metric("Alcance", scope_text)
+    st.caption(
+        "El total cuenta los bancos con algún mes publicado de este indicador. "
+        "Un banco o un mes sin ningún valor publicado no aparece en esta página."
+    )
 
 
 def _render_month_chart(
@@ -215,13 +234,14 @@ def _render_month_chart(
 
     if proxy_rows:
         lines = "\n".join(
-            f"- {row.institution_label}: {format_metric_value(row)} (aproximado)"
+            f"- {_markdown_text(row.institution_label)}: {format_metric_value(row)} (aproximado)"
             for row in proxy_rows
         )
         st.markdown(f"Valores excluidos de la gráfica por comparabilidad aproximada:\n{lines}")
 
     if missing_labels:
-        st.markdown(f"Sin dato publicado para este mes: {', '.join(missing_labels)}.")
+        names = _markdown_text(", ".join(missing_labels))
+        st.markdown(f"Sin dato publicado para este mes: {names}.")
 
 
 def _render_lineage_expander(
@@ -232,7 +252,8 @@ def _render_lineage_expander(
     with st.expander("De dónde sale este dato"):
         if selected_row is None:
             st.info(
-                f"Sin dato publicado para {bank_label} en {format_month_es(selected_month)}."
+                f"Sin dato publicado para {_markdown_text(bank_label)} "
+                f"en {format_month_es(selected_month)}."
             )
             return
 
@@ -242,10 +263,10 @@ def _render_lineage_expander(
         )
         comparability_label = display_comparability_label(selected_row.comparability)
         st.markdown(
-            f"- **Alcance:** {scope_label}\n"
+            f"- **Alcance:** {_markdown_text(scope_label)}\n"
             f"- **Comparabilidad:** {comparability_label}\n"
             f"- **Versión de definición:** {selected_row.metric_definition_version}\n"
-            f"- **Metodología:** {selected_row.methodology_description}\n"
+            f"- **Metodología:** {_markdown_text(selected_row.methodology_description)}\n"
             f"- **Calculado:** {format_mexico_city_time(selected_row.calculated_at)}\n"
             f"- **Publicado:** {format_mexico_city_time(selected_row.published_at)}"
         )
@@ -258,9 +279,21 @@ def _render_lineage_expander(
                 "Valor": [
                     format_exact_amount(item.value, item.unit_code) for item in selected_row.inputs
                 ],
+                "Comparabilidad": [
+                    display_comparability_label(item.comparability)
+                    for item in selected_row.inputs
+                ],
                 "Aceptado por": [
                     display_accepted_by_label(item.accepted_by) for item in selected_row.inputs
                 ],
+                "Aceptado el": [
+                    format_mexico_city_time(item.accepted_at) for item in selected_row.inputs
+                ],
+                "Registro del banco": [item.registration_code for item in selected_row.inputs],
+                "Concepto en la fuente": [
+                    item.source_concept_code for item in selected_row.inputs
+                ],
+                "Versión del mapeo": [item.mapping_version for item in selected_row.inputs],
                 "Archivo fuente": [item.source_url for item in selected_row.inputs],
                 "SHA-256": [item.source_sha256 for item in selected_row.inputs],
                 "Posición en el archivo": [
@@ -268,10 +301,15 @@ def _render_lineage_expander(
                 ],
             }
         )
+        # Only web addresses become links; anything else stays as plain text.
+        is_web = all(
+            item.source_url.startswith(("https://", "http://")) for item in selected_row.inputs
+        )
+        source_column = st.column_config.LinkColumn if is_web else st.column_config.TextColumn
         st.dataframe(
             inputs_df,
             hide_index=True,
-            column_config={"Archivo fuente": st.column_config.LinkColumn("Archivo fuente")},
+            column_config={"Archivo fuente": source_column("Archivo fuente")},
         )
 
 
@@ -289,18 +327,21 @@ def _render_bank_section(
     selected_bank_code = code_by_label[selected_bank_label]
 
     series = institution_series(metric_rows, selected_bank_code)
-    published_metrics = [
-        (point.period_end, point.metric) for point in series if point.metric is not None
-    ]
-    if len(published_metrics) == 1:
-        only_month, only_metric = published_metrics[0]
-        suffix = " (aproximado)" if only_metric.comparability == "PROXY" else ""
+    published = [point.metric for point in series if point.metric is not None]
+    comparable = [row for row in published if row.comparability != "PROXY"]
+    approximate = [row for row in published if row.comparability == "PROXY"]
+    if len(comparable) == 1:
         st.markdown(
-            f"**{selected_bank_label}** ({format_month_es(only_month)}): "
-            f"{format_metric_value(only_metric)}{suffix}"
+            f"**{_markdown_text(selected_bank_label)}** "
+            f"({format_month_es(comparable[0].period_end)}): {format_metric_value(comparable[0])}"
         )
-    elif len(published_metrics) > 1:
+    elif comparable:
         st.plotly_chart(_build_line_chart(series))
+    if approximate:
+        values = ", ".join(
+            f"{format_month_es(row.period_end)} {format_metric_value(row)}" for row in approximate
+        )
+        st.markdown(f"Valores aproximados, no comparables con los demás: {values}.")
 
     selected_row = next(
         (row for row in month_rows if row.institution_code == selected_bank_code),
@@ -334,7 +375,7 @@ def _render_month_table(
     st.dataframe(month_df, hide_index=True)
     st.download_button(
         label="Descargar CSV del mes",
-        data=build_month_csv(month_rows),
+        data=build_month_csv(month_rows).encode("utf-8-sig"),  # Excel needs the BOM.
         file_name=f"{metric_code}_{selected_month.isoformat()}.csv",
         mime="text/csv",
     )
@@ -359,18 +400,25 @@ def main() -> None:
         return
 
     try:
-        metrics = _load_metrics_cached(supabase_url, publishable_key)
-    except DashboardDataError:
+        loaded, read_at = _load_metrics_cached(supabase_url, publishable_key)
+    except DashboardDataError as error:
+        # These messages never contain the key, the address, or the response.
+        _LOGGER.warning("Published metrics could not be loaded: %s", error)
         st.error(
             "No fue posible cargar los indicadores publicados en este momento. "
             "Intenta de nuevo más tarde."
         )
         return
 
+    metrics = with_unique_labels(loaded)
     if not metrics:
         st.info("Todavía no hay datos publicados disponibles.")
         return
 
+    st.caption(
+        f"Datos consultados: {format_mexico_city_time(read_at)}. "
+        "Un cambio puede tardar hasta 10 minutos en verse al recargar."
+    )
     selected_code, metric_rows, selected_month = _select_controls(metrics)
     metric_name = display_metric_label(selected_code, metric_rows[0].metric_label)
     st.subheader(metric_name)

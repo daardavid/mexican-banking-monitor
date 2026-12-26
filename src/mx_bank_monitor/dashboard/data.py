@@ -11,7 +11,7 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
-from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation
+from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation, localcontext
 from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
@@ -52,6 +52,9 @@ PUBLIC_METRIC_COLUMNS: tuple[str, ...] = (
 REQUEST_TIMEOUT_SECONDS = 10.0
 DEFAULT_PAGE_SIZE = 1000
 MAX_LOAD_ATTEMPTS = 3
+# Enough digits for any numeric(38, 18) value, times 100, without a first rounding.
+_DISPLAY_PRECISION = 60
+_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 MEXICO_CITY_TZ = ZoneInfo("America/Mexico_City")
 
 _LOCAL_HTTP_HOSTS = frozenset({"localhost", "127.0.0.1"})
@@ -200,7 +203,7 @@ class _ContentRange:
 
 
 def _has_unsafe_chars(value: str) -> bool:
-    return any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in value)
+    return any(not 32 < ord(ch) < 127 for ch in value)
 
 
 def _decode_jwt_role(token: str) -> str | None:
@@ -242,17 +245,17 @@ def validate_supabase_url(base_url: str) -> str:
     cleaned = base_url.strip()
     if not cleaned or _has_unsafe_chars(cleaned):
         raise DashboardDataError("Supabase URL is missing or malformed.")
-    parsed = urlsplit(cleaned)
+    try:
+        parsed = urlsplit(cleaned)
+        hostname = (parsed.hostname or "").lower()
+        _ = parsed.port
+    except ValueError:
+        raise DashboardDataError("Supabase URL is malformed.") from None
     if parsed.username is not None or parsed.password is not None:
         raise DashboardDataError("Supabase URL must not contain credentials.")
     if parsed.query or parsed.fragment:
         raise DashboardDataError("Supabase URL must not contain query or fragment components.")
-    try:
-        _ = parsed.port
-    except ValueError:
-        raise DashboardDataError("Supabase URL has an invalid port.") from None
     scheme = parsed.scheme.lower()
-    hostname = (parsed.hostname or "").lower()
     if not hostname:
         raise DashboardDataError("Supabase URL is missing a hostname.")
     if scheme == "https" or (scheme == "http" and hostname in _LOCAL_HTTP_HOSTS):
@@ -295,7 +298,8 @@ def _fetch_page(
     *,
     limit: int,
     offset: int,
-) -> tuple[list[PublishedMetric], _ContentRange]:
+) -> tuple[list[PublishedMetric], _ContentRange] | None:
+    """Read one page; return None when the table shrank below this offset."""
     params = {
         "select": ",".join(PUBLIC_METRIC_COLUMNS),
         "order": "metric_code,institution_code,period_end",
@@ -315,9 +319,11 @@ def _fetch_page(
             follow_redirects=False,
             timeout=REQUEST_TIMEOUT_SECONDS,
         )
-    except httpx.HTTPError:
+    except (httpx.HTTPError, httpx.InvalidURL, ValueError):
         raise DashboardDataError("Network error while loading published metrics.") from None
 
+    if response.status_code == 416 and offset > 0:
+        return None
     if 300 <= response.status_code < 400:
         raise DashboardDataError("Unexpected redirect while loading published metrics.")
     if response.status_code not in (200, 206):
@@ -356,21 +362,26 @@ def _load_snapshot_once(
     publishable_key: str,
     *,
     page_size: int,
-) -> tuple[PublishedMetric, ...] | None:
-    """Read all pages for one consistent total; return None if the total changes mid-read."""
+) -> tuple[tuple[PublishedMetric, ...], int] | None:
+    """Read all pages; return rows and page count, or None if the table changed mid-read."""
     collected: list[PublishedMetric] = []
     seen_keys: set[tuple[str, str, date]] = set()
     expected_total: int | None = None
     offset = 0
+    pages = 0
 
     while True:
-        page_rows, content_range = _fetch_page(
+        page = _fetch_page(
             client,
             endpoint,
             publishable_key,
             limit=page_size,
             offset=offset,
         )
+        if page is None:
+            return None
+        page_rows, content_range = page
+        pages += 1
         if expected_total is None:
             expected_total = content_range.total
         elif content_range.total != expected_total:
@@ -380,7 +391,7 @@ def _load_snapshot_once(
             if page_rows:
                 raise DashboardDataError("Published metrics range disagreed with row count.")
             if expected_total == 0 and offset == 0:
-                return ()
+                return (), pages
             raise DashboardDataError("Published metrics paging ended before reaching total.")
 
         assert content_range.end is not None
@@ -398,7 +409,7 @@ def _load_snapshot_once(
         if len(collected) > expected_total:
             raise DashboardDataError("Published metrics returned more rows than Content-Range.")
         if len(collected) == expected_total:
-            return tuple(collected)
+            return tuple(collected), pages
 
         offset += len(page_rows)
 
@@ -417,6 +428,7 @@ def load_published_metrics(
     validated_key = require_publishable_key(publishable_key)
     endpoint = f"{validated_url}/rest/v1/{PUBLIC_TABLE}"
 
+    previous: tuple[PublishedMetric, ...] | None = None
     for _ in range(MAX_LOAD_ATTEMPTS):
         snapshot = _load_snapshot_once(
             client,
@@ -424,10 +436,32 @@ def load_published_metrics(
             validated_key,
             page_size=page_size,
         )
-        if snapshot is not None:
-            return snapshot
+        if snapshot is None:
+            previous = None
+            continue
+        rows, pages = snapshot
+        # One page is one query. Several pages can mix two states of the table with the same
+        # total, so they count only when two reads in a row are identical.
+        if pages == 1 or rows == previous:
+            return rows
+        previous = rows
 
     raise DashboardDataError("Published metrics changed repeatedly during loading.")
+
+
+def with_unique_labels(rows: Sequence[PublishedMetric]) -> tuple[PublishedMetric, ...]:
+    """Add the code to any bank label that more than one bank uses."""
+    codes_by_label: dict[str, set[str]] = {}
+    for row in rows:
+        codes_by_label.setdefault(row.institution_label, set()).add(row.institution_code)
+    return tuple(
+        row.model_copy(
+            update={"institution_label": f"{row.institution_label} ({row.institution_code})"}
+        )
+        if len(codes_by_label[row.institution_label]) > 1
+        else row
+        for row in rows
+    )
 
 
 def metric_codes(rows: Sequence[PublishedMetric]) -> tuple[str, ...]:
@@ -583,9 +617,11 @@ def metric_display_decimal(
     display_format: str,
     decimal_places: int,
 ) -> Decimal:
-    scaled = value * Decimal("100") if display_format == "percent" else value
-    quantizer = Decimal(1).scaleb(-decimal_places)
-    return scaled.quantize(quantizer, rounding=ROUND_HALF_EVEN)
+    with localcontext() as context:
+        context.prec = _DISPLAY_PRECISION
+        scaled = value * Decimal("100") if display_format == "percent" else value
+        quantizer = Decimal(1).scaleb(-decimal_places)
+        return scaled.quantize(quantizer, rounding=ROUND_HALF_EVEN)
 
 
 def format_metric_value(row: PublishedMetric) -> str:
@@ -619,6 +655,11 @@ def format_source_locator(locator: Mapping[str, Any]) -> str:
     return "; ".join(parts)
 
 
+def _spreadsheet_text(value: str) -> str:
+    """Keep a spreadsheet from running a label as a formula."""
+    return f"'{value}" if value.startswith(_FORMULA_PREFIXES) else value
+
+
 def build_month_csv(rows: Sequence[PublishedMetric]) -> str:
     """Serialize a month's rows to CSV, keeping every exact Decimal value as text."""
     buffer = io.StringIO()
@@ -644,7 +685,7 @@ def build_month_csv(rows: Sequence[PublishedMetric]) -> str:
             [
                 row.metric_code,
                 row.institution_code,
-                row.institution_label,
+                _spreadsheet_text(row.institution_label),
                 row.period_end.isoformat(),
                 format(row.metric_value, "f"),
                 row.output_unit_code,

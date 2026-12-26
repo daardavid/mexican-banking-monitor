@@ -45,6 +45,7 @@ from mx_bank_monitor.dashboard.data import (
     rows_for_metric,
     rows_for_month,
     validate_supabase_url,
+    with_unique_labels,
 )
 
 BASE_URL = "https://project.supabase.test"
@@ -211,6 +212,9 @@ def test_require_publishable_key_rules() -> None:
         "not.a.jwt",
         "only-two.parts",
         "random-api-key",
+        "sb_publishable_ñabc",
+        "sb_publishable_abc\u201d",
+        f"{anon_jwt}ñ",
     ]
     for bad in invalid_keys:
         with pytest.raises(DashboardDataError) as raised:
@@ -238,6 +242,10 @@ def test_validate_supabase_url_rules() -> None:
         "https://demo.supabase.co#frag",
         "https://demo.supabase.co:notaport",
         "https://",
+        "https://[::1",
+        "https://[abc]",
+        "https://ñ.example",
+        "https://user:pass@demo\u2100.co",
     ]:
         with pytest.raises(DashboardDataError):
             validate_supabase_url(bad)
@@ -330,7 +338,8 @@ def test_load_published_metrics_pages_until_total_reached() -> None:
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
         loaded = load_published_metrics(client, BASE_URL, PUBLISHABLE_KEY, page_size=2)
 
-    assert offsets == ["0", "2", "4"]
+    # Several pages are read twice, and both reads must agree.
+    assert offsets == ["0", "2", "4", "0", "2", "4"]
     assert [row.institution_code for row in loaded] == [f"bank_{idx}" for idx in range(5)]
 
 
@@ -363,8 +372,68 @@ def test_load_published_metrics_restarts_when_total_changes_and_recovers() -> No
         loaded = load_published_metrics(client, BASE_URL, PUBLISHABLE_KEY, page_size=2)
 
     # Call 1: 0-1/3, Call 2: 2-3/4 (changed -> restart), Call 3: 0-1/4, Call 4: 2-3/4.
-    assert calls == 4
+    # The last read is repeated to confirm it.
+    assert calls == 6
     assert len(loaded) == 4
+
+
+def _paged(dataset: list[dict[str, Any]], request: httpx.Request) -> httpx.Response:
+    offset = int(request.url.params["offset"])
+    chunk = dataset[offset : offset + int(request.url.params["limit"])]
+    if not chunk:
+        return httpx.Response(
+            416, content=b"{}", headers={"Content-Range": f"*/{len(dataset)}"}, request=request
+        )
+    return httpx.Response(
+        206,
+        content=_json_array_with_raw_numbers(chunk),
+        headers={"Content-Range": f"{offset}-{offset + len(chunk) - 1}/{len(dataset)}"},
+        request=request,
+    )
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        pytest.param([0, 1, 2, 3, 4], [1, 2, 3, 4, 9], id="same-total"),
+        pytest.param([0, 1, 2, 3], [0, 1], id="shrinks-below-offset"),
+    ],
+)
+def test_load_published_metrics_never_mixes_two_states(before: list[int], after: list[int]) -> None:
+    def rows(numbers: list[int]) -> list[dict[str, Any]]:
+        return [_raw_row(institution_code=f"bank_{n}", observation_id=n + 1) for n in numbers]
+
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return _paged(rows(before if calls == 1 else after), request)
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        loaded = load_published_metrics(client, BASE_URL, PUBLISHABLE_KEY, page_size=2)
+
+    assert [row.institution_code for row in loaded] == [f"bank_{n}" for n in after]
+
+
+def test_labels_shared_by_two_banks_get_their_code() -> None:
+    rows = (
+        _model(institution_code="x1", institution_label="Banco X"),
+        _model(institution_code="x2", institution_label="Banco X"),
+        _model(institution_code="y", institution_label="Banco Y"),
+    )
+    labels = [row.institution_label for row in with_unique_labels(rows)]
+    assert labels == ["Banco X (x1)", "Banco X (x2)", "Banco Y"]
+
+
+def test_long_values_round_once_and_do_not_fail() -> None:
+    row = _model(metric_value="12345678901234567890.123456789012345678", display_decimal_places=12)
+    assert format_metric_value(row) == "1,234,567,890,123,456,789,012.345678901235%"
+
+
+def test_csv_label_cannot_run_as_a_formula() -> None:
+    text = build_month_csv((_model(institution_label="=1+1"),))
+    assert next(csv.DictReader(io.StringIO(text)))["institution_label"] == "'=1+1"
 
 
 def test_load_published_metrics_fails_after_three_changed_total_attempts() -> None:
@@ -470,7 +539,7 @@ def _raise_timeout(request: httpx.Request) -> httpx.Response:
             "nan_json",
             lambda req: httpx.Response(
                 200,
-                content=b'[{"metric_value": NaN}]',
+                content=_json_array_with_raw_numbers([_raw_row(metric_value="NaN")]),
                 headers={"Content-Range": "0-0/1"},
                 request=req,
             ),

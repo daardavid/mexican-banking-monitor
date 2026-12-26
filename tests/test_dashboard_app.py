@@ -200,6 +200,7 @@ def _plotly_specs(at: AppTest) -> list[dict[str, Any]]:
 def _assert_no_secrets(at: AppTest) -> None:
     page_text = _collect_page_text(at)
     for forbidden in (
+        PUBLISHABLE_KEY,
         SECRET_KEY_SENTINEL,
         DATABASE_URL_SENTINEL,
         "SUPER_SECRET_DB_PASS",
@@ -360,10 +361,13 @@ def test_app_normal_data_with_missing_bank_proxy_and_gap(monkeypatch: pytest.Mon
     assert "authorization" not in requests[0].headers
 
     assert [el.value for el in at.title] == ["Monitor Bancario"]
-    assert [el.value for el in at.caption] == [
+    captions = [el.value for el in at.caption]
+    assert captions[0] == (
         "Indicadores calculados con datos públicos de la CNBV. "
         "No es una publicación oficial de la CNBV."
-    ]
+    )
+    assert captions[1].startswith("Datos consultados: ")
+    assert "sin ningún valor publicado no aparece" in captions[2]
     assert [el.label for el in at.selectbox] == ["Mes", "Banco"]
     assert at.selectbox[0].options == ["junio 2026", "mayo 2026", "abril 2026"]
     assert at.selectbox[0].value == "junio 2026"
@@ -436,6 +440,12 @@ def test_app_normal_data_with_missing_bank_proxy_and_gap(monkeypatch: pytest.Mon
     at.selectbox[1].select("Banco Beta").run()
     assert not at.exception
     assert "Aproximada" in "\n".join(el.value for el in at.expander[0].markdown)
+    assert list(at.expander[0].dataframe[0].value["Comparabilidad"]) == ["Aproximada"] * 2
+    # Its approximate month is a gap in the line and is named in text.
+    assert [value is None for value in _plotly_specs(at)[1]["data"][0]["y"]] == [False, False, True]
+    assert "Valores aproximados, no comparables con los demás: junio 2026 81.23%." in [
+        el.value for el in at.markdown
+    ]
     _assert_no_secrets(at)
 
     # Missing bank in the selected month shows an honest notice inside the expander.

@@ -439,7 +439,7 @@ parsing contract. This summary does not replace it.
   as-of query results. Prior PR10–PR15a
   runtime tables remain empty. Legacy objects remain intact and empty. No real CNBV facts
   exist. `metrics.metric_definitions` and `metrics.metric_observations` remain absent. Production
-  `metrics` remains an empty responsibility shell.
+  `metrics` remains an empty responsibility shell. The absences in this entry describe the PR16 date.
   Metrics implementation remains absent in production. `public.regulatory_bank_metrics_v1` remains absent. `audit.quality_issues` remains
   absent.
 - GitHub PR #28 merged PR17 at `e060a605b43132fd306b718ac05c5309140a23b1`. Post-merge main CI
