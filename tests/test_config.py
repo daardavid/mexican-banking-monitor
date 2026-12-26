@@ -17,6 +17,10 @@ from mx_bank_monitor.config import (
 )
 from mx_bank_monitor.config.models import (
     Comparability,
+    DriverMethod,
+    LargestChangeAlertDefinition,
+    MissingValueAlertDefinition,
+    PercentileExtremeAlertDefinition,
     PercentileMethod,
     RankingOrder,
     RankingTieMethod,
@@ -148,6 +152,8 @@ def _valid_documents() -> dict[str, dict[str, Any]]:
             "schema_version": 2,
             "percentiles": [],
             "rankings": [],
+            "drivers": [],
+            "alerts": [],
         },
     }
 
@@ -307,6 +313,55 @@ def test_repository_config_bundle_is_valid_and_deterministic() -> None:
     assert ranking.tie_method is RankingTieMethod.COMPETITION
     assert ranking.minimum_banks == 2
     assert ranking.metric_codes == (
+        "loans_to_deposits",
+        "loans_market_share",
+        "deposits_market_share",
+        "loans_yoy_growth",
+        "deposits_yoy_growth",
+    )
+    assert len(first.analytics.drivers) == 1
+    driver = first.analytics.drivers[0]
+    assert driver.code == "ratio_input_effects"
+    assert driver.definition_version == 1
+    assert driver.lifecycle.value == "active"
+    assert driver.method is DriverMethod.MIDPOINT
+    assert driver.comparability == (Comparability.EXACT,)
+    assert [
+        (spec.metric_code, spec.numerator_role, spec.denominator_role, spec.constant_offset)
+        for spec in driver.metrics
+    ] == [
+        ("loans_to_deposits", "numerator", "denominator", 0),
+        ("loans_market_share", "numerator", "denominator", 0),
+        ("deposits_market_share", "numerator", "denominator", 0),
+        ("loans_yoy_growth", "current", "base", -1),
+        ("deposits_yoy_growth", "current", "base", -1),
+    ]
+    assert [item.code for item in first.analytics.alerts] == [
+        "historical_extreme",
+        "largest_monthly_change",
+        "missing_value",
+    ]
+    hist_alert, change_alert, missing_alert = first.analytics.alerts
+    assert isinstance(hist_alert, PercentileExtremeAlertDefinition)
+    assert (hist_alert.percentile_code, hist_alert.percentile_definition_version) == (
+        "historical_percentile",
+        1,
+    )
+    assert (hist_alert.low, hist_alert.high) == (5, 95)
+    assert hist_alert.metric_codes == (
+        "loans_to_deposits",
+        "loans_yoy_growth",
+        "deposits_yoy_growth",
+    )
+    assert isinstance(change_alert, LargestChangeAlertDefinition)
+    assert (change_alert.window_months, change_alert.minimum_changes) == (36, 12)
+    assert change_alert.metric_codes == (
+        "loans_to_deposits",
+        "loans_market_share",
+        "deposits_market_share",
+    )
+    assert isinstance(missing_alert, MissingValueAlertDefinition)
+    assert missing_alert.metric_codes == (
         "loans_to_deposits",
         "loans_market_share",
         "deposits_market_share",
@@ -1155,6 +1210,8 @@ def test_validate_config_cli_reports_success_and_clean_failure(tmp_path: Path) -
     assert "config valid: schema_version=2 sources=1 institutions=0" in valid.output
     assert "percentiles=0" in valid.output
     assert "rankings=0" in valid.output
+    assert "drivers=0" in valid.output
+    assert "alerts=0" in valid.output
 
     (config_dir / "concepts.yml").write_text("concepts: [\n", encoding="utf-8")
     invalid = runner.invoke(cli.app, ["validate-config", "--config-dir", str(config_dir)])
@@ -1380,6 +1437,204 @@ def test_analytics_ranking_comparability_validation(
         load_config_bundle(config_dir)
 
 
+def _driver() -> dict[str, Any]:
+    return {
+        "code": "ratio_input_effects",
+        "definition_version": 1,
+        "label": "Ratio input effects",
+        "lifecycle": "active",
+        "method": "midpoint",
+        "comparability": ["EXACT"],
+        "methodology_description": "Midpoint decomposition of a ratio change.",
+        "metrics": [
+            {
+                "metric_code": "loans_to_deposits",
+                "numerator_role": "numerator",
+                "denominator_role": "denominator",
+            }
+        ],
+    }
+
+
+def _alert_percentile() -> dict[str, Any]:
+    return {
+        "code": "historical_extreme",
+        "definition_version": 1,
+        "label": "Historical extreme",
+        "lifecycle": "active",
+        "kind": "percentile_extreme",
+        "comparability": ["EXACT"],
+        "percentile_code": "historical_percentile",
+        "percentile_definition_version": 1,
+        "low": 5,
+        "high": 95,
+        "methodology_description": "Flags extreme historical percentiles.",
+        "metric_codes": ["loans_to_deposits"],
+    }
+
+
+def _alert_largest_change() -> dict[str, Any]:
+    return {
+        "code": "largest_monthly_change",
+        "definition_version": 1,
+        "label": "Largest monthly change",
+        "lifecycle": "active",
+        "kind": "largest_change",
+        "comparability": ["EXACT"],
+        "window_months": 36,
+        "minimum_changes": 12,
+        "methodology_description": "Flags the largest monthly change in the window.",
+        "metric_codes": ["loans_to_deposits"],
+    }
+
+
+def _alert_missing_value() -> dict[str, Any]:
+    return {
+        "code": "missing_value",
+        "definition_version": 1,
+        "label": "Missing value",
+        "lifecycle": "active",
+        "kind": "missing_value",
+        "comparability": ["EXACT"],
+        "methodology_description": "Flags a newly missing value when another bank has one.",
+        "metric_codes": ["loans_to_deposits"],
+    }
+
+
+def test_analytics_driver_validation_and_hash(tmp_path: Path) -> None:
+    config_dir = tmp_path / "config"
+    documents = _valid_documents()
+    documents["analytics.yml"]["drivers"] = [_driver()]
+    _write_bundle(config_dir, documents)
+
+    bundle = load_config_bundle(config_dir)
+    assert len(bundle.analytics.drivers) == 1
+    assert len(analytics_definition_hash(bundle.analytics.drivers[0])) == 64
+
+    # Wrong role not declared in metric inputs.
+    bad_role = _driver()
+    bad_role["metrics"][0]["numerator_role"] = "unknown_role"
+    documents["analytics.yml"]["drivers"] = [bad_role]
+    _write_bundle(config_dir, documents)
+    with pytest.raises(ConfigValidationError, match="unknown input role unknown_role"):
+        load_config_bundle(config_dir)
+
+    # Identical numerator and denominator roles.
+    same_role = _driver()
+    same_role["metrics"][0]["denominator_role"] = "numerator"
+    documents["analytics.yml"]["drivers"] = [same_role]
+    _write_bundle(config_dir, documents)
+    with pytest.raises(
+        ConfigValidationError, match="numerator_role and denominator_role must be different"
+    ):
+        load_config_bundle(config_dir)
+
+    # PROXY comparability rejected.
+    proxy_driver = _driver()
+    proxy_driver["comparability"] = ["PROXY"]
+    documents["analytics.yml"]["drivers"] = [proxy_driver]
+    _write_bundle(config_dir, documents)
+    with pytest.raises(ConfigValidationError, match="driver comparability cannot include PROXY"):
+        load_config_bundle(config_dir)
+
+    # Unknown metric rejected.
+    unknown_metric = _driver()
+    unknown_metric["metrics"][0]["metric_code"] = "missing_metric"
+    documents["analytics.yml"]["drivers"] = [unknown_metric]
+    _write_bundle(config_dir, documents)
+    with pytest.raises(ConfigValidationError, match="references unknown metric missing_metric"):
+        load_config_bundle(config_dir)
+
+
+def test_analytics_alerts_validation_foreign_params_percentile_ref_and_bounds(
+    tmp_path: Path,
+) -> None:
+    config_dir = tmp_path / "config"
+    documents = _valid_documents()
+    documents["analytics.yml"]["percentiles"] = [_percentile()]
+    documents["analytics.yml"]["alerts"] = [
+        _alert_percentile(),
+        _alert_largest_change(),
+        _alert_missing_value(),
+    ]
+    _write_bundle(config_dir, documents)
+
+    bundle = load_config_bundle(config_dir)
+    assert len(bundle.analytics.alerts) == 3
+    for item in bundle.analytics.alerts:
+        assert len(analytics_definition_hash(item)) == 64
+
+    # Foreign parameters rejected for every kind (including explicit null).
+    foreign_cases = [
+        (_alert_percentile(), {"window_months": 36}),
+        (_alert_percentile(), {"minimum_changes": None}),
+        (_alert_largest_change(), {"low": 5}),
+        (_alert_largest_change(), {"percentile_code": "historical_percentile"}),
+        (_alert_missing_value(), {"window_months": 36}),
+        (_alert_missing_value(), {"low": 5}),
+    ]
+    for base_alert, extra in foreign_cases:
+        documents = _valid_documents()
+        documents["analytics.yml"]["percentiles"] = [_percentile()]
+        documents["analytics.yml"]["alerts"] = [{**base_alert, **extra}]
+        _write_bundle(config_dir, documents)
+        with pytest.raises(ConfigValidationError, match="Extra inputs are not permitted"):
+            load_config_bundle(config_dir)
+
+    # Percentile reference that does not exist (code or version).
+    for patch in (
+        {"percentile_code": "missing_percentile"},
+        {"percentile_definition_version": 2},
+    ):
+        documents = _valid_documents()
+        documents["analytics.yml"]["percentiles"] = [_percentile()]
+        documents["analytics.yml"]["alerts"] = [{**_alert_percentile(), **patch}]
+        _write_bundle(config_dir, documents)
+        with pytest.raises(ConfigValidationError, match="references unknown percentile"):
+            load_config_bundle(config_dir)
+
+    # Referenced percentile exists but does not cover the alert's metric.
+    documents = _valid_documents()
+    second_metric = deepcopy(documents["metrics.yml"]["metrics"][0])
+    second_metric["code"] = "other_metric"
+    documents["metrics.yml"]["metrics"].append(second_metric)
+    documents["analytics.yml"]["percentiles"] = [_percentile()]
+    alert_uncovered = _alert_percentile()
+    alert_uncovered["metric_codes"] = ["other_metric"]
+    documents["analytics.yml"]["alerts"] = [alert_uncovered]
+    _write_bundle(config_dir, documents)
+    with pytest.raises(ConfigValidationError, match="is not covered by percentile"):
+        load_config_bundle(config_dir)
+
+    # low >= high rejected.
+    for low, high in ((50, 50), (95, 5)):
+        documents = _valid_documents()
+        documents["analytics.yml"]["percentiles"] = [_percentile()]
+        documents["analytics.yml"]["alerts"] = [
+            {**_alert_percentile(), "low": low, "high": high}
+        ]
+        _write_bundle(config_dir, documents)
+        with pytest.raises(ConfigValidationError, match="low must be less than high"):
+            load_config_bundle(config_dir)
+
+    # largest_change minimum_changes bound and PROXY rejection.
+    documents = _valid_documents()
+    documents["analytics.yml"]["alerts"] = [
+        {**_alert_largest_change(), "window_months": 12, "minimum_changes": 11}
+    ]
+    _write_bundle(config_dir, documents)
+    with pytest.raises(
+        ConfigValidationError, match="minimum_changes must not exceed window_months - 2"
+    ):
+        load_config_bundle(config_dir)
+
+    documents = _valid_documents()
+    documents["analytics.yml"]["alerts"] = [{**_alert_missing_value(), "comparability": ["PROXY"]}]
+    _write_bundle(config_dir, documents)
+    with pytest.raises(ConfigValidationError, match="alert comparability cannot include PROXY"):
+        load_config_bundle(config_dir)
+
+
 def test_analytics_allows_one_active_ranking_per_metric(tmp_path: Path) -> None:
     documents = _valid_documents()
     second = _ranking()
@@ -1393,3 +1648,53 @@ def test_analytics_allows_one_active_ranking_per_metric(tmp_path: Path) -> None:
     second["lifecycle"] = "retired"
     _write_bundle(config_dir, documents)
     assert len(load_config_bundle(config_dir).analytics.rankings) == 2
+
+
+@pytest.mark.parametrize(
+    ("alert_patch", "percentile_patch", "match"),
+    [
+        ({"comparability": ["HARMONIZED"]}, {}, "allows a comparability that percentile"),
+        ({"comparability": ["EXACT", "HARMONIZED"]}, {}, "allows a comparability that percentile"),
+        ({}, {"lifecycle": "retired"}, "needs an active percentile"),
+        ({}, {"lifecycle": "draft"}, "needs an active percentile"),
+    ],
+)
+def test_an_active_extreme_alert_needs_a_percentile_that_can_feed_it(
+    tmp_path: Path, alert_patch: dict[str, Any], percentile_patch: dict[str, Any], match: str
+) -> None:
+    documents = _valid_documents()
+    documents["analytics.yml"]["percentiles"] = [{**_percentile(), **percentile_patch}]
+    documents["analytics.yml"]["alerts"] = [{**_alert_percentile(), **alert_patch}]
+    config_dir = tmp_path / "config"
+    _write_bundle(config_dir, documents)
+    with pytest.raises(ConfigValidationError, match=match):
+        load_config_bundle(config_dir)
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        {"constant_offset": 5},
+        {"numerator_role": "denominator", "denominator_role": "numerator"},
+    ],
+)
+def test_a_driver_matches_the_formula_of_its_metric(
+    tmp_path: Path, patch: dict[str, Any]
+) -> None:
+    documents = _valid_documents()
+    driver = _driver()
+    driver["metrics"][0].update(patch)
+    documents["analytics.yml"]["drivers"] = [driver]
+    config_dir = tmp_path / "config"
+    _write_bundle(config_dir, documents)
+    with pytest.raises(ConfigValidationError, match="does not match the formula"):
+        load_config_bundle(config_dir)
+
+
+def test_analytics_allows_one_active_driver_per_metric(tmp_path: Path) -> None:
+    documents = _valid_documents()
+    documents["analytics.yml"]["drivers"] = [_driver(), {**_driver(), "code": "other_driver"}]
+    config_dir = tmp_path / "config"
+    _write_bundle(config_dir, documents)
+    with pytest.raises(ConfigValidationError, match="metric with an active driver"):
+        load_config_bundle(config_dir)

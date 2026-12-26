@@ -16,6 +16,7 @@ import streamlit as st
 
 from mx_bank_monitor.config.models import PercentileDefinition
 from mx_bank_monitor.dashboard.data import (
+    ALERTS_NEUTRALITY_NOTE_ES,
     DEFAULT_ANALYTICS_PATH,
     RANKING_ROUNDED_DISPLAY_NOTE_ES,
     RANKING_SCOPE_NOTE_ES,
@@ -25,6 +26,8 @@ from mx_bank_monitor.dashboard.data import (
     LoadedAnalyticsConfig,
     PublishedMetric,
     SeriesPoint,
+    active_alert_definitions,
+    alert_ratio_driver,
     available_months,
     bank_historical_percentile,
     build_month_csv,
@@ -34,10 +37,16 @@ from mx_bank_monitor.dashboard.data import (
     display_institution_label,
     display_metric_label,
     display_scope_label,
+    format_alert_sentence_es,
+    format_alerts_coverage_es,
+    format_alerts_definitions_es,
+    format_alerts_not_evaluated_es,
+    format_driver_sentence_es,
     format_exact_amount,
     format_metric_value,
     format_mexico_city_time,
     format_month_es,
+    format_no_alerts_es,
     format_percentile_definition_es,
     format_percentile_missing_months_es,
     format_percentile_summary_es,
@@ -54,6 +63,7 @@ from mx_bank_monitor.dashboard.data import (
     market_share_coverage_sentence,
     metric_codes,
     missing_institutions_for_month,
+    month_alerts,
     month_bank_ranking,
     percentile_definition_for_metric,
     ranking_definition_for_metric,
@@ -296,6 +306,74 @@ def _render_month_chart(
     if missing_banks:
         names = _markdown_text(", ".join(bank.institution_label for bank in missing_banks))
         st.markdown(f"Sin dato publicado para este mes: {names}.")
+
+
+def _render_alerts_section(
+    metrics: Sequence[PublishedMetric],
+    selected_month: date,
+    analytics_config: LoadedAnalyticsConfig,
+) -> None:
+    document = analytics_config.document
+    if document is None or not active_alert_definitions(document):
+        return
+
+    st.subheader("Alertas del mes")
+    result = month_alerts(metrics, selected_month, document)
+    covered_banks = institutions_for_metric(metrics)
+    escaped_labels = {
+        bank.institution_code: _markdown_text(bank.institution_label)
+        for bank in covered_banks
+    }
+    metric_fallbacks = {row.metric_code: row.metric_label for row in metrics}
+    rows_by_key = {
+        (row.metric_code, row.institution_code, row.period_end): row for row in metrics
+    }
+
+    if result.alerts:
+        lines: list[str] = []
+        for alert in result.alerts:
+            row = rows_by_key.get((alert.metric_code, alert.institution_code, alert.period_end))
+            display_format = row.display_format if row is not None else "percent"
+            decimal_places = row.display_decimal_places if row is not None else 2
+            sentence = format_alert_sentence_es(
+                alert,
+                bank_label=escaped_labels.get(alert.institution_code, alert.institution_code),
+                metric_fallback_label=metric_fallbacks.get(alert.metric_code, alert.metric_code),
+                display_format=display_format,
+                display_decimal_places=decimal_places,
+            )
+            driver_result = alert_ratio_driver(metrics, alert, document)
+            driver_sentence = (
+                format_driver_sentence_es(
+                    driver_result,
+                    metric_institution_code=alert.institution_code,
+                    display_format=display_format,
+                    display_decimal_places=decimal_places,
+                )
+                if driver_result is not None
+                else None
+            )
+            combined = f"{sentence} {driver_sentence}" if driver_sentence is not None else sentence
+            lines.append(f"- {combined}")
+        st.markdown("\n".join(lines))
+    else:
+        st.markdown(format_no_alerts_es(result))
+
+    st.markdown(format_alerts_coverage_es(result))
+    st.markdown(ALERTS_NEUTRALITY_NOTE_ES)
+
+    if result.not_evaluated:
+        with st.expander("Revisiones no evaluadas"):
+            st.markdown(
+                format_alerts_not_evaluated_es(
+                    result,
+                    bank_labels=escaped_labels,
+                    metric_fallbacks=metric_fallbacks,
+                )
+            )
+
+    with st.expander("Definiciones de alertas y descomposición"):
+        st.markdown(format_alerts_definitions_es(document))
 
 
 def _render_ranking_section(
@@ -620,6 +698,7 @@ def main() -> None:
     _render_month_chart(selected_code, month_rows, missing_banks)
     if analytics_config.error_message is not None:
         st.warning(analytics_config.error_message)
+    _render_alerts_section(metrics, selected_month, analytics_config)
     _render_ranking_section(selected_code, metrics, month_rows, selected_month, analytics_config)
     _render_bank_section(
         selected_code, metric_rows, month_rows, selected_month, analytics_config

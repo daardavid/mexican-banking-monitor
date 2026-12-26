@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from datetime import date
 from enum import StrEnum
 from hashlib import sha256
-from typing import Annotated, Self
+from types import MappingProxyType
+from typing import Annotated, Literal, Self
 
 from pydantic import (
     BaseModel,
@@ -112,6 +114,16 @@ class RankingOrder(StrEnum):
 
 class RankingTieMethod(StrEnum):
     COMPETITION = "competition"
+
+
+class DriverMethod(StrEnum):
+    MIDPOINT = "midpoint"
+
+
+class AlertKind(StrEnum):
+    PERCENTILE_EXTREME = "percentile_extreme"
+    LARGEST_CHANGE = "largest_change"
+    MISSING_VALUE = "missing_value"
 
 
 class ContractModel(BaseModel):
@@ -614,6 +626,120 @@ class RankingDefinition(ContractModel):
         return self
 
 
+# Numerator role, denominator role, and constant of each ratio implementation.
+_RATIO_FORMS: Mapping[str, tuple[str, str, int]] = MappingProxyType(
+    {
+        "loans_to_deposits": ("numerator", "denominator", 0),
+        "market_share": ("numerator", "denominator", 0),
+        "growth": ("current", "base", -1),
+    }
+)
+
+
+class DriverMetricSpec(ContractModel):
+    metric_code: Identifier
+    numerator_role: Identifier
+    denominator_role: Identifier
+    constant_offset: StrictInt = 0
+
+    @model_validator(mode="after")
+    def distinct_roles(self) -> Self:
+        if self.numerator_role == self.denominator_role:
+            raise ValueError("numerator_role and denominator_role must be different")
+        return self
+
+
+class DriverDefinition(ContractModel):
+    code: Identifier
+    definition_version: PositiveVersion
+    label: NonEmptyText
+    lifecycle: DefinitionLifecycle
+    method: DriverMethod
+    comparability: tuple[Comparability, ...]
+    methodology_description: NonEmptyText
+    metrics: tuple[DriverMetricSpec, ...]
+
+    @model_validator(mode="after")
+    def validate_contract(self) -> Self:
+        if not self.comparability:
+            raise ValueError("comparability must not be empty")
+        _require_unique(
+            tuple(item.value for item in self.comparability), "comparability class"
+        )
+        for item in self.comparability:
+            if item in (Comparability.PROXY, Comparability.NOT_COMPARABLE):
+                raise ValueError(f"driver comparability cannot include {item.value}")
+        if not self.metrics:
+            raise ValueError("metrics must not be empty")
+        _require_unique(
+            tuple(item.metric_code for item in self.metrics), "driver metric code"
+        )
+        return self
+
+
+class _AlertDefinitionBase(ContractModel):
+    code: Identifier
+    definition_version: PositiveVersion
+    label: NonEmptyText
+    lifecycle: DefinitionLifecycle
+    comparability: tuple[Comparability, ...]
+    methodology_description: NonEmptyText
+    metric_codes: tuple[Identifier, ...]
+
+    @model_validator(mode="after")
+    def validate_common_contract(self) -> Self:
+        if not self.comparability:
+            raise ValueError("comparability must not be empty")
+        _require_unique(
+            tuple(item.value for item in self.comparability), "comparability class"
+        )
+        for item in self.comparability:
+            if item in (Comparability.PROXY, Comparability.NOT_COMPARABLE):
+                raise ValueError(f"alert comparability cannot include {item.value}")
+        if not self.metric_codes:
+            raise ValueError("metric_codes must not be empty")
+        _require_unique(self.metric_codes, "metric code")
+        return self
+
+
+class PercentileExtremeAlertDefinition(_AlertDefinitionBase):
+    kind: Literal["percentile_extreme"]
+    percentile_code: Identifier
+    percentile_definition_version: PositiveVersion
+    low: Annotated[StrictInt, Field(ge=0, le=100)]
+    high: Annotated[StrictInt, Field(ge=0, le=100)]
+
+    @model_validator(mode="after")
+    def ordered_thresholds(self) -> Self:
+        if self.low >= self.high:
+            raise ValueError("low must be less than high")
+        return self
+
+
+class LargestChangeAlertDefinition(_AlertDefinitionBase):
+    kind: Literal["largest_change"]
+    window_months: Annotated[StrictInt, Field(ge=3, le=120)]
+    minimum_changes: Annotated[StrictInt, Field(ge=1)]
+
+    @model_validator(mode="after")
+    def valid_change_window(self) -> Self:
+        if self.minimum_changes > self.window_months - 2:
+            raise ValueError("minimum_changes must not exceed window_months - 2")
+        return self
+
+
+class MissingValueAlertDefinition(_AlertDefinitionBase):
+    kind: Literal["missing_value"]
+
+
+AlertDefinition = Annotated[
+    PercentileExtremeAlertDefinition
+    | LargestChangeAlertDefinition
+    | MissingValueAlertDefinition,
+    Field(discriminator="kind"),
+]
+
+
 def _require_one_active_per_metric(
     definitions: tuple[PercentileDefinition, ...] | tuple[RankingDefinition, ...], label: str
 ) -> None:
@@ -629,17 +755,67 @@ def _require_one_active_per_metric(
 class AnalyticsDocument(VersionedDocument):
     percentiles: tuple[PercentileDefinition, ...]
     rankings: tuple[RankingDefinition, ...]
+    drivers: tuple[DriverDefinition, ...]
+    alerts: tuple[AlertDefinition, ...]
 
     @model_validator(mode="after")
     def unique_analytics_definitions(self) -> Self:
         _require_unique(tuple(item.code for item in self.percentiles), "percentile code")
         _require_unique(tuple(item.code for item in self.rankings), "ranking code")
+        _require_unique(tuple(item.code for item in self.drivers), "driver code")
+        _require_unique(tuple(item.code for item in self.alerts), "alert code")
+
+        percentiles_by_key = {
+            (item.code, item.definition_version): item for item in self.percentiles
+        }
+        for alert in self.alerts:
+            if isinstance(alert, PercentileExtremeAlertDefinition):
+                ref_key = (alert.percentile_code, alert.percentile_definition_version)
+                percentile = percentiles_by_key.get(ref_key)
+                if percentile is None:
+                    raise ValueError(
+                        f"alert {alert.code} references unknown percentile "
+                        f"{alert.percentile_code} v{alert.percentile_definition_version}"
+                    )
+                if (
+                    alert.lifecycle is DefinitionLifecycle.ACTIVE
+                    and percentile.lifecycle is not DefinitionLifecycle.ACTIVE
+                ):
+                    raise ValueError(
+                        f"active alert {alert.code} needs an active percentile "
+                        f"{percentile.code} v{percentile.definition_version}"
+                    )
+                if not set(alert.comparability) <= set(percentile.comparability):
+                    raise ValueError(
+                        f"alert {alert.code} allows a comparability that percentile "
+                        f"{percentile.code} v{percentile.definition_version} excludes"
+                    )
+                covered = set(percentile.metric_codes)
+                for metric_code in alert.metric_codes:
+                    if metric_code not in covered:
+                        raise ValueError(
+                            f"alert {alert.code} metric {metric_code} is not covered by "
+                            f"percentile {percentile.code} v{percentile.definition_version}"
+                        )
         _require_one_active_per_metric(self.percentiles, "percentile")
         _require_one_active_per_metric(self.rankings, "ranking")
+        _require_unique(
+            tuple(
+                spec.metric_code
+                for item in self.drivers
+                if item.lifecycle is DefinitionLifecycle.ACTIVE
+                for spec in item.metrics
+            ),
+            "metric with an active driver",
+        )
         return self
 
 
-def analytics_definition_hash(definition: PercentileDefinition | RankingDefinition) -> str:
+def analytics_definition_hash(
+    definition: (
+        PercentileDefinition | RankingDefinition | DriverDefinition | AlertDefinition
+    ),
+) -> str:
     """Return the canonical SHA-256 digest of a versioned analytics definition."""
     payload = json.dumps(
         definition.model_dump(mode="json"),
@@ -831,6 +1007,10 @@ class ConfigBundle(ContractModel):
                     )
 
         metric_codes = {item.code for item in self.metrics.metrics}
+        latest_metric_by_code = {
+            item.code: item
+            for item in sorted(self.metrics.metrics, key=lambda item: item.definition_version)
+        }
         for percentile in self.analytics.percentiles:
             for metric_code in percentile.metric_codes:
                 require_reference(
@@ -846,5 +1026,38 @@ class ConfigBundle(ContractModel):
                     metric_code,
                     metric_codes,
                     f"ranking {ranking.code}",
+                )
+        for driver in self.analytics.drivers:
+            for spec in driver.metrics:
+                require_reference(
+                    "metric",
+                    spec.metric_code,
+                    metric_codes,
+                    f"driver {driver.code}",
+                )
+                metric = latest_metric_by_code[spec.metric_code]
+                known_roles = {item.role for item in metric.inputs}
+                for role_name in (spec.numerator_role, spec.denominator_role):
+                    if role_name not in known_roles:
+                        raise ValueError(
+                            f"driver {driver.code} metric {spec.metric_code} references "
+                            f"unknown input role {role_name}"
+                        )
+                declared = (spec.numerator_role, spec.denominator_role, spec.constant_offset)
+                if (
+                    metric.implementation_key is not None
+                    and _RATIO_FORMS.get(metric.implementation_key) != declared
+                ):
+                    raise ValueError(
+                        f"driver {driver.code} metric {spec.metric_code} does not match the "
+                        f"formula of {metric.implementation_key}"
+                    )
+        for alert in self.analytics.alerts:
+            for metric_code in alert.metric_codes:
+                require_reference(
+                    "metric",
+                    metric_code,
+                    metric_codes,
+                    f"alert {alert.code}",
                 )
         return self

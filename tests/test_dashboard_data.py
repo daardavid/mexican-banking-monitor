@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import ast
 import base64
+import calendar
 import csv
 import io
 import json
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +25,7 @@ from mx_bank_monitor.config.models import (
     percentile_definition_hash,
 )
 from mx_bank_monitor.dashboard.data import (
+    ALERTS_NEUTRALITY_NOTE_ES,
     DEFAULT_ANALYTICS_PATH,
     PUBLIC_METRIC_COLUMNS,
     RANKING_ROUNDED_DISPLAY_NOTE_ES,
@@ -32,6 +35,7 @@ from mx_bank_monitor.dashboard.data import (
     MetricInput,
     PublishedMetric,
     SeriesPoint,
+    alert_ratio_driver,
     available_months,
     bank_historical_percentile,
     build_month_csv,
@@ -40,10 +44,16 @@ from mx_bank_monitor.dashboard.data import (
     display_institution_label,
     display_metric_label,
     display_scope_label,
+    format_alert_sentence_es,
+    format_alerts_coverage_es,
+    format_alerts_definitions_es,
+    format_alerts_not_evaluated_es,
+    format_driver_sentence_es,
     format_exact_amount,
     format_metric_value,
     format_mexico_city_time,
     format_month_es,
+    format_no_alerts_es,
     format_percentile_definition_es,
     format_percentile_missing_months_es,
     format_percentile_summary_es,
@@ -62,6 +72,7 @@ from mx_bank_monitor.dashboard.data import (
     metric_codes,
     metric_display_decimal,
     missing_institutions_for_month,
+    month_alerts,
     month_bank_ranking,
     percentile_definition_for_metric,
     ranking_definition_for_metric,
@@ -72,6 +83,7 @@ from mx_bank_monitor.dashboard.data import (
     validate_supabase_url,
     with_unique_labels,
 )
+from mx_bank_monitor.domain.metric_engine import round_half_even
 
 BASE_URL = "https://project.supabase.test"
 PUBLISHABLE_KEY = "sb_publishable_test_key_marker_12345"
@@ -173,6 +185,10 @@ def _json_array_with_raw_numbers(rows: list[dict[str, Any]]) -> bytes:
         encoded = json.dumps(copy).replace(f'"{placeholder}"', raw_num)
         rendered_items.append(encoded)
     return ("[" + ",".join(rendered_items) + "]").encode("utf-8")
+
+
+def _month_end(year: int, month: int) -> date:
+    return date(year, month, calendar.monthrange(year, month)[1])
 
 
 def _model(**kwargs: Any) -> PublishedMetric:
@@ -884,6 +900,7 @@ def test_analytics_config_loading_and_percentile_texts(tmp_path: Path) -> None:
     missing = load_analytics_config(tmp_path / "missing.yml")
     assert missing.document is None
     assert missing.error_message is not None
+    assert "alertas del mes" in missing.error_message
     assert "ranking comparable" in missing.error_message
     assert "percentil histórico" in missing.error_message
 
@@ -892,6 +909,7 @@ def test_analytics_config_loading_and_percentile_texts(tmp_path: Path) -> None:
     broken = load_analytics_config(broken_path)
     assert broken.document is None
     assert broken.error_message is not None
+    assert "alertas del mes" in broken.error_message
     assert "ranking comparable" in broken.error_message
     assert "percentil histórico" in broken.error_message
 
@@ -1111,6 +1129,154 @@ def test_month_bank_ranking_and_spanish_texts() -> None:
     )
 
 
+def test_month_alerts_drivers_and_spanish_texts() -> None:
+    loaded = load_analytics_config(DEFAULT_ANALYTICS_PATH)
+    assert loaded.document is not None
+    document = loaded.document
+
+    # 14 months of loans_market_share for BBVA México: May 2025..Jun 2026.
+    # May->Jun jumps from 1000/10000 = 0.10 to 1383/12500 = 0.11064 (+1.06 pp).
+    # Parts: +3.45 pp (bank loans) and -2.38 pp (system total); 3.45 - 2.38 = 1.07 != 1.06.
+    months = [
+        "2025-05-31",
+        "2025-06-30",
+        "2025-07-31",
+        "2025-08-31",
+        "2025-09-30",
+        "2025-10-31",
+        "2025-11-30",
+        "2025-12-31",
+        "2026-01-31",
+        "2026-02-28",
+        "2026-03-31",
+        "2026-04-30",
+        "2026-05-31",
+        "2026-06-30",
+    ]
+    rows: list[PublishedMetric] = []
+    for idx, month in enumerate(months):
+        is_last = idx == len(months) - 1
+        num_val = "1383" if is_last else str(988 + idx)
+        den_val = "12500" if is_last else "10000"
+        metric_val = "0.110640000000000000" if is_last else f"0.0{988 + idx}"
+        if idx == len(months) - 2:
+            num_val = "1000"
+            metric_val = "0.100000000000000000"
+        raw = _raw_row(
+            metric_code="loans_market_share",
+            institution_code="bbva_mexico",
+            institution_label="BBVA México",
+            period_end=month,
+            observation_id=idx + 1,
+            metric_value=metric_val,
+        )
+        raw["inputs"] = [
+            {
+                **_raw_input(role="numerator", concept_code="gross_loans", value=num_val),
+                "institution_code": "bbva_mexico",
+                "period_end": month,
+            },
+            {
+                **_raw_input(role="denominator", concept_code="gross_loans", value=den_val),
+                "institution_code": "banca_multiple_total",
+                "period_end": month,
+            },
+        ]
+        rows.append(PublishedMetric.model_validate(raw))
+
+    # Second covered bank has May in loans_market_share and is missing June -> missing_value.
+    rows.append(
+        _model(
+            metric_code="loans_market_share",
+            institution_code="banorte",
+            institution_label="Banorte",
+            period_end="2026-05-31",
+            observation_id=50,
+            metric_value="0.120000000000000000",
+        )
+    )
+
+    result = month_alerts(rows, date(2026, 6, 30), document)
+    assert [(a.alert_code, a.metric_code, a.institution_code) for a in result.alerts] == [
+        ("largest_monthly_change", "loans_market_share", "bbva_mexico"),
+        ("missing_value", "loans_market_share", "banorte"),
+    ]
+
+    change_alert, missing_alert = result.alerts
+    change_sentence = format_alert_sentence_es(
+        change_alert,
+        bank_label="BBVA México",
+        metric_fallback_label="Loan market share",
+    )
+    assert change_sentence == (
+        "BBVA México: la participación en cartera subió 1.06 puntos porcentuales, "
+        "su mayor cambio mensual entre 13 comparables (ventana de 36 meses)."
+    )
+
+    driver = alert_ratio_driver(rows, change_alert, document)
+    assert driver is not None
+    assert driver.reason is None
+    driver_sentence = format_driver_sentence_es(
+        driver, metric_institution_code="bbva_mexico"
+    )
+    assert driver_sentence == (
+        "En el mes el indicador subió 1.06 puntos porcentuales: la cartera del banco subió "
+        "(efecto +3.45) y el total del sistema subió (efecto -2.38). "
+        "Cifras redondeadas por separado."
+    )
+
+    missing_sentence = format_alert_sentence_es(
+        missing_alert,
+        bank_label="Banorte",
+        metric_fallback_label="Loan market share",
+    )
+    assert missing_sentence == (
+        "Banorte: no tiene dato publicado de la participación en cartera en junio 2026, "
+        "después de haber tenido dato en mayo 2026."
+    )
+    assert alert_ratio_driver(rows, missing_alert, document) is None
+
+    coverage_line = format_alerts_coverage_es(result)
+    assert "3 revisiones evaluadas" in coverage_line
+    assert "no evaluadas" in coverage_line
+
+    reasons_md = format_alerts_not_evaluated_es(
+        result,
+        bank_labels={"bbva_mexico": "BBVA México", "banorte": "Banorte"},
+        metric_fallbacks={"loans_market_share": "Loan market share"},
+    )
+    assert "Resumen por motivo" in reasons_md
+    assert "Sin dato publicado en este mes" in reasons_md
+
+    definitions_md = format_alerts_definitions_es(document)
+    for alert_def in document.alerts:
+        assert f"{alert_def.code} v{alert_def.definition_version}" in definitions_md
+        assert analytics_definition_hash(alert_def)[:12] in definitions_md
+    for driver_def in document.drivers:
+        assert f"{driver_def.code} v{driver_def.definition_version}" in definitions_md
+        assert analytics_definition_hash(driver_def)[:12] in definitions_md
+
+    # No-alert month text with evaluated count.
+    calm_result = month_alerts(rows[:2], date(2025, 6, 30), document)
+    assert calm_result.alerts == ()
+    assert format_no_alerts_es(calm_result) == "Sin alertas este mes (1 revisión evaluada)."
+
+    # Neutrality check: no value-judgment or recommendation wording.
+    all_texts = "\n".join(
+        [
+            change_sentence,
+            driver_sentence,
+            missing_sentence,
+            coverage_line,
+            ALERTS_NEUTRALITY_NOTE_ES,
+        ]
+    ).lower()
+    assert "dato inusual para revisar" in ALERTS_NEUTRALITY_NOTE_ES.lower()
+    assert "no constituye una opinión" in ALERTS_NEUTRALITY_NOTE_ES.lower()
+    for forbidden in ("riesgo", "bueno", "malo", "recomienda", "recomendación"):
+        assert forbidden not in all_texts
+
+
 def test_ranking_follows_its_reviewed_definition_and_not_the_defaults() -> None:
     document = load_analytics_config(DEFAULT_ANALYTICS_PATH).document
     assert document is not None
@@ -1141,3 +1307,105 @@ def test_ranking_follows_its_reviewed_definition_and_not_the_defaults() -> None:
         }
     )
     assert ranking_definition_for_metric(draft, "loans_to_deposits") is None
+
+
+_ALERT_MONTHS = [_month_end(2025 + (4 + n) // 12, (4 + n) % 12 + 1) for n in range(14)]
+
+
+def _ratio_rows(
+    metric_code: str, inputs: list[tuple[int, int]], *, last_comparability: str = "EXACT"
+) -> list[PublishedMetric]:
+    """Fourteen months up to June 2026 with the given numerators and denominators."""
+    growth = metric_code.endswith("_yoy_growth")
+    rows: list[PublishedMetric] = []
+    for number, (month, (top, bottom)) in enumerate(zip(_ALERT_MONTHS, inputs, strict=True), 1):
+        value = Fraction(top, bottom) - (1 if growth else 0)
+        raw = _raw_row(
+            metric_code=metric_code,
+            period_end=month.isoformat(),
+            observation_id=number,
+            metric_value=f"{round_half_even(value, 18):f}",
+            comparability=last_comparability if month == _ALERT_MONTHS[-1] else "EXACT",
+        )
+        roles = ("current", "base") if growth else ("numerator", "denominator")
+        concepts = ("gross_loans", "gross_loans" if growth else "traditional_deposits")
+        base_month = _month_end(month.year - 1, month.month) if growth else month
+        raw["inputs"] = [
+            {
+                **_raw_input(role=role, concept_code=concept, value=str(amount)),
+                "institution_code": "bank_alpha",
+                "period_end": period.isoformat(),
+            }
+            for role, concept, amount, period in zip(
+                roles, concepts, (top, bottom), (month, base_month), strict=True
+            )
+        ]
+        rows.append(PublishedMetric.model_validate(raw))
+    return rows
+
+
+def _alert_texts(rows: list[PublishedMetric]) -> dict[str, str]:
+    document = load_analytics_config(DEFAULT_ANALYTICS_PATH).document
+    assert document is not None
+    texts: dict[str, str] = {}
+    for alert in month_alerts(rows, _ALERT_MONTHS[-1], document).alerts:
+        driver = alert_ratio_driver(rows, alert, document)
+        assert driver is not None
+        texts[alert.alert_code] = (
+            format_alert_sentence_es(alert, bank_label="Banco Alfa", metric_fallback_label="")
+            + " "
+            + format_driver_sentence_es(driver, metric_institution_code="bank_alpha")
+        )
+    return texts
+
+
+def test_alert_texts_give_the_direction_of_the_change_and_of_each_input() -> None:
+    steady = [(900 + n, 1000) for n in range(13)]
+
+    fall = _alert_texts(_ratio_rows("loans_to_deposits", [*steady, (920, 1150)]))
+    assert fall == {
+        "historical_extreme": (
+            "Banco Alfa: la relación créditos / depósitos se ubicó en el percentil histórico 3.6 "
+            "(14 de 36 meses), igual o inferior al umbral de 5. En el mes el indicador bajó 11.20 "
+            "puntos porcentuales: la cartera del banco subió (efecto +0.75) y la captación del "
+            "banco subió (efecto -11.95). Cifras redondeadas por separado."
+        ),
+        "largest_monthly_change": (
+            "Banco Alfa: la relación créditos / depósitos bajó 11.20 puntos porcentuales, su mayor "
+            "cambio mensual entre 13 comparables (ventana de 36 meses). En el mes el indicador "
+            "bajó 11.20 puntos porcentuales: la cartera del banco subió (efecto +0.75) y la "
+            "captación del banco subió (efecto -11.95). Cifras redondeadas por separado."
+        ),
+    }
+
+    rise = _alert_texts(_ratio_rows("loans_to_deposits", [*steady, (912, 950)]))
+    assert "percentil histórico 96.4 (14 de 36 meses), igual o superior al umbral de 95" in (
+        rise["historical_extreme"]
+    )
+    assert "la cartera del banco no cambió (efecto 0.00) y la captación del banco bajó" in (
+        rise["historical_extreme"]
+    )
+    assert "subió 4.80 puntos porcentuales, su mayor" in rise["largest_monthly_change"]
+
+    growth_rows = [(1100 + n, 1000) for n in range(13)]
+    growth = _alert_texts(_ratio_rows("loans_yoy_growth", [*growth_rows, (1050, 1040)]))
+    assert growth["historical_extreme"].endswith(
+        "En el mes el indicador bajó 10.24 puntos porcentuales: la cartera del mes bajó "
+        "(efecto -6.08) y la cartera del año anterior subió (efecto -4.16). "
+        "Cifras redondeadas por separado."
+    )
+
+
+def test_an_approximate_value_never_raises_an_alert() -> None:
+    steady = [(900 + n, 1000) for n in range(13)]
+    rows = _ratio_rows("loans_to_deposits", [*steady, (920, 1150)], last_comparability="PROXY")
+    assert _alert_texts(rows) == {}
+
+
+def test_a_gap_in_the_previous_month_is_said_in_place_of_the_drivers() -> None:
+    steady = [(900 + n, 1000) for n in range(13)]
+    rows = _ratio_rows("loans_to_deposits", [*steady, (920, 1150)])
+    del rows[-2]
+    assert _alert_texts(rows)["historical_extreme"].endswith(
+        "El cambio del mes no se puede descomponer: falta el dato del mes anterior."
+    )
