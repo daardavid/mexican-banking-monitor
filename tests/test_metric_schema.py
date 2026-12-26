@@ -32,6 +32,8 @@ from mx_bank_monitor.persistence.regulatory_slice import (
     record_human_decision,
 )
 
+pytestmark = pytest.mark.usefixtures("first_reviewed_banks")
+
 DEF_HASH = "b" * 64
 Q18 = Decimal("1e-18")
 INSTITUTION = "bbva_mexico"

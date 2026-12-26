@@ -232,6 +232,8 @@ def _print_backfill_period(item: BackfillPeriodReport) -> None:
     extras = f" missing={item.missing_count}" if item.missing_count else ""
     if item.error_code is not None:
         extras += f" error={item.error_code}"
+    if item.unregistered:
+        extras += f" unregistered={','.join(item.unregistered)}"
     typer.echo(
         f"period {item.period} {item.status}: run={item.ingestion_run_id} "
         f"rows={item.row_count} sha256={item.rows_sha256[:12]} "

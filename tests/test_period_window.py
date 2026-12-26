@@ -8,6 +8,7 @@ from hashlib import sha256
 from itertools import product
 
 import pytest
+from conftest import FIRST_REVIEWED_INSTITUTIONS
 from test_cnbv_three_period_slice import (
     ALL_CONCEPTS,
     ALL_INSTITUTIONS,
@@ -24,7 +25,6 @@ from mx_bank_monitor.ingestion.cnbv_historical_series import (
     SourcePeriod,
 )
 from mx_bank_monitor.ingestion.cnbv_period_window import (
-    WINDOW_INSTITUTIONS,
     PeriodSlice,
     PeriodWindow,
     parse_period_window,
@@ -36,6 +36,8 @@ from mx_bank_monitor.ingestion.discovery import (
     SourceSliceIncompleteError,
 )
 
+pytestmark = pytest.mark.usefixtures("first_reviewed_banks")
+
 
 def _window_rows(
     periods: tuple[str, ...],
@@ -46,7 +48,7 @@ def _window_rows(
         ("40100999", "040999", "202001", "130", "1.5"),
     ]
     for index, (period, institution, concept, saldo) in enumerate(
-        product(periods, WINDOW_INSTITUTIONS, CONCEPTS, SALDOS)
+        product(periods, FIRST_REVIEWED_INSTITUTIONS, CONCEPTS, SALDOS)
     ):
         rows.append((concept, institution, period, saldo, f"{index + 10}.25"))
     if later_period is not None:
@@ -112,7 +114,9 @@ def test_parse_period_window_scans_historical_member_once_and_returns_frozen_sli
     assert window.source_period_min == SourcePeriod.parse("202001")
     assert window.source_period_max == SourcePeriod.parse("202607")
     assert [row.idconcepto for row in window.concept_catalog_rows] == list(CONCEPTS)
-    assert [row.entidad for row in window.institution_catalog_rows] == list(WINDOW_INSTITUTIONS)
+    assert [row.entidad for row in window.institution_catalog_rows] == list(
+        FIRST_REVIEWED_INSTITUTIONS
+    )
     assert [item.period.raw for item in window.slices] == list(periods)
 
     for period_slice in window.slices:
@@ -220,8 +224,9 @@ def test_missing_target_in_catalog_fails_whole_window() -> None:
     with pytest.raises(SourceSliceIncompleteError):
         parse_period_window(_release(rows, concepts=concepts), periods)
 
-    inst_rows = [row for row in _window_rows(periods) if row[1] != WINDOW_INSTITUTIONS[1]]
-    institutions = tuple(code for code in ALL_INSTITUTIONS if code != WINDOW_INSTITUTIONS[1])
+    inst_rows = [row for row in _window_rows(periods) if row[1] != FIRST_REVIEWED_INSTITUTIONS[1]]
+    absent = FIRST_REVIEWED_INSTITUTIONS[1]
+    institutions = tuple(code for code in ALL_INSTITUTIONS if code != absent)
     with pytest.raises(SourceSliceIncompleteError):
         parse_period_window(_release(inst_rows, institutions=institutions), periods)
 

@@ -10,6 +10,7 @@ from typing import Any
 from uuid import UUID
 
 import psycopg
+import pytest
 from test_backfill import _publish_definitions, _synthetic_historical_csv
 from test_metric_engine import _calculate
 from test_regulatory_slice import GIT_SHA, _build_outcome, _bundle_and_source, _rows
@@ -17,6 +18,8 @@ from test_regulatory_slice import GIT_SHA, _build_outcome, _bundle_and_source, _
 from mx_bank_monitor.ingestion.artifacts import LocalArtifactStore
 from mx_bank_monitor.ingestion.cnbv_period_window import MIN_BACKFILL_PERIOD
 from mx_bank_monitor.persistence.backfill import run_backfill
+
+pytestmark = pytest.mark.usefixtures("first_reviewed_banks")
 
 MAPPING_VERSION = 3
 FIRST_MAPPED_DAY = {

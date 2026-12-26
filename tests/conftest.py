@@ -17,9 +17,40 @@ import pytest
 from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
+from mx_bank_monitor.config.models import ConfigBundle
+
+FIRST_REVIEWED_INSTITUTIONS = ("040012", "040072", "040127", "040058", "5")
 ADMIN_URL_VARIABLE = "MBM_TEST_DATABASE_ADMIN_URL"
 _MIGRATIONS = Path(__file__).resolve().parents[1] / "supabase" / "migrations"
 _LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def first_reviewed_bundle(bundle: ConfigBundle) -> ConfigBundle:
+    """Return the reviewed bundle with the first five institutions only."""
+    institutions = tuple(
+        item
+        for item in bundle.institutions.institutions
+        if item.registrations[0].registration_code in FIRST_REVIEWED_INSTITUTIONS
+    )
+    document = bundle.institutions.model_copy(update={"institutions": institutions})
+    return bundle.model_copy(update={"institutions": document})
+
+
+@pytest.fixture
+def first_reviewed_banks(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Narrow the CNBV window to its first five reviewed codes.
+
+    Tests of runs, revisions, and metrics need a small and stable matrix, not every bank.
+    ``test_all_banks_window.py`` covers the complete list.
+    """
+    for module in (
+        "ingestion.cnbv_period_window",
+        "persistence.backfill_report",
+        "persistence.regulatory_slice",
+    ):
+        monkeypatch.setattr(
+            f"mx_bank_monitor.{module}.WINDOW_INSTITUTIONS", FIRST_REVIEWED_INSTITUTIONS
+        )
 
 
 def _database_url(admin_url: str, name: str) -> str:

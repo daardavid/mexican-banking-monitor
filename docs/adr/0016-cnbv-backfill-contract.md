@@ -103,8 +103,35 @@ month eligible again, which costs a comparison but adds only the values that cha
 A `BLOCKER` issue from a quarantined month stays open until a person resolves it, even after a later
 run completes the month.
 
+## Amendment — 2026-12-26: every bank
+
+The window covers every bank with figures in the CNBV series since January 2022: 56 banks and the system
+total. Until now it covered four banks.
+
+- **Reporting dates.** Eight banks start or stop reporting inside the window. Their registration in
+  `config/institutions.yml` has the first month and, if it applies, the last month with source figures. The
+  reader repeats those dates and a test keeps both equal. Outside its dates a bank is not expected. Inside
+  them, an absent bank or value still quarantines the month.
+- **Reviewed gap.** CNBV prints net income, but no loans or deposits row, for Citi México (`040124`) from
+  January to July 2022. Those values are not expected and nothing replaces them. The metrics that need them
+  have no value and record `missing_input`. A blank value still blocks the month.
+- **Labels.** The catalog label is checked for the banks with rows in the month.
+- **Unknown banks.** A bank code with values but without a definition does not stop the load. The month keeps
+  the code in its run, and the output and the quality report show it, until a reviewed definition adds it.
+- **A bank that stops reporting later.** The first month without it is quarantined until a person reviews
+  the reason and adds its last month to the reader only. A published registration cannot be closed, so its
+  metrics keep recording `missing_input`.
+- **Loading over existing months.** New banks change the rows of every month, so a run over loaded months
+  adds the missing values and keeps the stored ones. Load the whole window in one run: the metrics expect every
+  registered bank in every stored month, and a partial load records thousands of `missing_input` warnings that
+  close only when the other months arrive.
+
+The code identifies the bank, not its name: `040138` was ABC Capital and is now Ualá. A registration date is
+the start of evidence, not a licensing date (ADR 0012).
+
 ## Rejected alternatives
 
 - A checkpoint table: it repeats what the run history already says.
 - One transaction for the whole window: one bad month would discard all of them.
 - Storing the available banks of an incomplete month: the gap would be easy to miss.
+- Taking any absent bank as closed: a truncated file would look like a complete month.

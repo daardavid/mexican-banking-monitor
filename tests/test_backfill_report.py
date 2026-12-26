@@ -12,6 +12,7 @@ from uuid import UUID, uuid4
 
 import psycopg
 import pytest
+from conftest import FIRST_REVIEWED_INSTITUTIONS
 from test_backfill import (
     FOUR_PERIODS,
     SALDOS,
@@ -34,9 +35,9 @@ from mx_bank_monitor import cli
 from mx_bank_monitor.ingestion.artifacts import LocalArtifactStore
 from mx_bank_monitor.ingestion.cnbv_period_window import (
     WINDOW_CONCEPTS,
-    WINDOW_INSTITUTIONS,
     canonical_rows_sha256,
     canonical_value_text,
+    expected_combinations,
     parse_period_window,
     period_window,
 )
@@ -44,7 +45,6 @@ from mx_bank_monitor.ingestion.cnbv_three_period_slice import REQUIRED_SALDO_COD
 from mx_bank_monitor.persistence import backfill_report
 from mx_bank_monitor.persistence.backfill import run_backfill
 from mx_bank_monitor.persistence.backfill_report import (
-    EXPECTED_COMBINATIONS,
     BackfillQualityReport,
     BackfillReportError,
     BackfillWarning,
@@ -60,10 +60,12 @@ from mx_bank_monitor.persistence.regulatory_slice import (
 )
 from mx_bank_monitor.settings import Settings
 
+pytestmark = pytest.mark.usefixtures("first_reviewed_banks")
+
 runner = CliRunner()
 
 EXPECTED_PER_MONTH = (
-    len(WINDOW_INSTITUTIONS) * len(WINDOW_CONCEPTS) * len(REQUIRED_SALDO_CODES)
+    len(FIRST_REVIEWED_INSTITUTIONS) * len(WINDOW_CONCEPTS) * len(REQUIRED_SALDO_CODES)
 )
 AUDIT_AND_REPORTED_TABLES = (
     "audit.ingestion_runs",
@@ -123,7 +125,7 @@ def test_clean_load_is_all_ready_and_matches_derived_expected_count(
     assert report.source_code == "cnbv_portfolio"
     assert report.warnings == ()
     assert [item.period for item in report.periods] == list(FOUR_PERIODS)
-    assert len(EXPECTED_COMBINATIONS) == EXPECTED_PER_MONTH
+    assert len(expected_combinations("202604")) == EXPECTED_PER_MONTH
     for item in report.periods:
         assert item.status == "ready"
         assert item.ready is True
@@ -222,7 +224,7 @@ def test_missing_month_never_loaded_reports_all_missing_combinations(
     assert missing_month.observed_count == 0
     assert missing_month.publishable_count == 0
     assert missing_month.pending_count == 0
-    assert missing_month.missing_combinations == EXPECTED_COMBINATIONS
+    assert missing_month.missing_combinations == expected_combinations("202604")
     assert missing_month.hash_state == "not_available"
     assert missing_month.rebuilt_rows_sha256 is None
     assert missing_month.open_issues == ()
@@ -255,7 +257,7 @@ def test_quarantined_month_reports_failed_run_open_blocker_and_missing_combinati
     assert quarantined.observed_count == 0
     assert quarantined.publishable_count == 0
     assert quarantined.pending_count == 0
-    assert quarantined.missing_combinations == EXPECTED_COMBINATIONS
+    assert quarantined.missing_combinations == expected_combinations("202604")
     assert quarantined.hash_state == "not_available"
     assert len(quarantined.open_issues) == 1
     assert quarantined.open_issues[0].severity == "BLOCKER"
@@ -637,7 +639,7 @@ def test_cross_month_warnings_and_exact_boundaries_never_block(
 
     overrides: dict[tuple[str, str, str, str], str] = {}
     # Set every duration concept to restart cleanly by default, then override specific boundaries.
-    for entidad, saldo in product(WINDOW_INSTITUTIONS, SALDOS):
+    for entidad, saldo in product(FIRST_REVIEWED_INSTITUTIONS, SALDOS):
         overrides[("202512", entidad, "40100013", saldo)] = "1000.0"
         overrides[("202601", entidad, "40100013", saldo)] = "100.0"
 

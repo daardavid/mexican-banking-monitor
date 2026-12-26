@@ -7,7 +7,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
-from itertools import pairwise, product
+from itertools import pairwise
 from typing import Final, Literal
 from uuid import UUID
 
@@ -22,9 +22,9 @@ from mx_bank_monitor.ingestion.cnbv_period_window import (
     MissingCombination,
     canonical_rows_sha256,
     canonical_value_text,
+    expected_combinations,
     validate_periods,
 )
-from mx_bank_monitor.ingestion.cnbv_three_period_slice import REQUIRED_SALDO_CODES
 from mx_bank_monitor.ingestion.discovery import is_audit_error_code, sanitize_summary
 from mx_bank_monitor.persistence.regulatory_slice import (
     REGISTRATION_TYPES,
@@ -47,17 +47,6 @@ _GOOD_HASH_STATES: Final[frozenset[HashStatus]] = frozenset({"match", "text_diff
 _HUNDRED: Final = Decimal(100)
 _LARGE_CHANGE_PERCENT: Final = Decimal(25)
 
-EXPECTED_COMBINATIONS: Final[tuple[MissingCombination, ...]] = tuple(
-    sorted(
-        (entidad, idconcepto, saldo)
-        for entidad, idconcepto, saldo in product(
-            WINDOW_INSTITUTIONS,
-            WINDOW_CONCEPTS,
-            REQUIRED_SALDO_CODES,
-        )
-    )
-)
-
 
 class BackfillReportError(RuntimeError):
     """Auditable backfill report error carrying a safe error code and summary."""
@@ -79,6 +68,7 @@ class MonthRunSummary:
     rows_sha256: str | None
     error_code: str | None
     values_sha256: str | None = None
+    unregistered: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -275,6 +265,7 @@ def _load_month_runs(
         raw_count = params.get("row_count")
         raw_sha = params.get("rows_sha256")
         raw_values_sha = params.get("values_sha256")
+        raw_unregistered = params.get("unregistered_institutions")
         summary = MonthRunSummary(
             ingestion_run_id=run_id,
             status=_as_str(row[2]),
@@ -283,6 +274,11 @@ def _load_month_runs(
             error_code=_as_optional_str(row[4]),
             values_sha256=(
                 raw_values_sha if isinstance(raw_values_sha, str) and raw_values_sha else None
+            ),
+            unregistered=(
+                tuple(str(code) for code in raw_unregistered)
+                if isinstance(raw_unregistered, list)
+                else ()
             ),
         )
         runs_by_period[period].append(summary)
@@ -518,7 +514,8 @@ def _build_month_report(
         None,
     )
     present = {(fact.entidad, fact.idconcepto, fact.saldo) for fact in observed_facts}
-    missing = tuple(combo for combo in EXPECTED_COMBINATIONS if combo not in present)
+    expected = expected_combinations(period)
+    missing = tuple(combo for combo in expected if combo not in present)
     pending_count = sum(
         1 for fact in observed_facts if fact.reported_fact_id not in publishable_ids
     )
@@ -586,6 +583,8 @@ def _build_month_report(
         notes.append("unfinished_run")
     if hash_state == "text_differs":
         notes.append("text_differs")
+    if latest_finished_run is not None:
+        notes.extend(f"unregistered_{code}" for code in latest_finished_run.unregistered)
 
     sorted_reasons = tuple(sorted(reasons))
     status: MonthStatus = "ready" if not sorted_reasons else "blocked"
@@ -595,7 +594,7 @@ def _build_month_report(
         reasons=sorted_reasons,
         latest_run=latest_run,
         latest_completed_run=latest_completed_run,
-        expected_count=len(EXPECTED_COMBINATIONS),
+        expected_count=len(expected),
         observed_count=len(observed_facts),
         publishable_count=len(publishable_ids),
         pending_count=pending_count,

@@ -48,6 +48,8 @@ from mx_bank_monitor.persistence.regulatory_slice import (
 )
 from mx_bank_monitor.settings import Settings
 
+pytestmark = pytest.mark.usefixtures("first_reviewed_banks")
+
 _MARKET_SHARE_HASH = "766daaa0b9b20426d4aa6d5094dfd6a37fd0955bcb1810a7e54b48259271f259"
 _GROWTH_HASH = "36524e337fe342e3068d299bede86ad165dfe4a171ace5bebd0d64a142b1db7a"
 

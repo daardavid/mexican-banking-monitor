@@ -17,6 +17,7 @@ from uuid import UUID, uuid4
 
 import psycopg
 import pytest
+from conftest import FIRST_REVIEWED_INSTITUTIONS
 from test_regulatory_slice import (
     GIT_SHA,
     OBSERVED_AT,
@@ -35,7 +36,6 @@ from mx_bank_monitor.ingestion.artifacts import LocalArtifactStore
 from mx_bank_monitor.ingestion.cnbv_historical_series import SourceNumber
 from mx_bank_monitor.ingestion.cnbv_period_window import (
     WINDOW_CONCEPTS,
-    WINDOW_INSTITUTIONS,
     PeriodWindow,
     parse_period_window,
     period_window,
@@ -60,6 +60,8 @@ from mx_bank_monitor.persistence.regulatory_slice import (
 )
 from mx_bank_monitor.settings import Settings
 
+pytestmark = pytest.mark.usefixtures("first_reviewed_banks")
+
 runner = CliRunner()
 FOUR_PERIODS = period_window("202603", "202606")
 SALDOS = ("130", "133")
@@ -82,7 +84,7 @@ def _synthetic_historical_csv(
     for index, (period, entidad, idconcepto, saldo) in enumerate(
         product(
             periods,
-            WINDOW_INSTITUTIONS,
+            FIRST_REVIEWED_INSTITUTIONS,
             WINDOW_CONCEPTS,
             SALDOS,
         )

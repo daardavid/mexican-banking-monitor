@@ -91,6 +91,944 @@ institutions:
         source_code: cnbv_portfolio
         valid_from: 2026-08-28
     cohorts: []
+  - code: banamex
+    definition_version: 1
+    canonical_label: Banamex
+    country: MX
+    lifecycle: active
+    provenance: CNBV historical series institution catalog, snapshot observed 2026-10-04 (ADR 0011, ADR 0012).
+    registrations:
+      - regulator_code: cnbv
+        registration_type: cnbv_institution_code
+        registration_code: "040002"
+        source_code: cnbv_portfolio
+        valid_from: 2000-12-01
+    aliases:
+      - value: Banamex
+        alias_type: source_label
+        source_code: cnbv_portfolio
+        valid_from: 2026-08-28
+    cohorts: []
+  - code: santander
+    definition_version: 1
+    canonical_label: Santander
+    country: MX
+    lifecycle: active
+    provenance: CNBV historical series institution catalog, snapshot observed 2026-10-04 (ADR 0011, ADR 0012).
+    registrations:
+      - regulator_code: cnbv
+        registration_type: cnbv_institution_code
+        registration_code: "040014"
+        source_code: cnbv_portfolio
+        valid_from: 2000-12-01
+    aliases:
+      - value: Santander
+        alias_type: source_label
+        source_code: cnbv_portfolio
+        valid_from: 2026-08-28
+    cohorts: []
+  - code: hsbc
+    definition_version: 1
+    canonical_label: HSBC
+    country: MX
+    lifecycle: active
+    provenance: CNBV historical series institution catalog, snapshot observed 2026-10-04 (ADR 0011, ADR 0012).
+    registrations:
+      - regulator_code: cnbv
+        registration_type: cnbv_institution_code
+        registration_code: "040021"
+        source_code: cnbv_portfolio
+        valid_from: 2000-12-01
+    aliases:
+      - value: HSBC
+        alias_type: source_label
+        source_code: cnbv_portfolio
+        valid_from: 2026-08-28
+    cohorts: []
+  - code: banco_del_bajio
+    definition_version: 1
+    canonical_label: Banco del Bajío
+    country: MX
+    lifecycle: active
+    provenance: CNBV historical series institution catalog, snapshot observed 2026-10-04 (ADR 0011, ADR 0012).
+    registrations:
+      - regulator_code: cnbv
+        registration_type: cnbv_institution_code
+        registration_code: "040030"
+        source_code: cnbv_portfolio
+        valid_from: 2000-12-01
+    aliases:
+      - value: Banco del Bajío
+        alias_type: source_label
+        source_code: cnbv_portfolio
+        valid_from: 2026-08-28
+    cohorts: []
+  - code: inbursa
+    definition_version: 1
+    canonical_label: Inbursa
+    country: MX
+    lifecycle: active
+    provenance: CNBV historical series institution catalog, snapshot observed 2026-10-04 (ADR 0011, ADR 0012).
+    registrations:
+      - regulator_code: cnbv
+        registration_type: cnbv_institution_code
+        registration_code: "040036"
+        source_code: cnbv_portfolio
+        valid_from: 2000-12-01
+    aliases:
+      - value: Inbursa
+        alias_type: source_label
+        source_code: cnbv_portfolio
+        valid_from: 2026-08-28
+    cohorts: []
+  - code: banca_mifel
+    definition_version: 1
+    canonical_label: Banca Mifel
+    country: MX
+    lifecycle: active
+    provenance: CNBV historical series institution catalog, snapshot observed 2026-10-04 (ADR 0011, ADR 0012).
+    registrations:
+      - regulator_code: cnbv
+        registration_type: cnbv_institution_code
+        registration_code: "040042"
+        source_code: cnbv_portfolio
+        valid_from: 2000-12-01
+    aliases:
+      - value: Banca Mifel
+        alias_type: source_label
+        source_code: cnbv_portfolio
+        valid_from: 2026-08-28
+    cohorts: []
+  - code: scotiabank
+    definition_version: 1
+    canonical_label: Scotiabank
+    country: MX
+    lifecycle: active
+    provenance: CNBV historical series institution catalog, snapshot observed 2026-10-04 (ADR 0011, ADR 0012).
+    registrations:
+      - regulator_code: cnbv
+        registration_type: cnbv_institution_code
+        registration_code: "040044"
+        source_code: cnbv_portfolio
+        valid_from: 2000-12-01
+    aliases:
+      - value: Scotiabank
+        alias_type: source_label
+        source_code: cnbv_portfolio
+        valid_from: 2026-08-28
+    cohorts: []
+  - code: invex
+    definition_version: 1
+    canonical_label: Invex
+    country: MX
+    lifecycle: active
+    provenance: CNBV historical series institution catalog, snapshot observed 2026-10-04 (ADR 0011, ADR 0012).
+    registrations:
+      - regulator_code: cnbv
+        registration_type: cnbv_institution_code
+        registration_code: "040059"
+        source_code: cnbv_portfolio
+        valid_from: 2000-12-01
+    aliases:
+      - value: Invex
+        alias_type: source_label
+        source_code: cnbv_portfolio
+        valid_from: 2026-08-28
+    cohorts: []
+  - code: bansi
+    definition_version: 1
+    canonical_label: Bansí
+    country: MX
+    lifecycle: active
+    provenance: CNBV historical series institution catalog, snapshot observed 2026-10-04 (ADR 0011, ADR 0012).
+    registrations:
+      - regulator_code: cnbv
+        registration_type: cnbv_institution_code
+        registration_code: "040060"
+        source_code: cnbv_portfolio
+        valid_from: 2000-12-01
+    aliases:
+      - value: Bansí
+        alias_type: source_label
+        source_code: cnbv_portfolio
+        valid_from: 2026-08-28
+    cohorts: []
+  - code: afirme
+    definition_version: 1
+    canonical_label: Afirme
+    country: MX
+    lifecycle: active
+    provenance: CNBV historical series institution catalog, snapshot observed 2026-10-04 (ADR 0011, ADR 0012).
+    registrations:
+      - regulator_code: cnbv
+        registration_type: cnbv_institution_code
+        registration_code: "040062"
+        source_code: cnbv_portfolio
+        valid_from: 2000-12-01
+    aliases:
+      - value: Afirme
+        alias_type: source_label
+        source_code: cnbv_portfolio
+        valid_from: 2026-08-28
+    cohorts: []
+  - code: american_express
+    definition_version: 1
+    canonical_label: American Express
+    country: MX
+    lifecycle: active
+    provenance: CNBV historical series institution catalog, snapshot observed 2026-10-04 (ADR 0011, ADR 0012).
+    registrations:
+      - regulator_code: cnbv
+        registration_type: cnbv_institution_code
+        registration_code: "040103"
+        source_code: cnbv_portfolio
+        valid_from: 2000-12-01
+        valid_to: 2023-06-30
+    aliases:
+      - value: American Express
+        alias_type: source_label
+        source_code: cnbv_portfolio
+        valid_from: 2026-08-28
+    cohorts: []
+  - code: bank_of_america
+    definition_version: 1
+    canonical_label: Bank of America
+    country: MX
+    lifecycle: active
+    provenance: CNBV historical series institution catalog, snapshot observed 2026-10-04 (ADR 0011, ADR 0012).
+    registrations:
+      - regulator_code: cnbv
+        registration_type: cnbv_institution_code
+        registration_code: "040106"
+        source_code: cnbv_portfolio
+        valid_from: 2000-12-01
+    aliases:
+      - value: Bank of America
+        alias_type: source_label
+        source_code: cnbv_portfolio
+        valid_from: 2026-08-28
+    cohorts: []
+  - code: mufg_bank
+    definition_version: 1
+    canonical_label: MUFG Bank
+    country: MX
+    lifecycle: active
+    provenance: CNBV historical series institution catalog, snapshot observed 2026-10-04 (ADR 0011, ADR 0012).
+    registrations:
+      - regulator_code: cnbv
+        registration_type: cnbv_institution_code
+        registration_code: "040108"
+        source_code: cnbv_portfolio
+        valid_from: 2000-12-01
+    aliases:
+      - value: MUFG Bank
+        alias_type: source_label
+        source_code: cnbv_portfolio
+        valid_from: 2026-08-28
+    cohorts: []
+  - code: jp_morgan
+    definition_version: 1
+    canonical_label: J.P. Morgan
+    country: MX
+    lifecycle: active
+    provenance: CNBV historical series institution catalog, snapshot observed 2026-10-04 (ADR 0011, ADR 0012).
+    registrations:
+      - regulator_code: cnbv
+        registration_type: cnbv_institution_code
+        registration_code: "040110"
+        source_code: cnbv_portfolio
+        valid_from: 2000-12-01
+    aliases:
+      - value: J.P. Morgan
+        alias_type: source_label
+        source_code: cnbv_portfolio
+        valid_from: 2026-08-28
+    cohorts: []
+  - code: monex
+    definition_version: 1
+    canonical_label: Monex
+    country: MX
+    lifecycle: active
+    provenance: CNBV historical series institution catalog, snapshot observed 2026-10-04 (ADR 0011, ADR 0012).
+    registrations:
+      - regulator_code: cnbv
+        registration_type: cnbv_institution_code
+        registration_code: "040112"
+        source_code: cnbv_portfolio
+        valid_from: 2000-12-01
+    aliases:
+      - value: Monex
+        alias_type: source_label
+        source_code: cnbv_portfolio
+        valid_from: 2026-08-28
+    cohorts: []
+  - code: ve_por_mas
+    definition_version: 1
+    canonical_label: Ve por Más
+    country: MX
+    lifecycle: active
+    provenance: CNBV historical series institution catalog, snapshot observed 2026-10-04 (ADR 0011, ADR 0012).
+    registrations:
+      - regulator_code: cnbv
+        registration_type: cnbv_institution_code
+        registration_code: "040113"
+        source_code: cnbv_portfolio
+        valid_from: 2000-12-01
+    aliases:
+      - value: Ve por Más
+        alias_type: source_label
+        source_code: cnbv_portfolio
+        valid_from: 2026-08-28
+    cohorts: []
+  - code: citi_mexico
+    definition_version: 1
+    canonical_label: Citi México
+    country: MX
+    lifecycle: active
+    provenance: CNBV historical series institution catalog, snapshot observed 2026-10-04 (ADR 0011, ADR 0012).
+    registrations:
+      - regulator_code: cnbv
+        registration_type: cnbv_institution_code
+        registration_code: "040124"
+        source_code: cnbv_portfolio
+        valid_from: 2000-12-01
+    aliases:
+      - value: Citi México
+        alias_type: source_label
+        source_code: cnbv_portfolio
+        valid_from: 2026-08-28
+    cohorts: []
+  - code: credit_suisse
+    definition_version: 1
+    canonical_label: Credit Suisse
+    country: MX
+    lifecycle: active
+    provenance: CNBV historical series institution catalog, snapshot observed 2026-10-04 (ADR 0011, ADR 0012).
+    registrations:
+      - regulator_code: cnbv
+        registration_type: cnbv_institution_code
+        registration_code: "040126"
+        source_code: cnbv_portfolio
+        valid_from: 2002-07-01
+    aliases:
+      - value: Credit Suisse
+        alias_type: source_label
+        source_code: cnbv_portfolio
+        valid_from: 2026-08-28
+    cohorts: []
+  - code: kapital
+    definition_version: 1
+    canonical_label: Kapital
+    country: MX
+    lifecycle: active
+    provenance: CNBV historical series institution catalog, snapshot observed 2026-10-04 (ADR 0011, ADR 0012).
+    registrations:
+      - regulator_code: cnbv
+        registration_type: cnbv_institution_code
+        registration_code: "040128"
+        source_code: cnbv_portfolio
+        valid_from: 2006-07-01
+    aliases:
+      - value: Kapital
+        alias_type: source_label
+        source_code: cnbv_portfolio
+        valid_from: 2026-08-28
+    cohorts: []
+  - code: barclays
+    definition_version: 1
+    canonical_label: Barclays
+    country: MX
+    lifecycle: active
+    provenance: CNBV historical series institution catalog, snapshot observed 2026-10-04 (ADR 0011, ADR 0012).
+    registrations:
+      - regulator_code: cnbv
+        registration_type: cnbv_institution_code
+        registration_code: "040129"
+        source_code: cnbv_portfolio
+        valid_from: 2006-07-01
+    aliases:
+      - value: Barclays
+        alias_type: source_label
+        source_code: cnbv_portfolio
+        valid_from: 2026-08-28
+    cohorts: []
+  - code: compartamos
+    definition_version: 1
+    canonical_label: Compartamos
+    country: MX
+    lifecycle: active
+    provenance: CNBV historical series institution catalog, snapshot observed 2026-10-04 (ADR 0011, ADR 0012).
+    registrations:
+      - regulator_code: cnbv
+        registration_type: cnbv_institution_code
+        registration_code: "040130"
+        source_code: cnbv_portfolio
+        valid_from: 2006-06-01
+    aliases:
+      - value: Compartamos
+        alias_type: source_label
+        source_code: cnbv_portfolio
+        valid_from: 2026-08-28
+    cohorts: []
+  - code: multiva
+    definition_version: 1
+    canonical_label: Multiva
+    country: MX
+    lifecycle: active
+    provenance: CNBV historical series institution catalog, snapshot observed 2026-10-04 (ADR 0011, ADR 0012).
+    registrations:
+      - regulator_code: cnbv
+        registration_type: cnbv_institution_code
+        registration_code: "040132"
+        source_code: cnbv_portfolio
+        valid_from: 2007-03-01
+    aliases:
+      - value: Multiva
+        alias_type: source_label
+        source_code: cnbv_portfolio
+        valid_from: 2026-08-28
+    cohorts: []
+  - code: actinver
+    definition_version: 1
+    canonical_label: Actinver
+    country: MX
+    lifecycle: active
+    provenance: CNBV historical series institution catalog, snapshot observed 2026-10-04 (ADR 0011, ADR 0012).
+    registrations:
+      - regulator_code: cnbv
+        registration_type: cnbv_institution_code
+        registration_code: "040133"
+        source_code: cnbv_portfolio
+        valid_from: 2007-06-01
+    aliases:
+      - value: Actinver
+        alias_type: source_label
+        source_code: cnbv_portfolio
+        valid_from: 2026-08-28
+    cohorts: []
+  - code: intercam_banco
+    definition_version: 1
+    canonical_label: Intercam Banco
+    country: MX
+    lifecycle: active
+    provenance: CNBV historical series institution catalog, snapshot observed 2026-10-04 (ADR 0011, ADR 0012).
+    registrations:
+      - regulator_code: cnbv
+        registration_type: cnbv_institution_code
+        registration_code: "040136"
+        source_code: cnbv_portfolio
+        valid_from: 2007-03-01
+    aliases:
+      - value: Intercam Banco
+        alias_type: source_label
+        source_code: cnbv_portfolio
+        valid_from: 2026-08-28
+    cohorts: []
+  - code: bancoppel
+    definition_version: 1
+    canonical_label: Bancoppel
+    country: MX
+    lifecycle: active
+    provenance: CNBV historical series institution catalog, snapshot observed 2026-10-04 (ADR 0011, ADR 0012).
+    registrations:
+      - regulator_code: cnbv
+        registration_type: cnbv_institution_code
+        registration_code: "040137"
+        source_code: cnbv_portfolio
+        valid_from: 2007-05-01
+    aliases:
+      - value: Bancoppel
+        alias_type: source_label
+        source_code: cnbv_portfolio
+        valid_from: 2026-08-28
+    cohorts: []
+  - code: uala
+    definition_version: 1
+    canonical_label: Ualá
+    country: MX
+    lifecycle: active
+    provenance: CNBV historical series institution catalog, snapshot observed 2026-10-04 (ADR 0011, ADR 0012).
+    registrations:
+      - regulator_code: cnbv
+        registration_type: cnbv_institution_code
+        registration_code: "040138"
+        source_code: cnbv_portfolio
+        valid_from: 2007-05-01
+    aliases:
+      - value: Ualá
+        alias_type: source_label
+        source_code: cnbv_portfolio
+        valid_from: 2026-08-28
+    cohorts: []
+  - code: biafirme
+    definition_version: 1
+    canonical_label: BIAfirme
+    country: MX
+    lifecycle: active
+    provenance: CNBV historical series institution catalog, snapshot observed 2026-10-04 (ADR 0011, ADR 0012).
+    registrations:
+      - regulator_code: cnbv
+        registration_type: cnbv_institution_code
+        registration_code: "040139"
+        source_code: cnbv_portfolio
+        valid_from: 2007-05-01
+    aliases:
+      - value: BIAfirme
+        alias_type: source_label
+        source_code: cnbv_portfolio
+        valid_from: 2026-08-28
+    cohorts: []
+  - code: consubanco
+    definition_version: 1
+    canonical_label: Consubanco
+    country: MX
+    lifecycle: active
+    provenance: CNBV historical series institution catalog, snapshot observed 2026-10-04 (ADR 0011, ADR 0012).
+    registrations:
+      - regulator_code: cnbv
+        registration_type: cnbv_institution_code
+        registration_code: "040140"
+        source_code: cnbv_portfolio
+        valid_from: 2007-02-01
+    aliases:
+      - value: Consubanco
+        alias_type: source_label
+        source_code: cnbv_portfolio
+        valid_from: 2026-08-28
+    cohorts: []
+  - code: volkswagen_bank
+    definition_version: 1
+    canonical_label: Volkswagen Bank
+    country: MX
+    lifecycle: active
+    provenance: CNBV historical series institution catalog, snapshot observed 2026-10-04 (ADR 0011, ADR 0012).
+    registrations:
+      - regulator_code: cnbv
+        registration_type: cnbv_institution_code
+        registration_code: "040141"
+        source_code: cnbv_portfolio
+        valid_from: 2008-04-01
+    aliases:
+      - value: Volkswagen Bank
+        alias_type: source_label
+        source_code: cnbv_portfolio
+        valid_from: 2026-08-28
+    cohorts: []
+  - code: cibanco
+    definition_version: 1
+    canonical_label: CIBanco
+    country: MX
+    lifecycle: active
+    provenance: CNBV historical series institution catalog, snapshot observed 2026-10-04 (ADR 0011, ADR 0012).
+    registrations:
+      - regulator_code: cnbv
+        registration_type: cnbv_institution_code
+        registration_code: "040143"
+        source_code: cnbv_portfolio
+        valid_from: 2008-04-01
+        valid_to: 2025-08-31
+    aliases:
+      - value: CIBanco
+        alias_type: source_label
+        source_code: cnbv_portfolio
+        valid_from: 2026-08-28
+    cohorts: []
+  - code: banco_base
+    definition_version: 1
+    canonical_label: Banco Base
+    country: MX
+    lifecycle: active
+    provenance: CNBV historical series institution catalog, snapshot observed 2026-10-04 (ADR 0011, ADR 0012).
+    registrations:
+      - regulator_code: cnbv
+        registration_type: cnbv_institution_code
+        registration_code: "040145"
+        source_code: cnbv_portfolio
+        valid_from: 2011-10-01
+    aliases:
+      - value: Banco Base
+        alias_type: source_label
+        source_code: cnbv_portfolio
+        valid_from: 2026-08-28
+    cohorts: []
+  - code: bankaool
+    definition_version: 1
+    canonical_label: Bankaool
+    country: MX
+    lifecycle: active
+    provenance: CNBV historical series institution catalog, snapshot observed 2026-10-04 (ADR 0011, ADR 0012).
+    registrations:
+      - regulator_code: cnbv
+        registration_type: cnbv_institution_code
+        registration_code: "040147"
+        source_code: cnbv_portfolio
+        valid_from: 2012-12-01
+    aliases:
+      - value: Bankaool
+        alias_type: source_label
+        source_code: cnbv_portfolio
+        valid_from: 2026-08-28
+    cohorts: []
+  - code: pagatodo
+    definition_version: 1
+    canonical_label: Pagatodo
+    country: MX
+    lifecycle: active
+    provenance: CNBV historical series institution catalog, snapshot observed 2026-10-04 (ADR 0011, ADR 0012).
+    registrations:
+      - regulator_code: cnbv
+        registration_type: cnbv_institution_code
+        registration_code: "040148"
+        source_code: cnbv_portfolio
+        valid_from: 2014-09-01
+    aliases:
+      - value: Pagatodo
+        alias_type: source_label
+        source_code: cnbv_portfolio
+        valid_from: 2026-08-28
+    cohorts: []
+  - code: banfeliz
+    definition_version: 1
+    canonical_label: Banfeliz
+    country: MX
+    lifecycle: active
+    provenance: CNBV historical series institution catalog, snapshot observed 2026-10-04 (ADR 0011, ADR 0012).
+    registrations:
+      - regulator_code: cnbv
+        registration_type: cnbv_institution_code
+        registration_code: "040149"
+        source_code: cnbv_portfolio
+        valid_from: 2013-02-01
+    aliases:
+      - value: Banfeliz
+        alias_type: source_label
+        source_code: cnbv_portfolio
+        valid_from: 2026-08-28
+    cohorts: []
+  - code: inmobiliario_mexicano
+    definition_version: 1
+    canonical_label: Inmobiliario Mexicano
+    country: MX
+    lifecycle: active
+    provenance: CNBV historical series institution catalog, snapshot observed 2026-10-04 (ADR 0011, ADR 0012).
+    registrations:
+      - regulator_code: cnbv
+        registration_type: cnbv_institution_code
+        registration_code: "040150"
+        source_code: cnbv_portfolio
+        valid_from: 2013-10-01
+    aliases:
+      - value: Inmobiliario Mexicano
+        alias_type: source_label
+        source_code: cnbv_portfolio
+        valid_from: 2026-08-28
+    cohorts: []
+  - code: donde_banco
+    definition_version: 1
+    canonical_label: Dondé Banco
+    country: MX
+    lifecycle: active
+    provenance: CNBV historical series institution catalog, snapshot observed 2026-10-04 (ADR 0011, ADR 0012).
+    registrations:
+      - regulator_code: cnbv
+        registration_type: cnbv_institution_code
+        registration_code: "040151"
+        source_code: cnbv_portfolio
+        valid_from: 2013-10-01
+    aliases:
+      - value: Dondé Banco
+        alias_type: source_label
+        source_code: cnbv_portfolio
+        valid_from: 2026-08-28
+    cohorts: []
+  - code: bancrea
+    definition_version: 1
+    canonical_label: Bancrea
+    country: MX
+    lifecycle: active
+    provenance: CNBV historical series institution catalog, snapshot observed 2026-10-04 (ADR 0011, ADR 0012).
+    registrations:
+      - regulator_code: cnbv
+        registration_type: cnbv_institution_code
+        registration_code: "040152"
+        source_code: cnbv_portfolio
+        valid_from: 2013-12-01
+    aliases:
+      - value: Bancrea
+        alias_type: source_label
+        source_code: cnbv_portfolio
+        valid_from: 2026-08-28
+    cohorts: []
+  - code: covalto
+    definition_version: 1
+    canonical_label: Covalto
+    country: MX
+    lifecycle: active
+    provenance: CNBV historical series institution catalog, snapshot observed 2026-10-04 (ADR 0011, ADR 0012).
+    registrations:
+      - regulator_code: cnbv
+        registration_type: cnbv_institution_code
+        registration_code: "040154"
+        source_code: cnbv_portfolio
+        valid_from: 2016-01-01
+    aliases:
+      - value: Covalto
+        alias_type: source_label
+        source_code: cnbv_portfolio
+        valid_from: 2026-08-28
+    cohorts: []
+  - code: icbc
+    definition_version: 1
+    canonical_label: ICBC
+    country: MX
+    lifecycle: active
+    provenance: CNBV historical series institution catalog, snapshot observed 2026-10-04 (ADR 0011, ADR 0012).
+    registrations:
+      - regulator_code: cnbv
+        registration_type: cnbv_institution_code
+        registration_code: "040155"
+        source_code: cnbv_portfolio
+        valid_from: 2016-06-01
+    aliases:
+      - value: ICBC
+        alias_type: source_label
+        source_code: cnbv_portfolio
+        valid_from: 2026-08-28
+    cohorts: []
+  - code: sabadell
+    definition_version: 1
+    canonical_label: Sabadell
+    country: MX
+    lifecycle: active
+    provenance: CNBV historical series institution catalog, snapshot observed 2026-10-04 (ADR 0011, ADR 0012).
+    registrations:
+      - regulator_code: cnbv
+        registration_type: cnbv_institution_code
+        registration_code: "040156"
+        source_code: cnbv_portfolio
+        valid_from: 2016-01-01
+    aliases:
+      - value: Sabadell
+        alias_type: source_label
+        source_code: cnbv_portfolio
+        valid_from: 2026-08-28
+    cohorts: []
+  - code: shinhan
+    definition_version: 1
+    canonical_label: Shinhan
+    country: MX
+    lifecycle: active
+    provenance: CNBV historical series institution catalog, snapshot observed 2026-10-04 (ADR 0011, ADR 0012).
+    registrations:
+      - regulator_code: cnbv
+        registration_type: cnbv_institution_code
+        registration_code: "040157"
+        source_code: cnbv_portfolio
+        valid_from: 2018-01-01
+    aliases:
+      - value: Shinhan
+        alias_type: source_label
+        source_code: cnbv_portfolio
+        valid_from: 2026-08-28
+    cohorts: []
+  - code: mizuho_bank
+    definition_version: 1
+    canonical_label: Mizuho Bank
+    country: MX
+    lifecycle: active
+    provenance: CNBV historical series institution catalog, snapshot observed 2026-10-04 (ADR 0011, ADR 0012).
+    registrations:
+      - regulator_code: cnbv
+        registration_type: cnbv_institution_code
+        registration_code: "040158"
+        source_code: cnbv_portfolio
+        valid_from: 2017-03-01
+    aliases:
+      - value: Mizuho Bank
+        alias_type: source_label
+        source_code: cnbv_portfolio
+        valid_from: 2026-08-28
+    cohorts: []
+  - code: bank_of_china
+    definition_version: 1
+    canonical_label: Bank of China
+    country: MX
+    lifecycle: active
+    provenance: CNBV historical series institution catalog, snapshot observed 2026-10-04 (ADR 0011, ADR 0012).
+    registrations:
+      - regulator_code: cnbv
+        registration_type: cnbv_institution_code
+        registration_code: "040159"
+        source_code: cnbv_portfolio
+        valid_from: 2018-07-01
+    aliases:
+      - value: Bank of China
+        alias_type: source_label
+        source_code: cnbv_portfolio
+        valid_from: 2026-08-28
+    cohorts: []
+  - code: banco_s3
+    definition_version: 1
+    canonical_label: Banco S3
+    country: MX
+    lifecycle: active
+    provenance: CNBV historical series institution catalog, snapshot observed 2026-10-04 (ADR 0011, ADR 0012).
+    registrations:
+      - regulator_code: cnbv
+        registration_type: cnbv_institution_code
+        registration_code: "040160"
+        source_code: cnbv_portfolio
+        valid_from: 2018-03-01
+    aliases:
+      - value: Banco S3
+        alias_type: source_label
+        source_code: cnbv_portfolio
+        valid_from: 2026-08-28
+    cohorts: []
+  - code: keb_hana_mexico
+    definition_version: 1
+    canonical_label: KEB Hana México
+    country: MX
+    lifecycle: active
+    provenance: CNBV historical series institution catalog, snapshot observed 2026-10-04 (ADR 0011, ADR 0012).
+    registrations:
+      - regulator_code: cnbv
+        registration_type: cnbv_institution_code
+        registration_code: "040162"
+        source_code: cnbv_portfolio
+        valid_from: 2019-02-01
+    aliases:
+      - value: KEB Hana México
+        alias_type: source_label
+        source_code: cnbv_portfolio
+        valid_from: 2026-08-28
+    cohorts: []
+  - code: bnp_paribas_mexico
+    definition_version: 1
+    canonical_label: BNP Paribas México
+    country: MX
+    lifecycle: active
+    provenance: CNBV historical series institution catalog, snapshot observed 2026-10-04 (ADR 0011, ADR 0012).
+    registrations:
+      - regulator_code: cnbv
+        registration_type: cnbv_institution_code
+        registration_code: "040164"
+        source_code: cnbv_portfolio
+        valid_from: 2021-05-01
+    aliases:
+      - value: BNP Paribas México
+        alias_type: source_label
+        source_code: cnbv_portfolio
+        valid_from: 2026-08-28
+    cohorts: []
+  - code: banco_bineo
+    definition_version: 1
+    canonical_label: Banco Bineo
+    country: MX
+    lifecycle: active
+    provenance: CNBV historical series institution catalog, snapshot observed 2026-10-04 (ADR 0011, ADR 0012).
+    registrations:
+      - regulator_code: cnbv
+        registration_type: cnbv_institution_code
+        registration_code: "040165"
+        source_code: cnbv_portfolio
+        valid_from: 2024-01-01
+    aliases:
+      - value: Banco Bineo
+        alias_type: source_label
+        source_code: cnbv_portfolio
+        valid_from: 2026-08-28
+    cohorts: []
+  - code: hey_banco
+    definition_version: 1
+    canonical_label: Hey Banco
+    country: MX
+    lifecycle: active
+    provenance: CNBV historical series institution catalog, snapshot observed 2026-10-04 (ADR 0011, ADR 0012).
+    registrations:
+      - regulator_code: cnbv
+        registration_type: cnbv_institution_code
+        registration_code: "040167"
+        source_code: cnbv_portfolio
+        valid_from: 2025-02-01
+    aliases:
+      - value: Hey Banco
+        alias_type: source_label
+        source_code: cnbv_portfolio
+        valid_from: 2026-08-28
+    cohorts: []
+  - code: openbank
+    definition_version: 1
+    canonical_label: Openbank
+    country: MX
+    lifecycle: active
+    provenance: CNBV historical series institution catalog, snapshot observed 2026-10-04 (ADR 0011, ADR 0012).
+    registrations:
+      - regulator_code: cnbv
+        registration_type: cnbv_institution_code
+        registration_code: "040169"
+        source_code: cnbv_portfolio
+        valid_from: 2024-11-01
+    aliases:
+      - value: Openbank
+        alias_type: source_label
+        source_code: cnbv_portfolio
+        valid_from: 2026-08-28
+    cohorts: []
+  - code: revolut_bank
+    definition_version: 1
+    canonical_label: Revolut Bank
+    country: MX
+    lifecycle: active
+    provenance: CNBV historical series institution catalog, snapshot observed 2026-10-04 (ADR 0011, ADR 0012).
+    registrations:
+      - regulator_code: cnbv
+        registration_type: cnbv_institution_code
+        registration_code: "040170"
+        source_code: cnbv_portfolio
+        valid_from: 2025-11-01
+    aliases:
+      - value: Revolut Bank
+        alias_type: source_label
+        source_code: cnbv_portfolio
+        valid_from: 2026-08-28
+    cohorts: []
+  - code: banco_plata
+    definition_version: 1
+    canonical_label: Banco Plata
+    country: MX
+    lifecycle: active
+    provenance: CNBV historical series institution catalog, snapshot observed 2026-10-04 (ADR 0011, ADR 0012).
+    registrations:
+      - regulator_code: cnbv
+        registration_type: cnbv_institution_code
+        registration_code: "040171"
+        source_code: cnbv_portfolio
+        valid_from: 2026-03-01
+    aliases:
+      - value: Banco Plata
+        alias_type: source_label
+        source_code: cnbv_portfolio
+        valid_from: 2026-08-28
+    cohorts: []
+  - code: nubank
+    definition_version: 1
+    canonical_label: Nubank
+    country: MX
+    lifecycle: active
+    provenance: CNBV historical series institution catalog, snapshot observed 2026-12-26 (ADR 0011, ADR 0012).
+    registrations:
+      - regulator_code: cnbv
+        registration_type: cnbv_institution_code
+        registration_code: "040638"
+        source_code: cnbv_portfolio
+        valid_from: 2026-08-01
+    aliases:
+      - value: Nubank
+        alias_type: source_label
+        source_code: cnbv_portfolio
+        valid_from: 2026-11-28
+    cohorts: []
   # Published CNBV system aggregate, not a bank. Used as the denominator of market share metrics.
   - code: banca_multiple_total
     definition_version: 1

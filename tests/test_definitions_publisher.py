@@ -9,6 +9,7 @@ from typing import Any, LiteralString
 
 import psycopg
 import pytest
+from conftest import first_reviewed_bundle
 from psycopg import sql
 
 from mx_bank_monitor.config.loader import load_config_bundle
@@ -52,7 +53,7 @@ type Documents = dict[str, Any]
 
 
 def _bundle(edit: Callable[[Documents], None] | None = None) -> ConfigBundle:
-    bundle = load_config_bundle(CONFIG)
+    bundle = first_reviewed_bundle(load_config_bundle(CONFIG))
     if edit is None:
         return bundle
     documents = deepcopy(bundle.model_dump(exclude_unset=True))
