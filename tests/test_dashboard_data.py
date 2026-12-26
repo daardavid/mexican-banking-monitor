@@ -16,7 +16,9 @@ import httpx
 import pytest
 from pydantic import ValidationError
 
+from mx_bank_monitor.config.models import percentile_definition_hash
 from mx_bank_monitor.dashboard.data import (
+    DEFAULT_ANALYTICS_PATH,
     PUBLIC_METRIC_COLUMNS,
     DashboardDataError,
     InstitutionSummary,
@@ -24,6 +26,7 @@ from mx_bank_monitor.dashboard.data import (
     PublishedMetric,
     SeriesPoint,
     available_months,
+    bank_historical_percentile,
     build_month_csv,
     display_accepted_by_label,
     display_comparability_label,
@@ -34,15 +37,21 @@ from mx_bank_monitor.dashboard.data import (
     format_metric_value,
     format_mexico_city_time,
     format_month_es,
+    format_percentile_definition_es,
+    format_percentile_missing_months_es,
+    format_percentile_summary_es,
     format_source_locator,
+    growth_nominal_note,
     institution_series,
     institutions_for_metric,
     latest_month,
+    load_analytics_config,
     load_published_metrics,
     market_share_coverage_sentence,
     metric_codes,
     metric_display_decimal,
     missing_institutions_for_month,
+    percentile_definition_for_metric,
     require_publishable_key,
     rows_for_metric,
     rows_for_month,
@@ -720,6 +729,13 @@ def test_formatting_and_csv_helpers() -> None:
         display_metric_label("deposits_market_share", "Fallback")
         == "Participación en captación tradicional"
     )
+    assert (
+        display_metric_label("loans_yoy_growth", "Fallback") == "Crecimiento anual de cartera"
+    )
+    assert (
+        display_metric_label("deposits_yoy_growth", "Fallback")
+        == "Crecimiento anual de captación"
+    )
     assert display_metric_label("unknown_code", "Fallback") == "Fallback"
     assert display_institution_label("banca_multiple_total") == "Total Banca Múltiple"
     assert display_institution_label("other_code") == "other_code"
@@ -805,3 +821,109 @@ def test_market_share_coverage_sentence_uses_exact_decimals_and_checks_missing_b
     assert missing_institutions_for_month(
         (*rows, other), rows[0].period_end, metric_code="loans_market_share"
     ) == (InstitutionSummary("bank_c", "Banco Gamma"),)
+
+def test_growth_labels_nominal_note_and_negative_formatting() -> None:
+    for code in ("loans_yoy_growth", "deposits_yoy_growth"):
+        note = growth_nominal_note(code)
+        assert note is not None
+        assert "nominal" in note.lower()
+        assert "inflación" in note.lower()
+    assert growth_nominal_note("loans_to_deposits") is None
+    assert growth_nominal_note("loans_market_share") is None
+
+    assert metric_display_decimal(Decimal("-0.05234"), "percent", 2) == Decimal("-5.23")
+    assert metric_display_decimal(Decimal("-0.00001"), "percent", 2) == Decimal("0.00")
+
+    neg_row = _model(
+        metric_code="loans_yoy_growth",
+        institution_code="bank_neg",
+        institution_label="Banco Negativo",
+        observation_id=10,
+        metric_value="-0.052300000000000000",
+    )
+    pos_row = _model(
+        metric_code="loans_yoy_growth",
+        institution_code="bank_pos",
+        institution_label="Banco Positivo",
+        observation_id=11,
+        metric_value="0.081000000000000000",
+    )
+    assert format_metric_value(neg_row) == "-5.23%"
+    ordered_codes = [
+        row.institution_code for row in rows_for_month((neg_row, pos_row), date(2026, 6, 30))
+    ]
+    assert ordered_codes == ["bank_pos", "bank_neg"]
+    parsed = list(csv.DictReader(io.StringIO(build_month_csv((pos_row, neg_row)))))
+    assert parsed[1]["metric_value"] == "-0.052300000000000000"
+    assert parsed[1]["display_value"] == "-5.23%"
+
+
+def test_analytics_config_loading_and_percentile_texts(tmp_path: Path) -> None:
+    loaded = load_analytics_config(DEFAULT_ANALYTICS_PATH)
+    assert loaded.error_message is None
+    assert loaded.document is not None
+    definition = percentile_definition_for_metric(loaded.document, "loans_yoy_growth")
+    assert definition is not None
+    assert percentile_definition_for_metric(loaded.document, "unknown_metric") is None
+
+    missing = load_analytics_config(tmp_path / "missing.yml")
+    assert missing.document is None
+    assert missing.error_message is not None
+    assert "percentil histórico" in missing.error_message
+
+    broken_path = tmp_path / "analytics.yml"
+    broken_path.write_text("percentiles: [\n", encoding="utf-8")
+    broken = load_analytics_config(broken_path)
+    assert broken.document is None
+    assert broken.error_message is not None
+
+    # 14 months with one gap (Aug 2025): 13 observations ending Jun 2026.
+    months = [
+        "2025-05-31",
+        "2025-06-30",
+        "2025-07-31",
+        "2025-09-30",
+        "2025-10-31",
+        "2025-11-30",
+        "2025-12-31",
+        "2026-01-31",
+        "2026-02-28",
+        "2026-03-31",
+        "2026-04-30",
+        "2026-05-31",
+        "2026-06-30",
+    ]
+    rows = tuple(
+        _model(
+            metric_code="loans_yoy_growth",
+            institution_code="bank_a",
+            period_end=month,
+            observation_id=index + 1,
+            metric_value=f"0.{index + 1:02d}",
+        )
+        for index, month in enumerate(months)
+    )
+    computed = bank_historical_percentile(rows, "bank_a", date(2026, 6, 30), definition)
+    summary = format_percentile_summary_es(computed, definition)
+    assert "Percentil histórico: 96.2 (13 de 36 meses;" in summary
+    assert "su propia historia, no con otros bancos" in summary
+    assert format_percentile_missing_months_es(computed) == (
+        "Meses sin dato dentro de la ventana histórica: agosto 2025."
+    )
+
+    detail = format_percentile_definition_es(definition, computed)
+    assert "historical_percentile v1" in detail
+    assert percentile_definition_hash(definition)[:12] in detail
+    assert "agosto 2025" in detail
+    assert "su propia historia, no con otros bancos" in detail
+
+    missing_res = bank_historical_percentile(rows[:-1], "bank_a", date(2026, 6, 30), definition)
+    assert "no hay dato publicado" in format_percentile_summary_es(missing_res, definition)
+
+    proxy_rows = (*rows[:-1], rows[-1].model_copy(update={"comparability": "PROXY"}))
+    proxy_res = bank_historical_percentile(proxy_rows, "bank_a", date(2026, 6, 30), definition)
+    assert "no es comparable" in format_percentile_summary_es(proxy_res, definition)
+
+    short_res = bank_historical_percentile(rows[1:], "bank_a", date(2026, 6, 30), definition)
+    assert "al menos 13 meses" in format_percentile_summary_es(short_res, definition)
+    assert "disponibles: 12" in format_percentile_summary_es(short_res, definition)

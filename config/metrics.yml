@@ -70,3 +70,49 @@ metrics:
       mode: ROUND_HALF_EVEN
       calculation_decimal_places: 18
     methodology_description: Divide a bank's traditional deposits by the published CNBV Total Banca Múltiple traditional deposits for the same month and individual legal entity scope.
+  - code: loans_yoy_growth
+    definition_version: 1
+    label: Loan growth, 12 months
+    lifecycle: active
+    implementation_key: growth
+    inputs:
+      - role: current
+        canonical_concept_code: gross_loans
+        reporting_scope_code: individual_legal_entity
+      - role: base
+        canonical_concept_code: gross_loans
+        reporting_scope_code: individual_legal_entity
+        period_offset_months: 12
+    reporting_scope_rule: exact
+    output:
+      unit_code: ratio
+      display_format: percent
+      display_decimal_places: 2
+    frequency: monthly
+    rounding:
+      mode: ROUND_HALF_EVEN
+      calculation_decimal_places: 18
+    methodology_description: Percentage change in gross loans in nominal pesos, not adjusted for inflation, comparing the same bank and individual legal entity scope with the same month one year earlier.
+  - code: deposits_yoy_growth
+    definition_version: 1
+    label: Deposit growth, 12 months
+    lifecycle: active
+    implementation_key: growth
+    inputs:
+      - role: current
+        canonical_concept_code: traditional_deposits
+        reporting_scope_code: individual_legal_entity
+      - role: base
+        canonical_concept_code: traditional_deposits
+        reporting_scope_code: individual_legal_entity
+        period_offset_months: 12
+    reporting_scope_rule: exact
+    output:
+      unit_code: ratio
+      display_format: percent
+      display_decimal_places: 2
+    frequency: monthly
+    rounding:
+      mode: ROUND_HALF_EVEN
+      calculation_decimal_places: 18
+    methodology_description: Percentage change in traditional deposits in nominal pesos, not adjusted for inflation, comparing the same bank and individual legal entity scope with the same month one year earlier.

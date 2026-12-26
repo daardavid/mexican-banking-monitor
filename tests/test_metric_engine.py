@@ -36,10 +36,12 @@ from mx_bank_monitor.domain.metric_engine import (
     round_half_even,
 )
 from mx_bank_monitor.ingestion.artifacts import LocalArtifactStore
+from mx_bank_monitor.ingestion.cnbv_period_window import period_window
 from mx_bank_monitor.persistence import metric_runs
 from mx_bank_monitor.persistence.backfill import run_backfill
 from mx_bank_monitor.persistence.metric_runs import MetricRunError, SkippedMetric, calculate_metric
 from mx_bank_monitor.persistence.postgres import PostgresRepository
+from mx_bank_monitor.persistence.quality_issues import list_open_issues
 from mx_bank_monitor.persistence.regulatory_slice import (
     ingest_regulatory_slice,
     record_human_decision,
@@ -47,12 +49,15 @@ from mx_bank_monitor.persistence.regulatory_slice import (
 from mx_bank_monitor.settings import Settings
 
 _MARKET_SHARE_HASH = "766daaa0b9b20426d4aa6d5094dfd6a37fd0955bcb1810a7e54b48259271f259"
+_GROWTH_HASH = "36524e337fe342e3068d299bede86ad165dfe4a171ace5bebd0d64a142b1db7a"
 
 # A changed implementation must come with a new metric definition version. Update both together.
 REVIEWED_IMPLEMENTATIONS = {
     ("loans_to_deposits", 1): "46110b325f4d4c529309278e083d45f4bcee2b3139a60e7b0363862891a3e0c8",
     ("loans_market_share", 1): _MARKET_SHARE_HASH,
     ("deposits_market_share", 1): _MARKET_SHARE_HASH,
+    ("loans_yoy_growth", 1): _GROWTH_HASH,
+    ("deposits_yoy_growth", 1): _GROWTH_HASH,
 }
 SUMMARY = (
     "select count(*), count(distinct input_set_hash), count(predecessor_metric_observation_id) "
@@ -99,6 +104,23 @@ def test_market_share_rejects_negative_numerator_and_returns_exact_fraction() ->
         calc({"numerator": Decimal("-0.01"), "denominator": Decimal("100")})
     assert calc({"numerator": Decimal("0"), "denominator": Decimal("100")}) == Fraction(0)
     assert calc({"numerator": Decimal("250"), "denominator": Decimal("1000")}) == Fraction(1, 4)
+
+
+@pytest.mark.parametrize("base", ["0", "-1"])
+def test_growth_needs_positive_base(base: str) -> None:
+    with pytest.raises(MetricUndefinedError, match="base_not_positive"):
+        METRIC_IMPLEMENTATIONS["growth"].calculate(
+            {"current": Decimal("100"), "base": Decimal(base)}
+        )
+
+
+def test_growth_rejects_negative_current_and_returns_exact_fraction() -> None:
+    calc = METRIC_IMPLEMENTATIONS["growth"].calculate
+    with pytest.raises(MetricUndefinedError, match="current_negative"):
+        calc({"current": Decimal("-0.01"), "base": Decimal("100")})
+    assert calc({"current": Decimal("0"), "base": Decimal("100")}) == Fraction(-1)
+    assert calc({"current": Decimal("125"), "base": Decimal("100")}) == Fraction(1, 4)
+    assert calc({"current": Decimal("90"), "base": Decimal("120")}) == Fraction(-1, 4)
 
 
 def test_implementation_changes_need_a_new_definition_version() -> None:
@@ -650,3 +672,212 @@ def test_total_alone_in_a_month_creates_no_candidate_or_gap(
         (),
     )
     assert _scalar(migrated_database_url, "select count(*) from audit.open_quality_issues") == 0
+
+
+def _backfill_periods(
+    url: str,
+    store: LocalArtifactStore,
+    periods: tuple[str, ...],
+    *,
+    later_period: str,
+    overrides: dict[tuple[str, str, str, str], str] | None = None,
+) -> None:
+    bundle, source = _bundle_and_source()
+    csv = _synthetic_historical_csv(periods, later_period=later_period, overrides=overrides)
+    with psycopg.connect(url) as connection:
+        _publish(connection, bundle)
+        run_backfill(
+            connection,
+            _build_outcome(source, historical_csv=csv),
+            store,
+            source=source,
+            git_sha=GIT_SHA,
+            periods=periods,
+        )
+
+
+def _canonical_fact_id(
+    url: str, institution_code: str, concept_code: str, period_end: str
+) -> int:
+    fact_id = _scalar(
+        url,
+        "select o.reported_fact_id from semantic.canonical_observations_v2 o "
+        "join registry.institutions i using (institution_id) "
+        "where i.institution_code = %s and o.concept_code = %s and o.period_end = %s::date",
+        (institution_code, concept_code, period_end),
+    )
+    assert isinstance(fact_id, int)
+    return fact_id
+
+
+def test_growth_exact_numbers_lineage_leap_year_and_existing_metrics_unchanged(
+    migrated_database_url: str,
+    store: LocalArtifactStore,
+) -> None:
+    overrides = {
+        ("202302", "040012", "40100185", "130"): "1000.0",
+        ("202402", "040012", "40100185", "130"): "1250.0",
+        ("202502", "040012", "40100185", "130"): "1000.0",
+        ("202302", "040012", "40100085", "130"): "3000.0",
+        ("202402", "040012", "40100085", "130"): "4000.0",
+    }
+    _backfill_periods(
+        migrated_database_url,
+        store,
+        ("202302", "202402", "202502"),
+        later_period="202503",
+        overrides=overrides,
+    )
+
+    for code in ("loans_yoy_growth", "deposits_yoy_growth"):
+        report = _calculate(migrated_database_url, _metric_by_code(code))
+        assert (report.status, report.created, report.reused, report.skipped) == (
+            "succeeded",
+            8,
+            0,
+            (),
+        )
+
+    assert _scalar(migrated_database_url, "select count(*) from audit.open_quality_issues") == 0
+
+    def stored_value(metric_code: str, period_end: str) -> object:
+        return _scalar(
+            migrated_database_url,
+            "select o.metric_value from metrics.metric_observations o "
+            "join metrics.metric_definition_versions v using (metric_definition_version_id) "
+            "join metrics.metric_definitions d using (metric_definition_id) "
+            "join registry.institutions i using (institution_id) "
+            "where d.metric_code = %s and i.institution_code = 'bbva_mexico' "
+            "and o.period_end = %s::date",
+            (metric_code, period_end),
+        )
+
+    assert stored_value("loans_yoy_growth", "2024-02-29") == Decimal("0.250000000000000000")
+    assert stored_value("loans_yoy_growth", "2025-02-28") == Decimal("-0.200000000000000000")
+    assert stored_value("deposits_yoy_growth", "2024-02-29") == Decimal("0.333333333333333333")
+
+    fact_2023 = _canonical_fact_id(
+        migrated_database_url, "bbva_mexico", "gross_loans", "2023-02-28"
+    )
+    fact_2024 = _canonical_fact_id(
+        migrated_database_url, "bbva_mexico", "gross_loans", "2024-02-29"
+    )
+    fact_2025 = _canonical_fact_id(
+        migrated_database_url, "bbva_mexico", "gross_loans", "2025-02-28"
+    )
+
+    for obs_period, expected_base, expected_current in (
+        ("2024-02-29", (fact_2023, date(2023, 2, 28)), (fact_2024, date(2024, 2, 29))),
+        ("2025-02-28", (fact_2024, date(2024, 2, 29)), (fact_2025, date(2025, 2, 28))),
+    ):
+        lineage = _rows(
+            migrated_database_url,
+            "select inp.input_role, inp.reported_fact_id, f.period_end "
+            "from metrics.metric_observations o "
+            "join metrics.metric_definition_versions v using (metric_definition_version_id) "
+            "join metrics.metric_definitions d using (metric_definition_id) "
+            "join registry.institutions i using (institution_id) "
+            "join metrics.metric_observation_inputs inp using (metric_observation_id) "
+            "join reported.reported_facts f using (reported_fact_id) "
+            "where d.metric_code = 'loans_yoy_growth' "
+            "and i.institution_code = 'bbva_mexico' and o.period_end = %s::date "
+            "order by inp.input_role",
+            (obs_period,),
+        )
+        assert lineage == [
+            ("base", *expected_base),
+            ("current", *expected_current),
+        ]
+
+    # Existing metrics without offsets remain unchanged across the same three months.
+    for code in ("loans_to_deposits", "loans_market_share", "deposits_market_share"):
+        report = _calculate(migrated_database_url, _metric_by_code(code))
+        assert (report.status, report.created, report.reused, report.skipped) == (
+            "succeeded",
+            12,
+            0,
+            (),
+        )
+
+
+def test_growth_first_twelve_months_create_no_gap_issues(
+    migrated_database_url: str,
+    store: LocalArtifactStore,
+) -> None:
+    periods = period_window("202201", "202302")
+    _backfill_periods(migrated_database_url, store, periods, later_period="202303")
+
+    report = _calculate(migrated_database_url, _metric_by_code("loans_yoy_growth"))
+    assert (report.status, report.created, report.reused, report.skipped) == (
+        "succeeded",
+        8,
+        0,
+        (),
+    )
+    assert _rows(
+        migrated_database_url,
+        "select distinct o.period_end from metrics.metric_observations o "
+        "join metrics.metric_definition_versions v using (metric_definition_version_id) "
+        "join metrics.metric_definitions d using (metric_definition_id) "
+        "where d.metric_code = 'loans_yoy_growth' order by 1",
+    ) == [(date(2023, 1, 31),), (date(2023, 2, 28),)]
+    assert _scalar(migrated_database_url, "select count(*) from audit.open_quality_issues") == 0
+
+
+def test_growth_missing_base_inside_history_gives_gap_for_that_bank_only(
+    migrated_database_url: str,
+    store: LocalArtifactStore,
+) -> None:
+    _backfill_periods(
+        migrated_database_url,
+        store,
+        ("202201", "202202", "202301", "202302"),
+        later_period="202303",
+    )
+    missing_base = _canonical_fact_id(
+        migrated_database_url, "bbva_mexico", "gross_loans", "2022-02-28"
+    )
+    _decide(migrated_database_url, missing_base, "REVOKE")
+
+    report = _calculate(migrated_database_url, _metric_by_code("loans_yoy_growth"))
+    assert (report.status, report.created, report.reused) == ("succeeded", 7, 0)
+    assert report.skipped == (SkippedMetric("bbva_mexico", date(2023, 2, 28), "missing_input"),)
+    with psycopg.connect(migrated_database_url) as connection:
+        issues = list_open_issues(connection)
+    assert [(item.severity, item.code, item.details) for item in issues] == [
+        (
+            "WARNING",
+            "missing_input",
+            {
+                "metric_code": "loans_yoy_growth",
+                "institution_code": "bbva_mexico",
+                "period_end": "2023-02-28",
+            },
+        )
+    ]
+
+
+def test_growth_zero_negative_base_and_negative_current_are_skipped(
+    migrated_database_url: str,
+    store: LocalArtifactStore,
+) -> None:
+    overrides = {
+        ("202305", "040012", "40100185", "130"): "0.0",
+        ("202306", "040072", "40100185", "130"): "-50.0",
+        ("202406", "040058", "40100185", "130"): "-10.0",
+    }
+    _backfill_periods(
+        migrated_database_url,
+        store,
+        ("202305", "202306", "202405", "202406"),
+        later_period="202407",
+        overrides=overrides,
+    )
+
+    report = _calculate(migrated_database_url, _metric_by_code("loans_yoy_growth"))
+    assert (report.status, report.created, report.reused) == ("succeeded", 5, 0)
+    assert report.skipped == (
+        SkippedMetric("banorte", date(2024, 6, 30), "base_not_positive"),
+        SkippedMetric("banregio", date(2024, 6, 30), "current_negative"),
+        SkippedMetric("bbva_mexico", date(2024, 5, 31), "base_not_positive"),
+    )

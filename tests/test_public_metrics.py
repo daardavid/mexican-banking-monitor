@@ -15,8 +15,10 @@ import psycopg
 import pytest
 from psycopg import errors, sql
 from test_metric_engine import (
+    _backfill_periods,
     _backfill_two_months,
     _calculate,
+    _canonical_fact_id,
     _ingest,
     _loans_fact,
     _metric_by_code,
@@ -1555,17 +1557,12 @@ def test_market_share_public_row_exposes_total_institution_and_period_in_lineage
     assert num_entry["value"] == "2500000000.0"
 
 
-def test_two_accepted_chains_for_total_withdraw_only_that_months_market_shares(
-    migrated_database_url: str,
-    store: LocalArtifactStore,
-) -> None:
-    _seed_all_metrics(migrated_database_url, store)
-    total_june = _total_fact_id(migrated_database_url, "gross_loans", "2026-06-30")
-
-    with psycopg.connect(migrated_database_url) as connection:
+def _accept_second_chain(url: str, predecessor_id: int) -> None:
+    """Accept another chain for the same month and concept, which makes the input ambiguous."""
+    with psycopg.connect(url) as connection:
         second_chain = _insert_sql_successor(
             connection,
-            predecessor_id=total_june,
+            predecessor_id=predecessor_id,
             supersession_reason="EXTRACTION_CORRECTION",
             parser_version="2",
             raw_value="9999999999.00000",
@@ -1583,9 +1580,19 @@ def test_two_accepted_chains_for_total_withdraw_only_that_months_market_shares(
             reported_fact_id=second_chain,
             decision="ACCEPT",
             actor_key="analyst_one",
-            reason="Accepted second chain for system total.",
+            reason="Accepted second chain.",
             expected_head_decision_id=None,
         )
+
+
+def test_two_accepted_chains_for_total_withdraw_only_that_months_market_shares(
+    migrated_database_url: str,
+    store: LocalArtifactStore,
+) -> None:
+    _seed_all_metrics(migrated_database_url, store)
+    total_june = _total_fact_id(migrated_database_url, "gross_loans", "2026-06-30")
+
+    _accept_second_chain(migrated_database_url, total_june)
 
     assert _public_count(migrated_database_url) == 20
     remaining = _rows(
@@ -1635,3 +1642,38 @@ def test_revoking_total_fact_withdraws_market_shares_but_not_loans_to_deposits(
         ("loans_to_deposits", date(2026, 6, 30), 4),
     ]
     assert _publish_public(migrated_database_url) == PublicationReport(0, 0, 20)
+
+
+@pytest.mark.parametrize("change", ["ambiguous", "revoked"])
+def test_a_changed_base_month_withdraws_the_growth_of_the_later_leap_year_months(
+    migrated_database_url: str, store: LocalArtifactStore, change: str
+) -> None:
+    _backfill_periods(
+        migrated_database_url, store, ("202302", "202402", "202502"), later_period="202503"
+    )
+    _calculate(migrated_database_url, _metric_by_code("loans_yoy_growth"))
+    assert _publish_public(migrated_database_url) == PublicationReport(8, 0, 0)
+    fact_id = _canonical_fact_id(
+        migrated_database_url, "bbva_mexico", "gross_loans", "2024-02-29"
+    )
+
+    if change == "ambiguous":
+        _accept_second_chain(migrated_database_url, fact_id)
+    else:
+        with psycopg.connect(migrated_database_url) as connection:
+            record_human_decision(
+                connection,
+                reported_fact_id=fact_id,
+                decision="REVOKE",
+                actor_key="analyst_one",
+                reason="Balance under review.",
+                expected_head_decision_id=_head_decision_id(migrated_database_url, fact_id),
+            )
+
+    # The fact is the current value of February 2024 and the base of February 2025.
+    assert _rows(
+        migrated_database_url,
+        "select institution_code, period_end from public.regulatory_bank_metrics_v1 "
+        "where institution_code = 'bbva_mexico'",
+    ) == []
+    assert _public_count(migrated_database_url) == 6

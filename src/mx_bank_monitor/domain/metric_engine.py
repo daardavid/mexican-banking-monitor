@@ -42,6 +42,16 @@ def _market_share(inputs: Mapping[str, Decimal]) -> Fraction:
     return Fraction(numerator) / Fraction(denominator)
 
 
+def _growth(inputs: Mapping[str, Decimal]) -> Fraction:
+    base = inputs["base"]
+    if base <= 0:
+        raise MetricUndefinedError("base_not_positive")
+    current = inputs["current"]
+    if current < 0:
+        raise MetricUndefinedError("current_negative")
+    return Fraction(current) / Fraction(base) - 1
+
+
 # Changing the result of an implementation requires a new metric definition version.
 METRIC_IMPLEMENTATIONS: Mapping[str, MetricImplementation] = MappingProxyType(
     {
@@ -51,6 +61,7 @@ METRIC_IMPLEMENTATIONS: Mapping[str, MetricImplementation] = MappingProxyType(
         "market_share": MetricImplementation(
             frozenset({"numerator", "denominator"}), _market_share
         ),
+        "growth": MetricImplementation(frozenset({"current", "base"}), _growth),
     }
 )
 

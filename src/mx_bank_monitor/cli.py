@@ -102,7 +102,8 @@ def validate_config(config_dir: Path = Path("config")) -> None:
         f"concepts={len(bundle.concepts.concepts)} "
         f"regulatory_concepts={len(bundle.mappings.regulatory_concepts)} "
         f"mappings={len(bundle.mappings.mappings)} "
-        f"metrics={len(bundle.metrics.metrics)}"
+        f"metrics={len(bundle.metrics.metrics)} "
+        f"percentiles={len(bundle.analytics.percentiles)}"
     )
 
 
