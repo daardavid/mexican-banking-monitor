@@ -36,7 +36,9 @@ not a changelog and does not make the roadmap executable.
   `feat/market-share-metrics` is MERGED / DEPLOYED. PR33
   `feat/growth-and-percentiles` is MERGED / NOT PUBLISHED. PR34
   `feat/comparable-bank-rankings` is MERGED / NOT PUBLISHED. PR35
-  `feat/banking-alerts-and-drivers` is IMPLEMENTED / NOT PUBLISHED.
+  `feat/banking-alerts-and-drivers` is MERGED / NOT PUBLISHED. PR36
+  `docs/multi-regulator-readiness-review` is COMPLETE with the merge of this change. It is the last PR of the
+  ordered roadmap. The history load in production is still pending and needs the owner's approval.
 
 ## Implemented now
 
@@ -286,6 +288,9 @@ not a changelog and does not make the roadmap executable.
 - PR35 `feat/banking-alerts-and-drivers` implements ADR 0021: three deterministic alerts (historical extreme,
   largest monthly change, missing value) and the split of a monthly change between the two inputs of the
   metric. They are pure functions over the published rows and are not stored or sent anywhere.
+- PR36 `docs/multi-regulator-readiness-review` adds ADR 0022 and a test-only fictitious regulator. The database
+  core, the metric engine, and publication accept a second regulator without a migration. Configuration,
+  publication of definitions, ingestion, and the subject perimeter of the metrics remain tied to one system.
 - The repository still has no real production facts, production metric calculation, or public v1
   dataset.
 
@@ -310,7 +315,8 @@ PR28 MERGED / NO DATABASE MIGRATION; PR29 MERGED / NO DATABASE MIGRATION;
 PR30 MERGED / NO DATABASE MIGRATION; PR31 MERGED / NO DATABASE MIGRATION;
 PR32 MERGED / DEPLOYED; PR33 MERGED / NO DATABASE MIGRATION;
 PR34 MERGED / NO DATABASE MIGRATION;
-PR35 IMPLEMENTED / NO DATABASE MIGRATION`
+PR35 MERGED / NO DATABASE MIGRATION;
+PR36 COMPLETE / NO DATABASE MIGRATION`
 
 Architecture ADRs 0003–0007 are accepted and frozen on `main`. They establish separate institution
 and registration identity, temporal/review and supersession semantics, controlled reporting scope,
@@ -619,7 +625,9 @@ parsing contract. This summary does not replace it.
   `57bbe420c8f0dae59a7f2e7f1e340fc63be0a9b3`.
 - `PR34 feat/comparable-bank-rankings` — MERGED / COMPLETE. NO DATABASE MIGRATION. GitHub PR #50 merged it at
   `65fa1fb08e0a23aec25309ddca6f96d63565756a`.
-- `PR35 feat/banking-alerts-and-drivers` — IMPLEMENTED. NO DATABASE MIGRATION.
+- `PR35 feat/banking-alerts-and-drivers` — MERGED / COMPLETE. NO DATABASE MIGRATION. GitHub PR #51 merged it at
+  `2fae4a32e16d61d6a0d85ee13c12bce6dcbbe644`.
+- `PR36 docs/multi-regulator-readiness-review` — COMPLETE with the merge of this change. NO DATABASE MIGRATION.
 - Regulatory Data Core v1 schema work — STARTED / PR10 AND PR11 DEPLOYED / VERIFIED; PR12 MERGED /
   COMPLETE with production Storage PROVISIONED / VERIFIED; PR13 MERGED / COMPLETE with production
   deployment COMPLETE / VERIFIED; PR14 MERGED / COMPLETE with production deployment COMPLETE /

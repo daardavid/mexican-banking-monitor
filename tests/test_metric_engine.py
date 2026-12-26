@@ -881,3 +881,66 @@ def test_growth_zero_negative_base_and_negative_current_are_skipped(
         SkippedMetric("banregio", date(2024, 6, 30), "current_negative"),
         SkippedMetric("bbva_mexico", date(2024, 5, 31), "base_not_positive"),
     )
+
+
+def test_institution_with_both_bank_and_aggregate_registration_is_not_a_subject(
+    migrated_database_url: str,
+    store: LocalArtifactStore,
+) -> None:
+    _backfill_two_months(migrated_database_url, store)
+    with psycopg.connect(migrated_database_url) as connection, connection.transaction():
+        connection.execute(
+            "insert into registry.regulatory_registrations ("
+            "institution_id, institution_definition_version_id, regulator_id, "
+            "registration_type, registration_code, valid_from, valid_to"
+            ") select "
+            "reg.institution_id, reg.institution_definition_version_id, reg.regulator_id, "
+            "'cnbv_aggregate_code', '99', date '2026-06-01', date '2026-06-30' "
+            "from registry.regulatory_registrations as reg "
+            "join registry.institutions as inst using (institution_id) "
+            "where inst.institution_code = 'bbva_mexico'"
+        )
+
+    report = _calculate(migrated_database_url, _metric_by_code("loans_to_deposits"))
+    assert (report.status, report.created, report.reused, report.skipped) == (
+        "succeeded",
+        7,
+        0,
+        (),
+    )
+    assert _rows(
+        migrated_database_url,
+        "select o.period_end from metrics.metric_observations as o "
+        "join registry.institutions as i using (institution_id) "
+        "where i.institution_code = 'bbva_mexico' order by o.period_end",
+    ) == [(date(2026, 5, 31),)]
+    assert (
+        _scalar(
+            migrated_database_url,
+            "select count(*) from metrics.metric_observations as o "
+            "join registry.institutions as i using (institution_id) "
+            "where i.institution_code = 'banca_multiple_total'",
+        )
+        == 0
+    )
+
+    # A month where only the dual-registered bank and the total have facts does not open.
+    other_june_loans = _rows(
+        migrated_database_url,
+        "select o.reported_fact_id from semantic.canonical_observations_v2 as o "
+        "join registry.institutions as i using (institution_id) "
+        "where o.concept_code = 'gross_loans' and o.period_end = date '2026-06-30' "
+        "and i.institution_code not in ('bbva_mexico', 'banca_multiple_total')",
+    )
+    for (fact_id,) in other_june_loans:
+        assert isinstance(fact_id, int)
+        _decide(migrated_database_url, fact_id, "REVOKE")
+
+    share_report = _calculate(migrated_database_url, _metric_by_code("loans_market_share"))
+    assert (
+        share_report.status,
+        share_report.created,
+        share_report.reused,
+        share_report.skipped,
+    ) == ("succeeded", 4, 0, ())
+    assert _scalar(migrated_database_url, "select count(*) from audit.open_quality_issues") == 0

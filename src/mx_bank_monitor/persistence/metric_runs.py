@@ -21,7 +21,7 @@ from mx_bank_monitor.domain.metric_engine import (
 )
 from mx_bank_monitor.persistence.definitions import canonical_json, metric_definition_hash
 from mx_bank_monitor.persistence.quality_issues import insert_issue
-from mx_bank_monitor.persistence.regulatory_slice import REGISTRATION_TYPE
+from mx_bank_monitor.persistence.regulatory_slice import AGGREGATE_REGISTRATION_TYPES
 
 type DatabaseConnection = psycopg.Connection[tuple[object, ...]]
 
@@ -227,8 +227,14 @@ def _load_expected_subjects(
         "and exists ("
         "select 1 from registry.regulatory_registrations reg "
         "where reg.institution_id = o.institution_id "
-        "and reg.registration_type = %(registration_type)s "
+        "and reg.registration_type <> all(%(aggregate_types)s::text[]) "
         "and reg.validity @> o.period_end"
+        ") "
+        "and not exists ("
+        "select 1 from registry.regulatory_registrations agg "
+        "where agg.institution_id = o.institution_id "
+        "and agg.registration_type = any(%(aggregate_types)s::text[]) "
+        "and agg.validity @> o.period_end"
         ")"
         ")"
         ") "
@@ -243,11 +249,17 @@ def _load_expected_subjects(
         "and o.reporting_scope_id = declared.reporting_scope_id "
         "join registry.regulatory_registrations reg "
         "on reg.institution_id = o.institution_id "
-        "and reg.registration_type = %(registration_type)s "
+        "and reg.registration_type <> all(%(aggregate_types)s::text[]) "
         "and reg.validity @> o.period_end "
         "where declared.metric_definition_version_id = %(version)s "
         "and declared.institution_id is null "
-        "and declared.period_offset_months = 0"
+        "and declared.period_offset_months = 0 "
+        "and not exists ("
+        "select 1 from registry.regulatory_registrations agg "
+        "where agg.institution_id = o.institution_id "
+        "and agg.registration_type = any(%(aggregate_types)s::text[]) "
+        "and agg.validity @> o.period_end"
+        ")"
         "), period as ("
         "select candidate.period_end from candidate_period candidate "
         "where not exists ("
@@ -267,12 +279,18 @@ def _load_expected_subjects(
         "and d.metric_definition_id = %(metric)s"
         ") select distinct i.institution_id, i.institution_code, period.period_end from period "
         "join registry.regulatory_registrations as reg "
-        "on reg.registration_type = %(registration_type)s "
+        "on reg.registration_type <> all(%(aggregate_types)s::text[]) "
         "and reg.validity @> period.period_end "
         "join registry.institutions as i on i.institution_id = reg.institution_id "
+        "where not exists ("
+        "select 1 from registry.regulatory_registrations as agg "
+        "where agg.institution_id = reg.institution_id "
+        "and agg.registration_type = any(%(aggregate_types)s::text[]) "
+        "and agg.validity @> period.period_end"
+        ") "
         "order by i.institution_code, period.period_end",
         {
-            "registration_type": REGISTRATION_TYPE,
+            "aggregate_types": list(AGGREGATE_REGISTRATION_TYPES),
             "version": definition.version_id,
             "metric": definition.metric_id,
         },
