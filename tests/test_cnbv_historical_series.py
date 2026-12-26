@@ -216,7 +216,7 @@ def test_fixed_layout_keeps_the_exact_text_and_an_empty_value_is_missing() -> No
             _fixed_row(valor="404155539381.00000"),
             _fixed_row(saldo="133", valor=""),
             _fixed_row(periodo="202610", valor="-0.00000"),
-            _fixed_row(periodo="202610", saldo="133", valor="1.23456"),
+            _fixed_row(periodo="202610", saldo="133", valor="-1.50000"),
         )
     )
 
@@ -226,7 +226,7 @@ def test_fixed_layout_keeps_the_exact_text_and_an_empty_value_is_missing() -> No
     assert rows[2].valor is not None
     assert rows[2].valor.raw == "-0.00000"
     assert rows[2].valor.value.is_zero() and not rows[2].valor.value.is_signed()
-    assert rows[3].valor == SourceNumber("1.23456", Decimal("1.23456"))
+    assert rows[3].valor == SourceNumber("-1.50000", Decimal("-1.5"))
 
 
 def test_header_split_across_blocks() -> None:
@@ -402,6 +402,8 @@ def test_wrong_header_with_space_inside_column_name_is_layout_drift() -> None:
         (_document(_fixed_row(), _row()), "periodo"),
         (_document(_fixed_row(valor="1.0")), "valor"),
         (_document(_fixed_row(valor="1.000000")), "valor"),
+        (_document(_fixed_row(valor="1.0000")), "valor"),
+        (_document(_fixed_row(valor="+1.00000")), "valor"),
         (_document(_fixed_row(valor="8.272e-05")), "valor"),
         (_document(_fixed_row(valor="01.00000")), "valor"),
         (_document(_fixed_row(valor='""')), "quoted_value"),

@@ -605,7 +605,8 @@ semantic question.
 ## Amendment — 2026-12-26: fixed row layout
 
 The CNBV file generated on 2026-11-27 writes its rows in another layout. The header, columns, identity,
-order, and catalogs did not change. The parser failed closed on it. A full scan of its 14,195,487 rows,
+order, catalog layouts, and concept catalog did not change. The institution catalog now has 83 rows
+instead of 82. The parser failed closed on it. A full scan of its 14,195,487 rows,
 from `200012` through `202610`, found one regular layout:
 
 ```text
@@ -616,12 +617,13 @@ FIXED = -?(0|[1-9][0-9]*)\.[0-9]{5}
 
 - `periodo` has no quotes. A missing value is an empty field and still means `None`.
 - Every number has exactly five decimals, and no scientific token occurs.
-- 14 tokens are `-0.00000`, a tiny negative value after rounding. The raw text is kept and the value is
-  zero. Negative zero still fails in the first layout.
+- 14 tokens are `-0.00000`, consistent with a tiny negative value after rounding. The raw text is kept
+  and the value is zero. Negative zero still fails in the first layout.
+- A magnitude below 0.000005, which the first layout wrote as a scientific token, now reads as zero.
 
 The parser accepts both layouts. The first data row fixes the layout of the file, and a row in the other
 layout fails closed.
 
-CNBV now prints about 15 significant digits. Of the 79 rows kept in the test fixture, 75 have the same value to
-five decimals and 4 differ by 0.00002 pesos or less. No production fact exists yet, so nothing needs a
+Of the 79 rows kept in the test fixture, 74 numbers are equal to five decimals, 1 value is missing in both
+files, and 4 numbers differ by 0.00002 pesos or less. No production fact exists yet, so nothing needs a
 revision. The parser version does not change, because a file in the first layout gives the same result.

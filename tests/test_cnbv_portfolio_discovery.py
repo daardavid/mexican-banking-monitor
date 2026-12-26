@@ -137,6 +137,14 @@ def test_packaged_intermediate_matches_the_frozen_der_fingerprint() -> None:
     assert PINNED_INTERMEDIATE_DER_SHA256 == FROZEN_DER_SHA256
 
 
+def test_cnbv_ssl_context_refuses_an_unreviewed_intermediate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(cnbv_portfolio, "PINNED_INTERMEDIATE_DER_SHA256", "0" * 64)
+    with pytest.raises(RuntimeError, match="reviewed fingerprint"):
+        cnbv_ssl_context()
+
+
 def test_cnbv_ssl_context_uses_certifi_plus_the_pinned_intermediate() -> None:
     pem = (
         Path(cnbv_portfolio.__file__).parent.joinpath(
