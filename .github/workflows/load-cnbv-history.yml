@@ -1,0 +1,108 @@
+name: Load CNBV history
+
+on:
+  workflow_dispatch:
+    inputs:
+      from_month:
+        description: "First month, YYYY-MM"
+        required: true
+        type: string
+      to_month:
+        description: "Last month, YYYY-MM. The source must already hold a later month."
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+# Shared with the migrations, so a load never runs while the schema changes. GitHub keeps only one
+# waiting run per group: do not start a load while a migration waits, or GitHub cancels it.
+concurrency:
+  group: production-database-migrations
+  cancel-in-progress: false
+
+jobs:
+  main-guard:
+    name: Require main branch
+    runs-on: ubuntu-latest
+    steps:
+      - name: Reject non-main dispatch
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "Production data may only be loaded from main." >&2
+            exit 1
+          fi
+
+  load:
+    name: Load and check one window
+    needs: main-guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: production
+    env:
+      NO_COLOR: "1"
+      MBM_ENV: production
+      FROM_MONTH: ${{ inputs.from_month }}
+      TO_MONTH: ${{ inputs.to_month }}
+
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Check the months before anything is written
+        shell: bash
+        run: |
+          month='^20[0-9]{2}-(0[1-9]|1[0-2])$'
+          if [[ ! "$FROM_MONTH" =~ $month || ! "$TO_MONTH" =~ $month \
+            || "$FROM_MONTH" < "2022-01" || "$FROM_MONTH" > "$TO_MONTH" ]]; then
+            echo "Give two months as YYYY-MM, in order, from 2022-01 on." >&2
+            exit 1
+          fi
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          version: "0.12.6"
+          python-version: "3.12.14"
+          enable-cache: false
+
+      - name: Install locked dependencies
+        run: uv sync --locked --no-dev
+
+      - name: Publish reviewed definitions
+        env:
+          MBM_DATABASE_URL: ${{ secrets.MBM_DATABASE_URL }}
+        run: uv run --no-sync mbm publish-definitions
+
+      - name: Load the months
+        id: load
+        env:
+          MBM_DATABASE_URL: ${{ secrets.MBM_DATABASE_URL }}
+          MBM_SUPABASE_URL: ${{ secrets.MBM_SUPABASE_URL }}
+          MBM_SUPABASE_SECRET_KEY: ${{ secrets.MBM_SUPABASE_SECRET_KEY }}
+        run: >-
+          uv run --no-sync mbm backfill --source cnbv_portfolio
+          --from "$FROM_MONTH" --to "$TO_MONTH" --store supabase
+          --closed-months-only
+
+      # Also runs after a failed load, when the report is needed most. The later steps do not.
+      - name: Require a clean quality report
+        if: ${{ !cancelled() && steps.load.outcome != 'skipped' }}
+        shell: bash
+        env:
+          MBM_DATABASE_URL: ${{ secrets.MBM_DATABASE_URL }}
+        run: |
+          uv run --no-sync mbm backfill-report --source cnbv_portfolio \
+            --from "$FROM_MONTH" --to "$TO_MONTH" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Calculate metrics
+        env:
+          MBM_DATABASE_URL: ${{ secrets.MBM_DATABASE_URL }}
+        run: uv run --no-sync mbm calculate-metrics
+
+      - name: Publish metrics
+        env:
+          MBM_DATABASE_URL: ${{ secrets.MBM_DATABASE_URL }}
+        run: uv run --no-sync mbm publish-metrics

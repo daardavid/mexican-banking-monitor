@@ -24,6 +24,11 @@ from mx_bank_monitor.ingestion.cnbv_period_window import period_window
 from mx_bank_monitor.ingestion.cnbv_portfolio import CnbvPortfolioAdapter, cnbv_ssl_context
 from mx_bank_monitor.ingestion.http import HttpArtifactClient
 from mx_bank_monitor.persistence.backfill import BackfillPeriodReport, run_backfill
+from mx_bank_monitor.persistence.backfill_report import (
+    BackfillReportError,
+    build_backfill_report,
+    render_backfill_report_markdown,
+)
 from mx_bank_monitor.persistence.definitions import (
     DefinitionPublishError,
     canonical_json,
@@ -125,6 +130,17 @@ def _parse_cli_month(raw: str, option: str) -> str:
     if _CLI_MONTH_RE.fullmatch(raw) is None:
         raise typer.BadParameter(f"{option} must use YYYY-MM format")
     return raw.replace("-", "")
+
+
+def _validate_backfill_window(source: str, from_period: str, to_period: str) -> tuple[str, ...]:
+    if source != "cnbv_portfolio":
+        raise typer.BadParameter("only cnbv_portfolio is supported")
+    first = _parse_cli_month(from_period, "--from")
+    last = _parse_cli_month(to_period, "--to")
+    try:
+        return period_window(first, last)
+    except ValueError as error:
+        raise typer.BadParameter(str(error)) from None
 
 
 def _require_database(settings: Settings) -> SecretStr:
@@ -235,17 +251,17 @@ def backfill_command(
             help="Skip months that already have a matching completed checkpoint.",
         ),
     ] = True,
+    closed_months_only: Annotated[
+        bool,
+        typer.Option(
+            "--closed-months-only",
+            help="Refuse a window that includes the newest month of the source.",
+        ),
+    ] = False,
     config_dir: Path = Path("config"),
 ) -> None:
     """Observe the CNBV package once and backfill one audited run per month."""
-    if source != "cnbv_portfolio":
-        raise typer.BadParameter("only cnbv_portfolio is supported")
-    first = _parse_cli_month(from_period, "--from")
-    last = _parse_cli_month(to_period, "--to")
-    try:
-        periods = period_window(first, last)
-    except ValueError as error:
-        raise typer.BadParameter(str(error)) from None
+    periods = _validate_backfill_window(source, from_period, to_period)
 
     settings = get_settings()
     database_url = _require_database(settings)
@@ -266,6 +282,7 @@ def backfill_command(
                 git_sha=git_sha,
                 periods=periods,
                 resume=resume,
+                closed_months_only=closed_months_only,
                 on_period=_print_backfill_period,
             )
     except (DatabasePreflightError, RegulatorySliceError) as error:
@@ -280,6 +297,30 @@ def backfill_command(
         f"pending={report.facts_pending} unchanged={report.facts_unchanged}"
     )
     if report.quarantined_periods:
+        raise typer.Exit(code=1)
+
+
+@app.command("backfill-report")
+def backfill_report_command(
+    source: Annotated[str, typer.Option("--source", help="Source code to inspect.")],
+    from_period: Annotated[str, typer.Option("--from", help="First month in YYYY-MM format.")],
+    to_period: Annotated[str, typer.Option("--to", help="Last month in YYYY-MM format.")],
+) -> None:
+    """Print a read-only backfill quality report in Markdown."""
+    periods = _validate_backfill_window(source, from_period, to_period)
+    database_url = _require_database(get_settings())
+    try:
+        with PostgresRepository(database_url).connection() as connection:
+            report = build_backfill_report(
+                connection,
+                source_code=source,
+                periods=periods,
+            )
+    except (DatabasePreflightError, BackfillReportError) as error:
+        _fail("backfill report failed", error)
+
+    typer.echo(render_backfill_report_markdown(report))
+    if not report.ready:
         raise typer.Exit(code=1)
 
 

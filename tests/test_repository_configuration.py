@@ -553,3 +553,63 @@ def test_pr18_repository_configuration_records_canonical_observation_view() -> N
         "canonical_observations_v1",
     ):
         assert required_token in smoke_sql
+
+
+def test_history_load_is_manual_main_only_and_checks_quality_before_metrics() -> None:
+    folder = REPOSITORY_ROOT / ".github" / "workflows"
+    text = (folder / "load-cnbv-history.yml").read_text(encoding="utf-8")
+    workflow = yaml.safe_load(text)
+    database_workflow = yaml.safe_load((folder / "deploy-database.yml").read_text(encoding="utf-8"))
+    trigger = workflow.get("on", workflow.get(True))
+
+    assert set(trigger) == {"workflow_dispatch"}
+    assert set(trigger["workflow_dispatch"]["inputs"]) == {"from_month", "to_month"}
+    assert workflow["permissions"] == {"contents": "read"}
+    assert workflow["concurrency"] == database_workflow["concurrency"]
+    guard_command = workflow["jobs"]["main-guard"]["steps"][0]["run"]
+    assert '"$GITHUB_REF" != "refs/heads/main"' in guard_command
+    assert "exit 1" in guard_command
+
+    load = workflow["jobs"]["load"]
+    assert load["needs"] == "main-guard"
+    assert load["environment"] == "production"
+    steps = load["steps"]
+    assert steps[0]["uses"] == CHECKOUT_ACTION
+    assert steps[0]["with"] == {"persist-credentials": False}
+    commands = [step["run"] for step in steps if "run" in step]
+    assert [re.findall(r"mbm ([a-z-]+)", command) for command in commands] == [
+        [],
+        [],
+        ["publish-definitions"],
+        ["backfill"],
+        ["backfill-report"],
+        ["calculate-metrics"],
+        ["publish-metrics"],
+    ]
+    # `shell: bash` turns on pipefail, so a report that is not ready stops the job.
+    report = next(step for step in steps if "backfill-report" in step.get("run", ""))
+    assert report["shell"] == "bash"
+    # The report also runs after a failed load. No other step may outlive a failure.
+    assert [step["name"] for step in steps if "if" in step] == [report["name"]]
+    assert report["if"] == "${{ !cancelled() && steps.load.outcome != 'skipped' }}"
+    window = '--source cnbv_portfolio --from "$FROM_MONTH" --to "$TO_MONTH"'
+    load_step = next(step for step in steps if step.get("id") == "load")
+    assert load_step["run"].split() == (
+        f"uv run --no-sync mbm backfill {window} --store supabase --closed-months-only".split()
+    )
+    assert report["run"].replace("\\\n", " ").split() == (
+        f'uv run --no-sync mbm backfill-report {window} | tee -a "$GITHUB_STEP_SUMMARY"'.split()
+    )
+    assert load["timeout-minutes"] >= 30
+    assert "secrets." not in str(load["env"])
+    database = {"MBM_DATABASE_URL"}
+    assert [set(step.get("env", {})) for step in steps if "mbm " in step.get("run", "")] == [
+        database,
+        database | {"MBM_SUPABASE_URL", "MBM_SUPABASE_SECRET_KEY"},
+        database,
+        database,
+        database,
+    ]
+    assert all("${{" not in command for command in commands)
+    assert "continue-on-error" not in text
+    assert "|| true" not in text

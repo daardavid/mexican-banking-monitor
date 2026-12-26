@@ -27,8 +27,8 @@ SHA-256 of those rows.
 
 `--resume`, the default, skips a month only when a completed run exists with the same source file,
 source definition, parser, identity definitions, and row hash. Anything else is processed again.
-`--no-resume` processes every month. Both are safe: an equal value never creates a second fact. Use
-`--no-resume` after a new concept version or a change in the parser of `ingest-cnbv-slice`, because a
+A month whose latest run failed is never skipped. `--no-resume` processes every month. Both are safe: an
+equal value never creates a second fact. Use `--no-resume` after a new concept version or a change in the parser of `ingest-cnbv-slice`, because a
 checkpoint does not cover them.
 
 A month run that follows a failed run of the same month points to it as its restart. A process that is
@@ -52,6 +52,37 @@ doubt. A window that ends after the source does is an operator error and loads n
 Each month is a slice under ADR 0012, so the policy `cnbv_slice_clean_root` version `1` applies with
 that month as its newest target month. Its new facts are accepted only if the source already holds a
 later month. Revised values stay pending for a person.
+
+### Quality report
+
+A window may be extended only when `mbm backfill-report` says so. The report reads and never writes.
+A month is ready when all of these hold:
+
+- a completed run exists, and neither the latest run of the month nor the latest load that covered it
+  failed;
+- every bank, concept, and `saldo` has a current fact, and every one is publishable;
+- the amounts rebuilt from the stored facts are the ones that the run read;
+- no `BLOCKER` or `REVIEW` issue of the month's runs or facts is open.
+
+Each run records one hash of the exact text and one of the amounts. If CNBV prints the same amounts in
+another way, the facts do not change and the month stays ready with the note `text_differs`. The note
+`unfinished_run` marks a run that started and never ended, for example after a killed process.
+
+A revision that a person rejects keeps its month blocked with `pending_review`, although the earlier value
+is still publishable: the source and the monitor disagree, and that must stay visible.
+
+Ask for the report over the whole loaded window. If a load stops in the middle, the failed month blocks,
+but the months after it still show their earlier state.
+
+Two warnings only inform: a balance that moves 25% or more in one month, and a January net income that is
+not smaller than the one of December. The 25% is a reading aid, not a methodology.
+
+### Production load
+
+The manual workflow `Load CNBV history` runs on `main` only. It publishes the reviewed definitions,
+loads one window, and stops if the report is not ready. Only then does it calculate and publish metrics.
+It refuses the newest month of the source (`--closed-months-only`), because those facts would wait for a
+person one by one, even after a later month arrives. Publishing always covers every stored month, not only the window.
 
 ### Limits
 

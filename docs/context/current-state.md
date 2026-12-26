@@ -29,7 +29,8 @@ not a changelog and does not make the roadmap executable.
   `test/revisions-idempotency-point-in-time` is MERGED / COMPLETE. PR26
   `feat/serving-query-layer` is MERGED / DEPLOYED. PR27
   `feat/dashboard-first-regulatory-slice` is MERGED / COMPLETE. PR28
-  `feat/cnbv-backfill-runner` is MERGED / NOT RUN IN PRODUCTION.
+  `feat/cnbv-backfill-runner` is MERGED / NOT RUN IN PRODUCTION. PR29
+  `feat/cnbv-backfill-pilot-13-months` is IMPLEMENTED / RUN LOCALLY ONLY.
 
 ## Implemented now
 
@@ -260,6 +261,9 @@ not a changelog and does not make the roadmap executable.
   ones. A local run loaded June 2025 to June 2026 from the real CNBV file.
 - `fix/cnbv-source-changes` follows two CNBV changes that had stopped every real read: a new TLS
   intermediate (ADR 0010 amendment) and a new row layout (ADR 0011 amendment).
+- PR29 `feat/cnbv-backfill-pilot-13-months` adds `mbm backfill-report` and the manual production workflow
+  `Load CNBV history`. The local pilot was clean and agrees with the CNBV bulletin; the evidence is in
+  `docs/qa/cnbv-backfill-pilot.md`.
 - The repository still has no real production facts, production metric calculation, or public v1
   dataset.
 
@@ -280,7 +284,7 @@ PR21 MERGED / NOT RUN IN PRODUCTION; PR22 MERGED / DEPLOYED;
 PR23 MERGED / NOT RUN IN PRODUCTION; PR23 NO DATABASE MIGRATION;
 PR24 MERGED / DEPLOYED; PR25 MERGED / NO DATABASE MIGRATION;
 PR26 MERGED / DEPLOYED; PR27 MERGED / NO DATABASE MIGRATION;
-PR28 MERGED / NO DATABASE MIGRATION`
+PR28 MERGED / NO DATABASE MIGRATION; PR29 IMPLEMENTED / NO DATABASE MIGRATION`
 
 Architecture ADRs 0003–0007 are accepted and frozen on `main`. They establish separate institution
 and registration identity, temporal/review and supersession semantics, controlled reporting scope,
@@ -575,6 +579,8 @@ parsing contract. This summary does not replace it.
   PR #41 merged it at `894efcf646f12f5ebd304042e568adab3a6dc6d7`.
 - `PR28 feat/cnbv-backfill-runner` — MERGED / COMPLETE. NO DATABASE MIGRATION. GitHub PR #42 merged
   it at `465455349c032ee6034a12752af2d2fd8ba95a2c`.
+- `PR29 feat/cnbv-backfill-pilot-13-months` — IMPLEMENTED. NO DATABASE MIGRATION. The production pilot
+  has not run.
 - Regulatory Data Core v1 schema work — STARTED / PR10 AND PR11 DEPLOYED / VERIFIED; PR12 MERGED /
   COMPLETE with production Storage PROVISIONED / VERIFIED; PR13 MERGED / COMPLETE with production
   deployment COMPLETE / VERIFIED; PR14 MERGED / COMPLETE with production deployment COMPLETE /
