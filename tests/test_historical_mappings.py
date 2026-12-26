@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from datetime import date
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import psycopg
 from test_backfill import _publish_definitions, _synthetic_historical_csv
@@ -25,13 +27,16 @@ def _first_reviewed_year_only(documents: dict[str, Any]) -> None:
         item["valid_from"] = date(2026, 1, 1)
 
 
-def _metric_months(database_url: str) -> list[str]:
-    rows = _rows(
+def _current_metrics(database_url: str) -> dict[str, dict[UUID, Decimal]]:
+    """Return the current values per month and bank. Superseded observations do not count."""
+    months: dict[str, dict[UUID, Decimal]] = {}
+    for month, institution_id, value in _rows(
         database_url,
-        "select distinct to_char(period_end, 'YYYYMM') "
-        "from metrics.metric_observations order by 1",
-    )
-    return [str(row[0]) for row in rows]
+        "select to_char(period_end, 'YYYYMM'), institution_id, metric_value "
+        "from serving.current_metric_observations order by 1",
+    ):
+        months.setdefault(month, {})[institution_id] = value
+    return months
 
 
 def test_every_mapping_is_exact_open_and_starts_on_the_same_reviewed_day() -> None:
@@ -67,10 +72,13 @@ def test_historical_batch_adds_the_new_months_and_keeps_the_earlier_ones(
         )
     metric = bundle.metrics.metrics[0]
     _calculate(migrated_database_url, metric)
-    assert _metric_months(migrated_database_url) == ["202601"]
+    before = _current_metrics(migrated_database_url)
+    assert list(before) == ["202601"]
 
     _publish_definitions(migrated_database_url)
     _calculate(migrated_database_url, metric)
-    assert _metric_months(migrated_database_url) == [
+    after = _current_metrics(migrated_database_url)
+    assert after["202601"] == before["202601"]
+    assert list(after) == [
         month for month in MONTHS if month >= FIRST_MAPPED_DAY.strftime("%Y%m")
     ]
