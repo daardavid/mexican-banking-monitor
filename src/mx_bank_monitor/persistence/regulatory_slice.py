@@ -74,6 +74,7 @@ OPERATIONAL_ERROR_CODES: Final[frozenset[str]] = frozenset(
         "artifact_retrieval_failed",
         "artifact_transport_failed",
         "artifact_http_status",
+        "window_beyond_source",
     }
 )
 
@@ -1107,6 +1108,20 @@ def _is_package_eligible(
     ) > (newest_target_period.year, newest_target_period.month)
 
 
+def _require_current_release(
+    connection: Connection[tuple[object, ...]], source_release_id: UUID
+) -> None:
+    superseded = connection.execute(
+        "select 1 from evidence.source_releases where supersedes_source_release_id = %s",
+        (source_release_id,),
+    ).fetchone()
+    if superseded is not None:
+        raise RegulatorySliceError(
+            "release_superseded",
+            "A newer source snapshot was cataloged while this one was being parsed.",
+        )
+
+
 def _persist_facts_and_finalize(
     connection: Connection[tuple[object, ...]],
     *,
@@ -1153,15 +1168,7 @@ def _persist_facts_and_finalize(
         )
 
         # Parsing ran without the lock, so another run may have cataloged a newer snapshot.
-        superseded = connection.execute(
-            "select 1 from evidence.source_releases where supersedes_source_release_id = %s",
-            (evidence.source_release_id,),
-        ).fetchone()
-        if superseded is not None:
-            raise RegulatorySliceError(
-                "release_superseded",
-                "A newer source snapshot was cataloged while this one was being parsed.",
-            )
+        _require_current_release(connection, evidence.source_release_id)
 
         # The publisher takes this lock exclusively, so definitions cannot change from here on.
         connection.execute(
@@ -1601,7 +1608,8 @@ def _mark_run_failed(
     *,
     issue_details: Mapping[str, object] | None = None,
     source_artifact_id: UUID | None = None,
-) -> None:
+) -> bool:
+    """Mark the run failed; return False when that could not be recorded."""
     safe_code = error_code if is_audit_error_code(error_code) else "internal_error"
     safe_summary = sanitize_summary(error_summary) or "Regulatory slice ingestion failed."
     with suppress(Exception):
@@ -1630,6 +1638,8 @@ def _mark_run_failed(
                 issue_details=issue_details,
                 source_artifact_id=source_artifact_id,
             )
+        return True
+    return False
 
 
 def _finish_failed_run(
@@ -1657,6 +1667,10 @@ def _finish_failed_run(
             details: Mapping[str, object] = (
                 {"error_summary": error_summary} if issue_details is None else issue_details
             )
+            if source_artifact_id is not None and _has_open_issue(
+                connection, error_code, details, source_artifact_id
+            ):
+                return
             insert_issue(
                 connection,
                 code=error_code,
@@ -1665,6 +1679,27 @@ def _finish_failed_run(
                 ingestion_run_id=ingestion_run_id,
                 source_artifact_id=source_artifact_id,
             )
+
+
+def _has_open_issue(
+    connection: Connection[tuple[object, ...]],
+    code: str,
+    details: Mapping[str, object],
+    source_artifact_id: UUID,
+) -> bool:
+    """Tell whether the same problem of the same file already waits for a person."""
+    row = connection.execute(
+        """
+        select 1
+        from audit.open_quality_issues
+        where issue_code = %s
+          and source_artifact_id = %s
+          and details = %s::jsonb
+        limit 1
+        """,
+        (code, source_artifact_id, canonical_json(details)),
+    ).fetchone()
+    return row is not None
 
 
 def ingest_regulatory_slice(

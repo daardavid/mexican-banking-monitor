@@ -23,7 +23,7 @@ from mx_bank_monitor.ingestion.artifacts import (
 from mx_bank_monitor.ingestion.cnbv_period_window import period_window
 from mx_bank_monitor.ingestion.cnbv_portfolio import CnbvPortfolioAdapter, cnbv_ssl_context
 from mx_bank_monitor.ingestion.http import HttpArtifactClient
-from mx_bank_monitor.persistence.backfill import run_backfill
+from mx_bank_monitor.persistence.backfill import BackfillPeriodReport, run_backfill
 from mx_bank_monitor.persistence.definitions import (
     DefinitionPublishError,
     canonical_json,
@@ -208,6 +208,18 @@ def ingest_cnbv_slice(
     )
 
 
+def _print_backfill_period(item: BackfillPeriodReport) -> None:
+    extras = f" missing={item.missing_count}" if item.missing_count else ""
+    if item.error_code is not None:
+        extras += f" error={item.error_code}"
+    typer.echo(
+        f"period {item.period} {item.status}: run={item.ingestion_run_id} "
+        f"rows={item.row_count} sha256={item.rows_sha256[:12]} "
+        f"inserted={item.facts_inserted} accepted={item.facts_accepted} "
+        f"pending={item.facts_pending} unchanged={item.facts_unchanged}{extras}"
+    )
+
+
 @app.command("backfill")
 def backfill_command(
     source: Annotated[str, typer.Option("--source", help="Source code to backfill.")],
@@ -254,23 +266,11 @@ def backfill_command(
                 git_sha=git_sha,
                 periods=periods,
                 resume=resume,
+                on_period=_print_backfill_period,
             )
     except (DatabasePreflightError, RegulatorySliceError) as error:
         _fail("backfill failed", error)
 
-    for item in report.periods:
-        extras: list[str] = []
-        if item.missing_count:
-            extras.append(f"missing={item.missing_count}")
-        if item.error_code is not None:
-            extras.append(f"error={item.error_code}")
-        suffix = f" {' '.join(extras)}" if extras else ""
-        typer.echo(
-            f"period {item.period} {item.status}: run={item.ingestion_run_id} "
-            f"rows={item.row_count} sha256={item.rows_sha256[:12]} "
-            f"inserted={item.facts_inserted} accepted={item.facts_accepted} "
-            f"pending={item.facts_pending} unchanged={item.facts_unchanged}{suffix}"
-        )
     typer.echo(
         f"backfill total: window_run={report.window_ingestion_run_id} "
         f"release={report.release_identity_hash} "

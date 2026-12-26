@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from decimal import Decimal
+from functools import cache
 from itertools import product
 from pathlib import Path
+from typing import Any
 from uuid import UUID, uuid4
 
 import psycopg
@@ -18,6 +21,8 @@ from test_regulatory_slice import (
     OBSERVED_AT,
     _build_outcome,
     _bundle_and_source,
+    _edited_bundle,
+    _item,
     _publish,
     _rows,
     _scalar,
@@ -938,6 +943,236 @@ def test_database_failure_stops_backfill_and_keeps_committed_months(
     ]
 
 
+@cache
+def _snapshot(csv: bytes, days: int) -> ObservationOutcome:
+    """Build each snapshot once: a ZIP built again can differ in its timestamp."""
+    return _build_outcome(
+        _bundle_and_source()[1], historical_csv=csv, observed_at=OBSERVED_AT + timedelta(days=days)
+    )
+
+
+def _run(
+    database_url: str, tmp_path: Path, csv: bytes, *, days: int = 0, **options: Any
+) -> BackfillReport:
+    """Run one backfill of the four months on its own connection."""
+    _, source = _bundle_and_source()
+    outcome = _snapshot(csv, days)
+    with psycopg.connect(database_url) as connection:
+        return run_backfill(
+            connection,
+            outcome,
+            LocalArtifactStore(tmp_path),
+            source=source,
+            git_sha=GIT_SHA,
+            periods=FOUR_PERIODS,
+            **options,
+        )
+
+
+def _publish_definitions(
+    database_url: str, edit: Callable[[dict[str, Any]], None] | None = None
+) -> None:
+    with psycopg.connect(database_url) as connection:
+        _publish(connection, _bundle_and_source()[0] if edit is None else _edited_bundle(edit))
+
+
+def _rename_banorte(documents: dict[str, Any]) -> None:
+    institution = _item(documents["institutions"]["institutions"], "banorte")
+    institution["definition_version"] = 2
+    institution["canonical_label"] = "Banorte renamed"
+
+
+def _statuses(report: BackfillReport) -> list[str]:
+    return [item.status for item in report.periods]
+
+
+def test_same_gap_keeps_one_open_issue_across_reruns(
+    migrated_database_url: str, tmp_path: Path
+) -> None:
+    _publish_definitions(migrated_database_url)
+    broken = _synthetic_historical_csv(FOUR_PERIODS, omit_bank={("202604", "040127")})
+    first = _run(migrated_database_url, tmp_path, broken)
+    again = _run(migrated_database_url, tmp_path, broken)
+
+    # A failed run is never a checkpoint, even with the same rows and file.
+    assert _statuses(again) == ["skipped", "quarantined", "skipped", "skipped"]
+    assert again.periods[1].ingestion_run_id != first.periods[1].ingestion_run_id
+    assert _scalar(migrated_database_url, "select count(*) from audit.quality_issues") == 1
+
+    wider = _synthetic_historical_csv(
+        FOUR_PERIODS, omit_bank={("202604", "040127"), ("202604", "040012")}
+    )
+    _run(migrated_database_url, tmp_path, wider, days=1)
+    assert _scalar(migrated_database_url, "select count(*) from audit.quality_issues") == 2
+
+
+def test_new_institution_definitions_are_not_skipped(
+    migrated_database_url: str, tmp_path: Path
+) -> None:
+    csv = _synthetic_historical_csv(FOUR_PERIODS)
+    _publish_definitions(migrated_database_url)
+    _run(migrated_database_url, tmp_path, csv)
+    _publish_definitions(migrated_database_url, _rename_banorte)
+    assert _statuses(_run(migrated_database_url, tmp_path, csv)) == ["no_change"] * 4
+
+
+@pytest.mark.parametrize("already_loaded", [False, True], ids=["new", "checkpointed"])
+@pytest.mark.parametrize("incomplete", [False, True], ids=["complete", "gap"])
+def test_newer_snapshot_cataloged_midway_stops_the_load(
+    migrated_database_url: str, tmp_path: Path, already_loaded: bool, incomplete: bool
+) -> None:
+    _publish_definitions(migrated_database_url)
+    omitted = {("202604", "040127")} if incomplete else None
+    old = _synthetic_historical_csv(FOUR_PERIODS, omit_bank=omitted)
+    new = _synthetic_historical_csv(FOUR_PERIODS, distractor_value="404155539382.0")
+    if already_loaded:
+        _run(migrated_database_url, tmp_path, old)
+    issues = """
+        select count(*) from audit.quality_issues where issue_code = 'source_slice_incomplete'
+    """
+    before = _scalar(migrated_database_url, issues)
+
+    def load_newer(item: BackfillPeriodReport) -> None:
+        if item.period == "202603":
+            _run(migrated_database_url, tmp_path, new, days=1)
+
+    with pytest.raises(RegulatorySliceError) as raised:
+        _run(migrated_database_url, tmp_path, old, on_period=load_newer)
+
+    assert raised.value.code == "release_superseded"
+    assert "202604" in str(raised.value)
+    assert _scalar(migrated_database_url, issues) == before
+    assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 96
+
+
+def test_definitions_changed_midway_stop_the_load(
+    migrated_database_url: str, tmp_path: Path
+) -> None:
+    _publish_definitions(migrated_database_url)
+
+    def rename(item: BackfillPeriodReport) -> None:
+        if item.period == "202603":
+            _publish_definitions(migrated_database_url, _rename_banorte)
+
+    with pytest.raises(RegulatorySliceError) as raised:
+        _run(
+            migrated_database_url,
+            tmp_path,
+            _synthetic_historical_csv(FOUR_PERIODS),
+            on_period=rename,
+        )
+    assert raised.value.code == "definitions_changed"
+    assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 24
+
+
+@pytest.mark.parametrize("code", ["concept_unresolved", "scope_unresolved", "label_mismatch"])
+def test_errors_about_shared_definitions_stop_the_load(
+    migrated_database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: str
+) -> None:
+    _publish_definitions(migrated_database_url)
+
+    def fail(*_: object, **__: object) -> object:
+        raise RegulatorySliceError(code, "simulated")
+
+    monkeypatch.setattr(regulatory_slice, "_resolve_concepts", fail)
+    with pytest.raises(RegulatorySliceError) as raised:
+        _run(migrated_database_url, tmp_path, _synthetic_historical_csv(FOUR_PERIODS))
+    assert raised.value.code == code
+    assert "202603" in str(raised.value)
+
+
+def test_interrupt_inside_a_month_rolls_it_back_and_resumes(
+    migrated_database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _publish_definitions(migrated_database_url)
+    csv = _synthetic_historical_csv(FOUR_PERIODS)
+    original = regulatory_slice._load_observed_heads
+    calls = 0
+
+    def interrupt_second_month(*args: Any, **kwargs: Any) -> Any:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise KeyboardInterrupt
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(regulatory_slice, "_load_observed_heads", interrupt_second_month)
+    with pytest.raises(KeyboardInterrupt):
+        _run(migrated_database_url, tmp_path, csv)
+    monkeypatch.setattr(regulatory_slice, "_load_observed_heads", original)
+
+    interrupted = _rows(
+        migrated_database_url,
+        """
+        select ingestion_run_id, parameters ->> 'period'
+        from audit.ingestion_runs
+        where status = 'failed' and error_code = 'interrupted'
+        """,
+    )
+    assert [row[1] for row in interrupted] == ["202604"]
+    resumed = _run(migrated_database_url, tmp_path, csv)
+    assert _statuses(resumed) == ["skipped", "succeeded", "succeeded", "succeeded"]
+    restart = (
+        "select restart_of_ingestion_run_id from audit.ingestion_runs where ingestion_run_id = %s"
+    )
+    assert (
+        _scalar(migrated_database_url, restart, (resumed.periods[1].ingestion_run_id,))
+        == interrupted[0][0]
+    )
+    assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 96
+
+    # The failure is already repaired, so a later run of that month is not a restart.
+    later = _run(migrated_database_url, tmp_path, csv, resume=False)
+    assert (
+        _scalar(migrated_database_url, restart, (later.periods[1].ingestion_run_id,)) is None
+    )
+
+
+def test_concurrent_backfills_create_each_fact_once(
+    migrated_database_url: str, tmp_path: Path
+) -> None:
+    _publish_definitions(migrated_database_url)
+    csv = _synthetic_historical_csv(FOUR_PERIODS)
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        futures = [pool.submit(_run, migrated_database_url, tmp_path, csv) for _ in range(3)]
+        reports = [future.result(timeout=60) for future in futures]
+
+    assert sum(report.facts_inserted for report in reports) == 96
+    assert all(report.quarantined_count == 0 for report in reports)
+    assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 96
+    assert _scalar(migrated_database_url, "select count(*) from audit.review_decisions") == 96
+
+
+def test_window_after_the_source_ends_is_an_operator_error(
+    migrated_database_url: str, tmp_path: Path
+) -> None:
+    _publish_definitions(migrated_database_url)
+    csv = _synthetic_historical_csv(FOUR_PERIODS[:3], later_period=None)
+    with pytest.raises(RegulatorySliceError) as raised:
+        _run(migrated_database_url, tmp_path, csv)
+    assert raised.value.code == "window_beyond_source"
+    assert _scalar(migrated_database_url, "select count(*) from audit.quality_issues") == 0
+
+
+def test_quarantine_that_cannot_be_recorded_stops_the_load(
+    migrated_database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _publish_definitions(migrated_database_url)
+
+    def month_problem(*_: object, **__: object) -> object:
+        raise RegulatorySliceError("identity_conflict", "simulated")
+
+    def cannot_write(*_: object, **__: object) -> None:
+        raise psycopg.OperationalError("simulated")
+
+    monkeypatch.setattr(regulatory_slice, "_load_observed_heads", month_problem)
+    monkeypatch.setattr(regulatory_slice, "_finish_failed_run", cannot_write)
+    with pytest.raises(RegulatorySliceError) as raised:
+        _run(migrated_database_url, tmp_path, _synthetic_historical_csv(FOUR_PERIODS))
+    assert raised.value.code == "database_failed"
+    assert "202603" in str(raised.value)
+
+
 # CLI validation and exit codes
 
 
@@ -1062,6 +1297,7 @@ def test_cli_backfill_output_and_exit_codes(
         git_sha: str,
         periods: Sequence[str],
         resume: bool,
+        on_period: Callable[[BackfillPeriodReport], None],
     ) -> BackfillReport:
         captured["periods"] = tuple(periods)
         captured["resume"] = resume
@@ -1094,7 +1330,7 @@ def test_cli_backfill_output_and_exit_codes(
                 facts_unchanged=0,
             )
         )
-        return BackfillReport(
+        report = BackfillReport(
             window_ingestion_run_id=uuid4(),
             release_identity_hash="c" * 64,
             periods=(
@@ -1112,6 +1348,9 @@ def test_cli_backfill_output_and_exit_codes(
                 second,
             ),
         )
+        for item in report.periods:
+            on_period(item)
+        return report
 
     settings = Settings(_env_file=None, database_url="host=127.0.0.1 dbname=unused")
     monkeypatch.setattr(cli, "get_settings", lambda: settings)

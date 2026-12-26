@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Final
 from uuid import UUID
@@ -29,7 +29,6 @@ from mx_bank_monitor.ingestion.discovery import (
     sanitize_summary,
 )
 from mx_bank_monitor.persistence import regulatory_slice
-from mx_bank_monitor.persistence.quality_issues import insert_issue
 from mx_bank_monitor.persistence.regulatory_slice import RegulatorySliceError
 
 PARSER_KEY = "cnbv_period_window"
@@ -213,6 +212,13 @@ def _run_window(
             stored_by_role=stored_by_role,
         )
         window = parse_period_window(release, period_codes)
+        source_end = window.source_period_max
+        last = window.slices[-1].period
+        if (last.year, last.month) > (source_end.year, source_end.month):
+            raise RegulatorySliceError(
+                "window_beyond_source",
+                f"The window ends in {last.raw}, but the source ends in {source_end.raw}.",
+            )
         _finalize_window_run(connection, window_run.ingestion_run_id, evidence.change)
         run_finalized = True
         return window_run, evidence, release, window
@@ -265,9 +271,11 @@ def _find_checkpoint(
     period: str,
     rows_sha256: str,
     historical_artifact_id: UUID,
+    source_release_id: UUID,
 ) -> UUID | None:
     with connection.transaction():
         connection.execute("set local role service_role")
+        regulatory_slice._require_current_release(connection, source_release_id)
         row = connection.execute(
             """
             select run.ingestion_run_id
@@ -352,8 +360,16 @@ def _quarantine_missing_period(
         ],
     }
     error_code = SourceSliceIncompleteError.code
+    lock_key = regulatory_slice._advisory_lock_key(
+        release.discovered.source_code, release.discovered.release_family_key
+    )
     with connection.transaction():
         connection.execute("set local role service_role")
+        connection.execute(
+            "select pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(%s, 0))",
+            (lock_key,),
+        )
+        regulatory_slice._require_current_release(connection, evidence.source_release_id)
         regulatory_slice._insert_run_artifact_observations(
             connection,
             ingestion_run_id=month_run.ingestion_run_id,
@@ -361,22 +377,12 @@ def _quarantine_missing_period(
             artifact_id_by_role=evidence.artifact_id_by_role,
             result_by_role={artifact.artifact_role: "reused" for artifact in release.artifacts},
         )
-        connection.execute(
-            """
-            update audit.ingestion_runs
-            set status = 'failed',
-                error_code = %s,
-                error_summary = %s
-            where ingestion_run_id = %s
-            """,
-            (error_code, summary, month_run.ingestion_run_id),
-        )
-        insert_issue(
+        regulatory_slice._finish_failed_run(
             connection,
-            code=error_code,
-            severity="BLOCKER",
-            details=details,
-            ingestion_run_id=month_run.ingestion_run_id,
+            month_run.ingestion_run_id,
+            error_code,
+            summary,
+            issue_details=details,
             source_artifact_id=historical_artifact_id,
         )
     return BackfillPeriodReport(
@@ -412,6 +418,15 @@ def _quarantined_report(
         missing_count=0,
         error_code=error_code,
     )
+
+
+def _require_recorded(recorded: bool, period: str) -> None:
+    """A month may count as quarantined only when its reason was stored."""
+    if not recorded:
+        raise RegulatorySliceError(
+            "database_failed",
+            f"Backfill stopped at period {period}: its failure could not be recorded.",
+        )
 
 
 def _start_period_run(
@@ -488,7 +503,12 @@ def _process_period(
                 period=period,
                 rows_sha256=period_slice.rows_sha256,
                 historical_artifact_id=historical_artifact_id,
+                source_release_id=evidence.source_release_id,
             )
+        except RegulatorySliceError as exc:
+            raise RegulatorySliceError(
+                exc.code, f"Backfill stopped at period {period}: {exc}"
+            ) from exc
         except psycopg.Error as exc:
             raise RegulatorySliceError(
                 "database_failed",
@@ -517,7 +537,6 @@ def _process_period(
         source=source,
         git_sha=git_sha,
     )
-    run_finalized = False
     try:
         if month_run.identity_definition_hash != window_run.identity_definition_hash:
             raise RegulatorySliceError(
@@ -533,7 +552,6 @@ def _process_period(
                 period_slice=period_slice,
                 historical_artifact_id=historical_artifact_id,
             )
-            run_finalized = True
             return quarantined
 
         fact_slice = regulatory_slice._FactSliceInput(
@@ -553,7 +571,6 @@ def _process_period(
             git_sha=git_sha,
             record_reused_artifacts=True,
         )
-        run_finalized = True
         return BackfillPeriodReport(
             period=period,
             status=slice_report.status,
@@ -566,61 +583,58 @@ def _process_period(
             facts_unchanged=slice_report.facts_unchanged,
         )
     except RegulatorySliceError as exc:
-        if not run_finalized:
-            regulatory_slice._mark_run_failed(
-                connection,
-                month_run.ingestion_run_id,
-                exc.code,
-                str(exc),
-                issue_details={"period": period, "error_summary": str(exc)},
-                source_artifact_id=historical_artifact_id,
-            )
+        recorded = regulatory_slice._mark_run_failed(
+            connection,
+            month_run.ingestion_run_id,
+            exc.code,
+            str(exc),
+            issue_details={"period": period, "error_summary": str(exc)},
+            source_artifact_id=historical_artifact_id,
+        )
         if exc.code in _FATAL_MONTH_ERROR_CODES:
             raise RegulatorySliceError(
                 exc.code, f"Backfill stopped at period {period}: {exc}"
             ) from exc
+        _require_recorded(recorded, period)
         return _quarantined_report(period_slice, month_run.ingestion_run_id, exc.code)
     except DiscoveryError as exc:
         code = exc.code if is_audit_error_code(exc.code) else "internal_error"
         summary = sanitize_summary(str(exc)) or "Source discovery or parsing failed."
-        if not run_finalized:
-            regulatory_slice._mark_run_failed(
-                connection,
-                month_run.ingestion_run_id,
-                code,
-                summary,
-                issue_details={"period": period, "error_summary": summary},
-                source_artifact_id=historical_artifact_id,
-            )
+        recorded = regulatory_slice._mark_run_failed(
+            connection,
+            month_run.ingestion_run_id,
+            code,
+            summary,
+            issue_details={"period": period, "error_summary": summary},
+            source_artifact_id=historical_artifact_id,
+        )
         if code in _FATAL_MONTH_ERROR_CODES:
             raise RegulatorySliceError(
                 code, f"Backfill stopped at period {period}: {summary}"
             ) from exc
+        _require_recorded(recorded, period)
         return _quarantined_report(period_slice, month_run.ingestion_run_id, code)
     except psycopg.Error as exc:
         summary = regulatory_slice._database_summary(
             f"Backfill stopped at period {period}: database failure", exc
         )
-        if not run_finalized:
-            regulatory_slice._mark_run_failed(
-                connection, month_run.ingestion_run_id, "database_failed", summary
-            )
+        regulatory_slice._mark_run_failed(
+            connection, month_run.ingestion_run_id, "database_failed", summary
+        )
         raise RegulatorySliceError("database_failed", summary) from None
     except Exception as exc:
         summary = f"Backfill stopped at period {period}: unexpected internal error."
-        if not run_finalized:
-            regulatory_slice._mark_run_failed(
-                connection, month_run.ingestion_run_id, "internal_error", summary
-            )
+        regulatory_slice._mark_run_failed(
+            connection, month_run.ingestion_run_id, "internal_error", summary
+        )
         raise RegulatorySliceError("internal_error", summary) from exc
     except BaseException:
-        if not run_finalized:
-            regulatory_slice._mark_run_failed(
-                connection,
-                month_run.ingestion_run_id,
-                "interrupted",
-                f"Backfill interrupted at period {period}.",
-            )
+        regulatory_slice._mark_run_failed(
+            connection,
+            month_run.ingestion_run_id,
+            "interrupted",
+            f"Backfill interrupted at period {period}.",
+        )
         raise
 
 
@@ -633,8 +647,13 @@ def run_backfill(
     git_sha: str,
     periods: Sequence[str],
     resume: bool = True,
+    on_period: Callable[[BackfillPeriodReport], None] | None = None,
 ) -> BackfillReport:
-    """Run one audited window parse followed by one resumable run per month."""
+    """Run one audited window parse followed by one resumable run per month.
+
+    ``on_period`` receives each finished month, so its result is known even if a later month
+    stops the load.
+    """
     parsed_periods = validate_periods(periods)
     period_codes = tuple(item.raw for item in parsed_periods)
     regulatory_slice._require_idle_connection(connection)
@@ -650,8 +669,9 @@ def run_backfill(
         parser_version=PARSER_VERSION,
     )
 
-    reports = tuple(
-        _process_period(
+    reports: list[BackfillPeriodReport] = []
+    for period_slice in window.slices:
+        report = _process_period(
             connection,
             window_run=window_run,
             evidence=evidence,
@@ -662,10 +682,11 @@ def run_backfill(
             git_sha=git_sha,
             resume=resume,
         )
-        for period_slice in window.slices
-    )
+        reports.append(report)
+        if on_period is not None:
+            on_period(report)
     return BackfillReport(
         window_ingestion_run_id=window_run.ingestion_run_id,
         release_identity_hash=release.release_identity_hash,
-        periods=reports,
+        periods=tuple(reports),
     )

@@ -226,11 +226,11 @@ def test_missing_target_in_catalog_fails_whole_window() -> None:
         parse_period_window(_release(inst_rows, institutions=institutions), periods)
 
 
-def test_last_period_beyond_source_period_max_raises_incomplete() -> None:
+def test_month_after_the_source_ends_has_every_combination_missing() -> None:
     periods = ("202604", "202605", "202606")
     rows = _window_rows(("202604", "202605"), later_period=None)
-    with pytest.raises(SourceSliceIncompleteError):
-        parse_period_window(_release(rows), periods)
+    window = parse_period_window(_release(rows), periods)
+    assert [len(item.missing) for item in window.slices] == [0, 0, 24]
 
 
 @pytest.mark.parametrize(

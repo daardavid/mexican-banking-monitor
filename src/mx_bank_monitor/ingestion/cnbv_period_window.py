@@ -235,11 +235,6 @@ def parse_period_window(
         "missing_catalog_institution",
     )
     period_min, period_max = scratch.period_range()
-    if _slice._period_key(parsed_periods[-1]) > _slice._period_key(period_max):
-        raise SourceSliceIncompleteError(
-            f"Requested period {parsed_periods[-1].raw} is later than "
-            f"source_period_max {period_max.raw}."
-        )
     rows_by_period: dict[str, list[HistoricalSeriesRow]] = {code: [] for code in period_codes}
     for row in rows:
         rows_by_period[row.periodo.raw].append(row)

@@ -19,27 +19,33 @@ parsing, and ADR 0012 still governs meaning, revisions, and review.
 stores the files and catalogs the release. Every month then has its own ingestion run, and its facts,
 decisions, and final status commit in one transaction.
 
-The completed run of a month is its checkpoint. No other table keeps progress, so the checkpoint and
-the facts cannot disagree. The run parameters keep the month, the number of source rows, and the
+The completed run of a month is its checkpoint. It commits together with the facts, so no other table
+keeps progress. The run parameters keep the month, the number of source rows, and the
 SHA-256 of those rows.
 
 ### Resume
 
 `--resume`, the default, skips a month only when a completed run exists with the same source file,
 source definition, parser, identity definitions, and row hash. Anything else is processed again.
-`--no-resume` processes every month. Both are safe: an equal value never creates a second fact.
+`--no-resume` processes every month. Both are safe: an equal value never creates a second fact. Use
+`--no-resume` after a new concept version or a change in the parser of `ingest-cnbv-slice`, because a
+checkpoint does not cover them.
 
-A month run that follows a failed run of the same month points to it as its restart.
+A month run that follows a failed run of the same month points to it as its restart. A process that is
+killed cannot close its run, which stays `running` without a restart link. Its facts are safe.
 
 ### Quarantine
 
 A month is complete when every target bank and concept has a value under both `saldo` codes. A month
 with an absent or blank value creates no fact. Its run fails, and a `BLOCKER` issue lists what is
 missing. The gap stays explicit; no value is estimated or carried forward. A month that fails for its
-own data is quarantined in the same way, and the load continues.
+own data is quarantined in the same way, and the load continues. The same gap in the same file keeps one open
+issue, however many times it is loaded.
 
 An error that is not about one month stops the load: the database, changed definitions, a newer
-source snapshot, or an unknown concept, scope, or label. Committed months stay.
+source snapshot, or an unknown concept, scope, or label. Committed months stay. A repeated source row
+or a missing catalog entry stops the window before any month, because it puts the whole file in
+doubt. A window that ends after the source does is an operator error and loads nothing.
 
 ### Acceptance
 
