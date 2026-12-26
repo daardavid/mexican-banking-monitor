@@ -615,6 +615,8 @@ parsing contract. This summary does not replace it.
   PR19 makes no ArtifactStore calls.
   Before PR21 performs the first real CNBV ArtifactStore/Supabase upload, a separately
   reviewed Storage capacity and/or upload-transport solution must be completed and verified.
+  ADR 0017 is that reviewed solution: `SupabaseArtifactStore` stores a file of more than 40 MiB as verified
+  parts plus a manifest. It has not been used against production Storage yet.
 - PR21 package-consistency gate: ADR 0012 defines package consistency and publication eligibility,
   and PR21 enforces them before any automatic acceptance. PR19 intentionally defines no arbitrary
   quiet window.

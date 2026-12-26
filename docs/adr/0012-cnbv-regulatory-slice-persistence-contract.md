@@ -136,7 +136,7 @@ connection role is broader.
 
 The observed ZIP is 68,899,653 bytes and the production bucket accepts 52,428,800. This ADR does not
 change that limit. The run is independent of the ArtifactStore backend, and no production run may
-happen until a separately reviewed capacity or transport solution exists.
+happen until a separately reviewed capacity or transport solution exists. ADR 0017 is that solution.
 
 ## Invariants
 
