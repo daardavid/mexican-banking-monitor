@@ -116,3 +116,25 @@ metrics:
       mode: ROUND_HALF_EVEN
       calculation_decimal_places: 18
     methodology_description: Percentage change in traditional deposits in nominal pesos, not adjusted for inflation, comparing the same bank and individual legal entity scope with the same month one year earlier.
+  - code: delinquency_ratio
+    definition_version: 1
+    label: Delinquency ratio
+    lifecycle: active
+    implementation_key: delinquency_ratio
+    inputs:
+      - role: stage_3
+        canonical_concept_code: loans_stage_3
+        reporting_scope_code: individual_legal_entity
+      - role: stages_1_2
+        canonical_concept_code: loans_stages_1_2
+        reporting_scope_code: individual_legal_entity
+    reporting_scope_rule: exact
+    output:
+      unit_code: ratio
+      display_format: percent
+      display_decimal_places: 2
+    frequency: monthly
+    rounding:
+      mode: ROUND_HALF_EVEN
+      calculation_decimal_places: 18
+    methodology_description: Divide stage 3 loans by the sum of stage 1 and 2 loans and stage 3 loans for the same entity, period, scope, currency, and compatible units; loans measured at fair value are excluded, as in CNBV's IMOR since January 2022.

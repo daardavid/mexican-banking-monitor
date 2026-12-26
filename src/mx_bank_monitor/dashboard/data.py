@@ -130,6 +130,7 @@ _METRIC_LABELS_ES: Mapping[str, str] = {
     "deposits_market_share": "Participación en captación tradicional",
     "loans_yoy_growth": "Crecimiento anual de cartera",
     "deposits_yoy_growth": "Crecimiento anual de captación",
+    "delinquency_ratio": "Índice de morosidad (IMOR)",
 }
 MARKET_SHARE_METRICS: frozenset[str] = frozenset(
     {
@@ -161,6 +162,7 @@ _ALERT_METRIC_PHRASES_ES: Mapping[str, str] = {
     "deposits_market_share": "la participación en captación",
     "loans_yoy_growth": "el crecimiento anual de cartera",
     "deposits_yoy_growth": "el crecimiento anual de captación",
+    "delinquency_ratio": "el índice de morosidad",
 }
 _ALERT_LABELS_ES: Mapping[str, str] = {
     "historical_extreme": "Extremo histórico",
@@ -184,6 +186,8 @@ _SCOPE_LABELS_ES: Mapping[str, str] = {
 _CONCEPT_LABELS_ES: Mapping[str, str] = {
     "gross_loans": "Cartera de crédito bruta",
     "traditional_deposits": "Captación tradicional",
+    "loans_stages_1_2": "Cartera en etapas 1 y 2",
+    "loans_stage_3": "Cartera en etapa 3",
 }
 _COMPARABILITY_LABELS_ES: Mapping[str, str] = {
     "EXACT": "Exacta",

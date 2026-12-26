@@ -52,6 +52,19 @@ def _growth(inputs: Mapping[str, Decimal]) -> Fraction:
     return Fraction(current) / Fraction(base) - 1
 
 
+def _delinquency_ratio(inputs: Mapping[str, Decimal]) -> Fraction:
+    stage_3 = inputs["stage_3"]
+    if stage_3 < 0:
+        raise MetricUndefinedError("numerator_negative")
+    stages_1_2 = inputs["stages_1_2"]
+    if stages_1_2 < 0:
+        raise MetricUndefinedError("stages_1_2_negative")
+    total = Fraction(stages_1_2) + Fraction(stage_3)
+    if total <= 0:
+        raise MetricUndefinedError("denominator_not_positive")
+    return Fraction(stage_3) / total
+
+
 # Changing the result of an implementation requires a new metric definition version.
 METRIC_IMPLEMENTATIONS: Mapping[str, MetricImplementation] = MappingProxyType(
     {
@@ -62,6 +75,9 @@ METRIC_IMPLEMENTATIONS: Mapping[str, MetricImplementation] = MappingProxyType(
             frozenset({"numerator", "denominator"}), _market_share
         ),
         "growth": MetricImplementation(frozenset({"current", "base"}), _growth),
+        "delinquency_ratio": MetricImplementation(
+            frozenset({"stage_3", "stages_1_2"}), _delinquency_ratio
+        ),
     }
 )
 

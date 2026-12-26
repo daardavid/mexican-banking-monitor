@@ -1121,3 +1121,28 @@ def test_app_ranking_counts_a_bank_known_only_by_another_metric(
     assert "por falta de dato publicado en este mes: Banco \\*Estrella\\*." in page
     assert [el.value for el in at.metric][1] == "2 de 3"
     assert any("de cualquier indicador" in el.value for el in at.caption)
+
+
+def test_app_opens_on_the_same_indicator_when_a_new_one_sorts_first(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("MBM_SUPABASE_URL", BASE_URL)
+    monkeypatch.setenv("MBM_SUPABASE_PUBLISHABLE_KEY", PUBLISHABLE_KEY)
+    dataset = [
+        _row(
+            metric_code=code,
+            institution_code="bank_alpha",
+            institution_label="Banco Alfa",
+            period_end="2026-06-30",
+            observation_id=number,
+            metric_value="0.05",
+        )
+        for number, code in enumerate(("delinquency_ratio", "deposits_market_share"), start=1)
+    ]
+    _install_mock_http(monkeypatch, lambda req: _json_response(req, dataset))
+
+    at = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
+
+    assert not at.exception
+    assert at.selectbox[0].options[0] == "Índice de morosidad (IMOR)"
+    assert at.selectbox[0].value == "Participación en captación tradicional"
