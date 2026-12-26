@@ -22,9 +22,17 @@ This workflow is manual only. It is not scheduled on purpose.
 ## Why 13 months are read again
 
 CNBV overwrites its cumulative file in place and can correct past months, so each run reads the
-last 13 closed months again. Months whose rows match an existing checkpoint are `skipped`;
-months that are processed again with the same values produce no change. A correction older than
-13 months is outside this window: use the `Load CNBV history` workflow manually for that month.
+last 13 closed months again. If the file is new, every month is processed again and equal values
+end as `no_change`. If the file is the same as in an earlier completed load, its months are
+`skipped`. A correction older than 13 months is outside this window: use the `Load CNBV history`
+workflow manually for that month.
+
+## When CNBV corrected a past month
+
+A corrected value is stored but stays pending: a person must decide it. Its month is blocked, so
+**no metrics are calculated or published, not even for the new month**. Running the workflow again
+does not help. See the open issues with `mbm list-issues`, decide the value with `mbm review-fact`,
+close the issue with `mbm resolve-issue`, and then run the workflow again.
 
 ## What happens on failure
 
@@ -35,7 +43,8 @@ after a failed load, and any month that is not ready blocks the run. The `calcul
 ## How to run by hand
 
 On GitHub, open Actions, select `Monthly CNBV update`, choose `Run workflow` on `main`. To see the
-window locally without writing anything, run:
+window locally without writing anything, run this command. It reads the whole official file and took
+about 10 minutes in a local test:
 
 ```text
 uv run mbm closed-months --source cnbv_portfolio --count 13

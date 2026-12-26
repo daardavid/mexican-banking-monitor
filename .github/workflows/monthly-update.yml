@@ -13,6 +13,7 @@ jobs:
   window:
     name: Find the closed month window
     runs-on: ubuntu-latest
+    timeout-minutes: 60  # It reads the whole official file: about 10 minutes in a local test.
     outputs:
       from_month: ${{ steps.window.outputs.from_month }}
       to_month: ${{ steps.window.outputs.to_month }}

@@ -618,9 +618,15 @@ def test_history_load_is_manual_main_only_and_checks_quality_before_metrics() ->
 
 def test_no_workflow_has_a_schedule_trigger() -> None:
     folder = REPOSITORY_ROOT / ".github" / "workflows"
-    paths = sorted(folder.glob("*.yml"))
+    paths = sorted(folder.glob("*.y*ml"))
+    callers = [
+        path.name
+        for path in paths
+        if "uses: ./.github/workflows/load-cnbv-history.yml" in path.read_text(encoding="utf-8")
+    ]
 
-    assert paths
+    # Another caller could start a production load from its own trigger.
+    assert callers == ["monthly-update.yml"]
     for path in paths:
         workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
         trigger = workflow.get("on", workflow.get(True))
