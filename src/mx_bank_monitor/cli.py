@@ -34,6 +34,14 @@ from mx_bank_monitor.ingestion.banxico_sie import (
     parse_sie_response,
     sie_url,
 )
+from mx_bank_monitor.ingestion.cnbv_capital import (
+    CapitalMonth,
+    CapitalTable,
+    CapitalTableError,
+    parse_capital_bulletin,
+    parse_capital_pdf,
+    reconcile_capital,
+)
 from mx_bank_monitor.ingestion.cnbv_period_window import period_window
 from mx_bank_monitor.ingestion.cnbv_portfolio import CnbvPortfolioAdapter, cnbv_ssl_context
 from mx_bank_monitor.ingestion.discovery import DiscoveryError
@@ -259,6 +267,119 @@ def _print_backfill_period(item: BackfillPeriodReport) -> None:
         f"inserted={item.facts_inserted} accepted={item.facts_accepted} "
         f"pending={item.facts_pending} unchanged={item.facts_unchanged}{extras}"
     )
+
+
+_CAPITAL_CSV_HEADER = (
+    "period",
+    "institution_code",
+    "bank_label",
+    "ccf",
+    "ccb",
+    "icap",
+    "category",
+    "status",
+    "files",
+    "sha256",
+    "locators",
+)
+
+
+def _capital_input_files(directory: Path) -> list[Path]:
+    selected = [
+        path
+        for path in directory.iterdir()
+        if path.is_file()
+        and (
+            (path.name.startswith("ICAP_BM_") and path.name.endswith(".pdf"))
+            or (path.name.startswith("BE_BM_") and path.name.endswith(".xlsx"))
+        )
+    ]
+    return sorted(selected, key=lambda path: path.name)
+
+
+def _write_capital_csv(path: Path, months: tuple[CapitalMonth, ...]) -> None:
+    with path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(_CAPITAL_CSV_HEADER)
+        for month in months:
+            if month.status == "conflict":
+                continue
+            for row in month.rows:
+                writer.writerow(
+                    [
+                        month.period,
+                        row.bank_code,
+                        row.bank_label,
+                        str(row.ccf),
+                        str(row.ccb),
+                        str(row.icap),
+                        row.category or "",
+                        month.status,
+                        ";".join(row.files),
+                        ";".join(row.sha256s),
+                        ";".join(row.locators),
+                    ]
+                )
+
+
+@app.command("read-cnbv-capital")
+def read_cnbv_capital(
+    files: Annotated[
+        Path,
+        typer.Option("--files", help="Folder with ICAP_BM_*.pdf and BE_BM_*.xlsx files."),
+    ],
+    output: Annotated[
+        Path,
+        typer.Option("--output", help="UTF-8 CSV output file."),
+    ],
+    force: Annotated[
+        bool,
+        typer.Option("--force", help="Overwrite an existing CSV output file."),
+    ] = False,
+) -> None:
+    """Read CNBV capital PDFs and bulletins and write verified rows to CSV."""
+    if not files.is_dir():
+        typer.echo(f"capital folder not found: {files}", err=True)
+        raise typer.Exit(code=1)
+    if output.exists() and not force:
+        typer.echo(f"output file exists (use --force to overwrite): {output}", err=True)
+        raise typer.Exit(code=1)
+    tables: list[CapitalTable] = []
+    fatal = False
+    for path in _capital_input_files(files):
+        content = path.read_bytes()
+        try:
+            if path.name.endswith(".pdf"):
+                table = parse_capital_pdf(content, path.name)
+            else:
+                table = parse_capital_bulletin(content, path.name)
+        except CapitalTableError as error:
+            if error.code == "table_not_readable":
+                typer.echo(f"unreadable {path.name}: {error.code} - {error.message}")
+            else:
+                typer.echo(
+                    f"error {path.name}: {error.code} - {error.message}", err=True
+                )
+                fatal = True
+            continue
+        except Exception as error:
+            typer.echo(f"error {path.name}: unexpected - {error}", err=True)
+            fatal = True
+            continue
+        tables.append(table)
+    months = reconcile_capital(tables)
+    for month in months:
+        typer.echo(f"period {month.period} {month.status} banks={len(month.rows)}")
+        for difference in month.differences:
+            typer.echo(f"  difference: {difference}")
+    try:
+        _write_capital_csv(output, months)
+    except OSError as error:
+        typer.echo(f"could not write output CSV: {error}", err=True)
+        raise typer.Exit(code=1) from None
+    conflict = any(month.status == "conflict" for month in months)
+    if fatal or conflict:
+        raise typer.Exit(code=1)
 
 
 @app.command("backfill")

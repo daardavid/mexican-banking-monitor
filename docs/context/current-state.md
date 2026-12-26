@@ -321,6 +321,8 @@ not a changelog and does not make the roadmap executable.
   (`docs/operations/banxico-reader.md`). It was tested with synthetic responses only; nothing is stored or published.
 - `feat/monthly-update` prepares a manual workflow that finds the last 13 closed CNBV months and loads them
   (`docs/operations/monthly-update.md`). It has no schedule: the owner has not activated a monthly update.
+- `feat/bank-capital-reader` reads the monthly ICAP table of the banks from CNBV PDFs and bulletins and checks one
+  against the other (`docs/qa/cnbv-bank-capital.md`). Nothing is stored or published.
 - Production has real facts, calculated metrics, and the public v1 dataset. See "Production data".
 
 ## Architecture status
