@@ -6,11 +6,18 @@ checks support each batch. All use the source file described in `docs/qa/cnbv-ba
 ## Checks
 
 1. **Accounting regime.** The notes of the CNBV monthly bulletin say that the current accounting criteria
-   apply from 1 January 2022. No later change of criteria for these lines is mentioned in the June 2026 notes.
-2. **Composition.** Every total equals the sum of the same published components, with no difference, for
-   the four target banks, both `saldo` codes, and every month of the batch.
+   apply from 1 January 2022. The notes of June 2025, December 2025, and June 2026 name no later change for
+   these lines. Footnote 1 of the sheet `Portadilla II` also defines total loans since January 2022 as stages
+   1, 2, and 3 plus fair value, with the same words in all six bulletins from December 2022 to June 2026.
+2. **Arithmetic integrity.** Every total equals the sum of the same published components, with no difference, for
+   the four target banks, both `saldo` codes, and every month of the batch. This
+   finds a broken or partial series, but it does not prove comparability: the sums also hold in 2021, before
+   the criteria changed.
 3. **Bulletin.** The consolidated values (`saldo` 133) equal the official bulletin on the compared dates. The
-   mappings use the individual bank (`saldo` 130), which the bulletin does not publish.
+   mappings use the individual bank (`saldo` 130). For BBVA México, Banorte, and Banco Azteca both figures are
+   equal in every month since January 2025, so the bulletin checks them too. From 2022 to 2024 this holds for
+   Banorte and Banco Azteca. BBVA México differs slightly in net income and in some months of deposits. The
+   individual figures of Banregio have no external check in any year.
 
 | Total | Components that add up to it |
 | --- | --- |
@@ -20,7 +27,7 @@ checks support each batch. All use the source file described in `docs/qa/cnbv-ba
 
 ## Batches
 
-| Batch | Mapping version | Valid from | Composition | Bulletin dates |
+| Batch | Mapping version | Valid from | Sums that hold | Bulletin dates |
 | --- | --- | --- | --- | --- |
 | Fiscal year 2026 | 1 | 2026-01-01 | 80 of 80 for each total | June 2026 |
 | 2025 to 2026 | 2 | 2025-01-01 | 96 of 96 more for each total | June 2025, December 2025 |
@@ -28,6 +35,9 @@ checks support each batch. All use the source file described in `docs/qa/cnbv-ba
 
 Each batch is a new mapping version with an earlier start. The highest version that covers a day decides
 (ADR 0008), so months that were already mapped keep the same meaning.
+
+After a batch is published, no metric is publishable until `mbm calculate-metrics` runs. Run it before
+`mbm publish-metrics`, as ADR 0015 requires and `Load CNBV history` does.
 
 ## Quality report per year
 
