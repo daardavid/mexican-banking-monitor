@@ -1,0 +1,724 @@
+"""Unit tests for the dashboard public data client and pure helpers."""
+
+from __future__ import annotations
+
+import ast
+import base64
+import csv
+import io
+import json
+from datetime import UTC, date, datetime
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+from pydantic import ValidationError
+
+from mx_bank_monitor.dashboard.data import (
+    PUBLIC_METRIC_COLUMNS,
+    DashboardDataError,
+    InstitutionSummary,
+    MetricInput,
+    PublishedMetric,
+    SeriesPoint,
+    available_months,
+    build_month_csv,
+    display_accepted_by_label,
+    display_comparability_label,
+    display_metric_label,
+    display_scope_label,
+    format_exact_amount,
+    format_metric_value,
+    format_mexico_city_time,
+    format_month_es,
+    format_source_locator,
+    institution_series,
+    institutions_for_metric,
+    latest_month,
+    load_published_metrics,
+    metric_codes,
+    metric_display_decimal,
+    missing_institutions_for_month,
+    require_publishable_key,
+    rows_for_metric,
+    rows_for_month,
+    validate_supabase_url,
+    with_unique_labels,
+)
+
+BASE_URL = "https://project.supabase.test"
+PUBLISHABLE_KEY = "sb_publishable_test_key_marker_12345"
+SECRET_KEY = "sb_secret_NEVER_LEAK_THIS_SECRET"
+SENSITIVE_BODY = "SENSITIVE_BACKEND_BODY_SHOULD_NOT_LEAK"
+SAMPLE_SHA = "a" * 64
+
+
+def _jwt(payload: dict[str, Any]) -> str:
+    header = base64.urlsafe_b64encode(b'{"alg":"HS256","typ":"JWT"}').decode("ascii").rstrip("=")
+    body = (
+        base64.urlsafe_b64encode(json.dumps(payload).encode("utf-8")).decode("ascii").rstrip("=")
+    )
+    return f"{header}.{body}.signature"
+
+
+def _raw_input(
+    *,
+    role: str = "numerator",
+    concept_code: str = "gross_loans",
+    value: str = "2196534521928.73",
+    accepted_by: str = "SYSTEM_POLICY",
+) -> dict[str, Any]:
+    return {
+        "role": role,
+        "concept_code": concept_code,
+        "value": value,
+        "unit_code": "MXN",
+        "comparability": "EXACT",
+        "mapping_version": 1,
+        "reported_fact_id": 101 if role == "numerator" else 102,
+        "accepted_by": accepted_by,
+        "accepted_at": "2026-06-30T15:00:00+00:00",
+        "registration_code": "040001",
+        "source_concept_code": "40100001",
+        "source_code": "cnbv_portfolio",
+        "source_url": "https://portafolioinfdoctos.cnbv.gob.mx/example.zip",
+        "source_sha256": SAMPLE_SHA,
+        "source_first_observed_at": "2026-06-30T14:00:00+00:00",
+        "source_locator": {
+            "member": "sh_datos_40.csv",
+            "line": 12,
+            "row": {"sector": "40", "entidad": "040001"},
+        },
+    }
+
+
+def _raw_row(
+    *,
+    metric_code: str = "loans_to_deposits",
+    institution_code: str = "bank_alpha",
+    institution_label: str = "Banco Alfa",
+    period_end: str = "2026-06-30",
+    observation_id: int = 1,
+    metric_value: str = "0.986299289879092689",
+    comparability: str = "EXACT",
+    display_format: str = "percent",
+    display_decimal_places: int = 2,
+    reporting_scope_code: str = "individual_legal_entity",
+    reporting_scope_label: str = "Individual legal entity",
+) -> dict[str, Any]:
+    return {
+        "metric_code": metric_code,
+        "institution_code": institution_code,
+        "period_end": period_end,
+        "metric_observation_id": observation_id,
+        "metric_definition_version": 1,
+        "metric_label": "Loans to deposits",
+        "methodology_description": "Divide gross loans by traditional deposits.",
+        "institution_label": institution_label,
+        "reporting_scope_code": reporting_scope_code,
+        "reporting_scope_label": reporting_scope_label,
+        "metric_value": metric_value,
+        "output_unit_code": "ratio",
+        "display_format": display_format,
+        "display_decimal_places": display_decimal_places,
+        "comparability": comparability,
+        "inputs": [
+            _raw_input(
+                role="denominator",
+                concept_code="traditional_deposits",
+                value="1000000.00",
+            ),
+            _raw_input(role="numerator", concept_code="gross_loans", value="986299.29"),
+        ],
+        "calculated_at": "2026-06-30T18:00:00+00:00",
+        "published_at": "2026-06-30T18:30:00+00:00",
+    }
+
+
+def _json_array_with_raw_numbers(rows: list[dict[str, Any]]) -> bytes:
+    """Emit metric_value as an unquoted JSON number like PostgREST does for numeric columns."""
+    rendered_items: list[str] = []
+    for row in rows:
+        placeholder = "__EXACT_NUMBER__"
+        raw_num = str(row["metric_value"])
+        copy = {**row, "metric_value": placeholder}
+        encoded = json.dumps(copy).replace(f'"{placeholder}"', raw_num)
+        rendered_items.append(encoded)
+    return ("[" + ",".join(rendered_items) + "]").encode("utf-8")
+
+
+def _model(**kwargs: Any) -> PublishedMetric:
+    return PublishedMetric.model_validate(_raw_row(**kwargs))
+
+
+def test_data_module_never_imports_streamlit() -> None:
+    path = (
+        Path(__file__).resolve().parents[1]
+        / "src"
+        / "mx_bank_monitor"
+        / "dashboard"
+        / "data.py"
+    )
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            assert all(alias.name != "streamlit" for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module is not None:
+            assert not node.module.startswith("streamlit")
+
+
+def test_models_are_frozen_exact_and_reject_floats() -> None:
+    row = _model()
+    assert type(row.metric_value) is Decimal
+    assert row.metric_value == Decimal("0.986299289879092689")
+    assert isinstance(row.inputs[0].source_locator, dict)
+    assert type(row.inputs[0].value) is Decimal
+
+    with pytest.raises(ValidationError):
+        row.metric_code = "other"  # type: ignore[misc]
+
+    with pytest.raises(ValidationError):
+        PublishedMetric.model_validate({**_raw_row(), "metric_value": 0.5})
+
+    with pytest.raises(ValidationError):
+        PublishedMetric.model_validate({**_raw_row(), "metric_value": True})
+
+    with pytest.raises(ValidationError):
+        PublishedMetric.model_validate({**_raw_row(), "metric_value": Decimal("NaN")})
+
+    with pytest.raises(ValidationError):
+        MetricInput.model_validate({**_raw_input(), "value": 123.45})
+
+
+def test_require_publishable_key_rules() -> None:
+    assert require_publishable_key(PUBLISHABLE_KEY) == PUBLISHABLE_KEY
+    anon_jwt = _jwt({"role": "anon", "iss": "supabase"})
+    assert require_publishable_key(anon_jwt) == anon_jwt
+
+    service_jwt = _jwt({"role": "service_role", "iss": "supabase"})
+    auth_jwt = _jwt({"role": "authenticated"})
+    no_role_jwt = _jwt({"iss": "supabase"})
+    invalid_keys = [
+        "",
+        "   ",
+        "sb_publishable_",
+        f"{PUBLISHABLE_KEY}\nX-Evil: 1",
+        SECRET_KEY,
+        service_jwt,
+        auth_jwt,
+        no_role_jwt,
+        "not.a.jwt",
+        "only-two.parts",
+        "random-api-key",
+        "sb_publishable_ñabc",
+        "sb_publishable_abc\u201d",
+        f"{anon_jwt}ñ",
+    ]
+    for bad in invalid_keys:
+        with pytest.raises(DashboardDataError) as raised:
+            require_publishable_key(bad)
+        if bad.strip():
+            assert bad not in str(raised.value)
+            assert bad not in repr(raised.value)
+
+
+def test_validate_supabase_url_rules() -> None:
+    assert validate_supabase_url("https://demo.supabase.co/") == "https://demo.supabase.co"
+    assert validate_supabase_url("http://localhost:54321/") == "http://localhost:54321"
+    assert validate_supabase_url("http://127.0.0.1:54321") == "http://127.0.0.1:54321"
+    assert validate_supabase_url("http://LOCALHOST:8000") == "http://LOCALHOST:8000"
+
+    for bad in [
+        "",
+        "   ",
+        "http://demo.supabase.co",
+        "http://localhost.evil.test",
+        "http://127.0.0.2:54321",
+        "ftp://localhost:54321",
+        "https://user:pass@demo.supabase.co",
+        "https://demo.supabase.co?a=1",
+        "https://demo.supabase.co#frag",
+        "https://demo.supabase.co:notaport",
+        "https://",
+        "https://[::1",
+        "https://[abc]",
+        "https://ñ.example",
+        "https://user:pass@demo\u2100.co",
+    ]:
+        with pytest.raises(DashboardDataError):
+            validate_supabase_url(bad)
+
+
+def test_load_published_metrics_exact_decimals_and_request_contract() -> None:
+    seen_requests: list[httpx.Request] = []
+    rows_payload = [
+        _raw_row(observation_id=1, metric_value="0.986299289879092689"),
+        _raw_row(
+            institution_code="bank_beta",
+            institution_label="Banco Beta",
+            observation_id=2,
+            metric_value="1",
+        ),
+    ]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_requests.append(request)
+        return httpx.Response(
+            200,
+            content=_json_array_with_raw_numbers(rows_payload),
+            headers={"Content-Range": "0-1/2", "Content-Type": "application/json"},
+            request=request,
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        loaded = load_published_metrics(client, f"{BASE_URL}/", PUBLISHABLE_KEY)
+
+    assert len(seen_requests) == 1
+    req = seen_requests[0]
+    assert req.method == "GET"
+    assert req.url.path == "/rest/v1/regulatory_bank_metrics_v1"
+    assert req.url.params["select"] == ",".join(PUBLIC_METRIC_COLUMNS)
+    assert req.url.params["order"] == "metric_code,institution_code,period_end"
+    assert req.url.params["limit"] == "1000"
+    assert req.url.params["offset"] == "0"
+    assert req.headers["apikey"] == PUBLISHABLE_KEY
+    assert req.headers["prefer"] == "count=exact"
+    assert "authorization" not in req.headers
+
+    assert len(loaded) == 2
+    assert type(loaded[0].metric_value) is Decimal
+    assert loaded[0].metric_value == Decimal("0.986299289879092689")
+    assert type(loaded[0].metric_observation_id) is int
+    assert loaded[1].metric_value == Decimal("1")
+    assert loaded[0].inputs[0].source_locator["member"] == "sh_datos_40.csv"
+
+
+def test_load_published_metrics_empty_table() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            content=b"[]",
+            headers={"Content-Range": "*/0"},
+            request=request,
+        )
+
+    anon_jwt = _jwt({"role": "anon"})
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        assert load_published_metrics(client, "http://127.0.0.1:54321", anon_jwt) == ()
+
+
+def test_load_published_metrics_pages_until_total_reached() -> None:
+    all_rows = [
+        _raw_row(
+            institution_code=f"bank_{idx}",
+            institution_label=f"Banco {idx}",
+            observation_id=idx + 1,
+            metric_value=f"0.{idx + 1}23456789012345678",
+        )
+        for idx in range(5)
+    ]
+    offsets: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        offset = int(request.url.params["offset"])
+        limit = int(request.url.params["limit"])
+        offsets.append(str(offset))
+        chunk = all_rows[offset : offset + limit]
+        end = offset + len(chunk) - 1
+        status = 206 if end < len(all_rows) - 1 else 200
+        return httpx.Response(
+            status,
+            content=_json_array_with_raw_numbers(chunk),
+            headers={"Content-Range": f"{offset}-{end}/{len(all_rows)}"},
+            request=request,
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        loaded = load_published_metrics(client, BASE_URL, PUBLISHABLE_KEY, page_size=2)
+
+    # Several pages are read twice, and both reads must agree.
+    assert offsets == ["0", "2", "4", "0", "2", "4"]
+    assert [row.institution_code for row in loaded] == [f"bank_{idx}" for idx in range(5)]
+
+
+def test_load_published_metrics_restarts_when_total_changes_and_recovers() -> None:
+    initial_rows = [
+        _raw_row(institution_code=f"bank_{idx}", observation_id=idx + 1) for idx in range(3)
+    ]
+    updated_rows = [
+        *initial_rows,
+        _raw_row(institution_code="bank_3", observation_id=4),
+    ]
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        offset = int(request.url.params["offset"])
+        limit = int(request.url.params["limit"])
+        dataset = initial_rows if calls == 1 else updated_rows
+        chunk = dataset[offset : offset + limit]
+        end = offset + len(chunk) - 1
+        return httpx.Response(
+            200,
+            content=_json_array_with_raw_numbers(chunk),
+            headers={"Content-Range": f"{offset}-{end}/{len(dataset)}"},
+            request=request,
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        loaded = load_published_metrics(client, BASE_URL, PUBLISHABLE_KEY, page_size=2)
+
+    # Call 1: 0-1/3, Call 2: 2-3/4 (changed -> restart), Call 3: 0-1/4, Call 4: 2-3/4.
+    # The last read is repeated to confirm it.
+    assert calls == 6
+    assert len(loaded) == 4
+
+
+def _paged(dataset: list[dict[str, Any]], request: httpx.Request) -> httpx.Response:
+    offset = int(request.url.params["offset"])
+    chunk = dataset[offset : offset + int(request.url.params["limit"])]
+    if not chunk:
+        return httpx.Response(
+            416, content=b"{}", headers={"Content-Range": f"*/{len(dataset)}"}, request=request
+        )
+    return httpx.Response(
+        206,
+        content=_json_array_with_raw_numbers(chunk),
+        headers={"Content-Range": f"{offset}-{offset + len(chunk) - 1}/{len(dataset)}"},
+        request=request,
+    )
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        pytest.param([0, 1, 2, 3, 4], [1, 2, 3, 4, 9], id="same-total"),
+        pytest.param([0, 1, 2, 3], [0, 1], id="shrinks-below-offset"),
+    ],
+)
+def test_load_published_metrics_never_mixes_two_states(before: list[int], after: list[int]) -> None:
+    def rows(numbers: list[int]) -> list[dict[str, Any]]:
+        return [_raw_row(institution_code=f"bank_{n}", observation_id=n + 1) for n in numbers]
+
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return _paged(rows(before if calls == 1 else after), request)
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        loaded = load_published_metrics(client, BASE_URL, PUBLISHABLE_KEY, page_size=2)
+
+    assert [row.institution_code for row in loaded] == [f"bank_{n}" for n in after]
+
+
+def test_labels_shared_by_two_banks_get_their_code() -> None:
+    rows = (
+        _model(institution_code="x1", institution_label="Banco X"),
+        _model(institution_code="x2", institution_label="Banco X"),
+        _model(institution_code="y", institution_label="Banco Y"),
+    )
+    labels = [row.institution_label for row in with_unique_labels(rows)]
+    assert labels == ["Banco X (x1)", "Banco X (x2)", "Banco Y"]
+
+
+def test_long_values_round_once_and_do_not_fail() -> None:
+    row = _model(metric_value="12345678901234567890.123456789012345678", display_decimal_places=12)
+    assert format_metric_value(row) == "1,234,567,890,123,456,789,012.345678901235%"
+
+
+def test_csv_label_cannot_run_as_a_formula() -> None:
+    text = build_month_csv((_model(institution_label="=1+1"),))
+    assert next(csv.DictReader(io.StringIO(text)))["institution_label"] == "'=1+1"
+
+
+def test_load_published_metrics_fails_after_three_changed_total_attempts() -> None:
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        offset = int(request.url.params["offset"])
+        total = 4 + calls
+        chunk = [
+            _raw_row(institution_code=f"bank_{offset}", observation_id=offset + 1),
+            _raw_row(institution_code=f"bank_{offset + 1}", observation_id=offset + 2),
+        ]
+        return httpx.Response(
+            200,
+            content=_json_array_with_raw_numbers(chunk),
+            headers={"Content-Range": f"{offset}-{offset + 1}/{total}"},
+            request=request,
+        )
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(handler)) as client,
+        pytest.raises(DashboardDataError) as raised,
+    ):
+        load_published_metrics(client, BASE_URL, PUBLISHABLE_KEY, page_size=2)
+
+    assert calls == 6
+    assert PUBLISHABLE_KEY not in str(raised.value)
+
+
+def _raise_connect_error(request: httpx.Request) -> httpx.Response:
+    raise httpx.ConnectError(f"{PUBLISHABLE_KEY} {SENSITIVE_BODY}", request=request)
+
+
+def _raise_timeout(request: httpx.Request) -> httpx.Response:
+    raise httpx.ReadTimeout(f"{PUBLISHABLE_KEY} {SENSITIVE_BODY}", request=request)
+
+
+@pytest.mark.parametrize(
+    ("case", "response_factory"),
+    [
+        ("network_error", _raise_connect_error),
+        ("timeout", _raise_timeout),
+        (
+            "redirect",
+            lambda req: httpx.Response(
+                302,
+                headers={"Location": "https://evil.example/steal"},
+                content=SENSITIVE_BODY.encode(),
+                request=req,
+            ),
+        ),
+        (
+            "http_500",
+            lambda req: httpx.Response(500, content=SENSITIVE_BODY.encode(), request=req),
+        ),
+        (
+            "http_401",
+            lambda req: httpx.Response(401, content=SENSITIVE_BODY.encode(), request=req),
+        ),
+        (
+            "missing_content_range",
+            lambda req: httpx.Response(200, content=b"[]", request=req),
+        ),
+        (
+            "unbounded_content_range",
+            lambda req: httpx.Response(
+                200, content=b"[]", headers={"Content-Range": "*/*"}, request=req
+            ),
+        ),
+        (
+            "inverted_content_range",
+            lambda req: httpx.Response(
+                200, content=b"[]", headers={"Content-Range": "2-1/5"}, request=req
+            ),
+        ),
+        (
+            "star_nonzero_content_range",
+            lambda req: httpx.Response(
+                200, content=b"[]", headers={"Content-Range": "*/3"}, request=req
+            ),
+        ),
+        (
+            "row_count_mismatch",
+            lambda req: httpx.Response(
+                200,
+                content=_json_array_with_raw_numbers([_raw_row()]),
+                headers={"Content-Range": "0-1/2"},
+                request=req,
+            ),
+        ),
+        (
+            "invalid_json",
+            lambda req: httpx.Response(
+                200,
+                content=f"not-json {SENSITIVE_BODY}".encode(),
+                headers={"Content-Range": "*/0"},
+                request=req,
+            ),
+        ),
+        (
+            "nan_json",
+            lambda req: httpx.Response(
+                200,
+                content=_json_array_with_raw_numbers([_raw_row(metric_value="NaN")]),
+                headers={"Content-Range": "0-0/1"},
+                request=req,
+            ),
+        ),
+        (
+            "non_array_json",
+            lambda req: httpx.Response(
+                200,
+                content=json.dumps({"secret": SENSITIVE_BODY}).encode(),
+                headers={"Content-Range": "0-0/1"},
+                request=req,
+            ),
+        ),
+        (
+            "validation_error",
+            lambda req: httpx.Response(
+                200,
+                content=json.dumps(
+                    [{**_raw_row(), "comparability": SENSITIVE_BODY}]
+                ).encode(),
+                headers={"Content-Range": "0-0/1"},
+                request=req,
+            ),
+        ),
+    ],
+)
+def test_load_published_metrics_failures_are_safe(
+    case: str,
+    response_factory: Any,
+) -> None:
+    request_count = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal request_count
+        request_count += 1
+        return response_factory(request)  # type: ignore[no-any-return]
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(handler)) as client,
+        pytest.raises(DashboardDataError) as raised,
+    ):
+        load_published_metrics(client, BASE_URL, PUBLISHABLE_KEY)
+
+    message = f"{raised.value!s} {raised.value!r}"
+    assert PUBLISHABLE_KEY not in message, case
+    assert SENSITIVE_BODY not in message, case
+    if case == "redirect":
+        assert request_count == 1
+
+
+def test_load_published_metrics_rejects_bad_page_size() -> None:
+    def handler(_request: httpx.Request) -> httpx.Response:
+        raise AssertionError("should not contact backend")
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(handler)) as client,
+        pytest.raises(DashboardDataError),
+    ):
+        load_published_metrics(client, BASE_URL, PUBLISHABLE_KEY, page_size=0)
+
+
+def test_pure_query_helpers() -> None:
+    rows = (
+        _model(
+            institution_code="bank_a",
+            institution_label="Banco Alfa",
+            period_end="2026-04-30",
+            observation_id=1,
+            metric_value="0.80",
+        ),
+        _model(
+            institution_code="bank_a",
+            institution_label="Banco Alfa",
+            period_end="2026-06-30",
+            observation_id=2,
+            metric_value="0.95",
+        ),
+        _model(
+            institution_code="bank_b",
+            institution_label="Banco Beta",
+            period_end="2026-05-31",
+            observation_id=3,
+            metric_value="0.70",
+        ),
+        _model(
+            institution_code="bank_c",
+            institution_label="Banco Gamma",
+            period_end="2026-06-30",
+            observation_id=4,
+            metric_value="0.99",
+        ),
+        _model(
+            metric_code="other_metric",
+            institution_code="bank_other",
+            institution_label="Banco Otro",
+            period_end="2026-07-31",
+            observation_id=5,
+            metric_value="0.50",
+        ),
+    )
+
+    assert metric_codes(rows) == ("loans_to_deposits", "other_metric")
+    ltd_rows = rows_for_metric(rows, "loans_to_deposits")
+    assert latest_month(ltd_rows) == date(2026, 6, 30)
+    assert latest_month(()) is None
+    assert available_months(ltd_rows) == (
+        date(2026, 6, 30),
+        date(2026, 5, 31),
+        date(2026, 4, 30),
+    )
+    assert [row.institution_code for row in rows_for_month(ltd_rows, date(2026, 6, 30))] == [
+        "bank_c",
+        "bank_a",
+    ]
+    assert institutions_for_metric(ltd_rows) == (
+        InstitutionSummary("bank_a", "Banco Alfa"),
+        InstitutionSummary("bank_b", "Banco Beta"),
+        InstitutionSummary("bank_c", "Banco Gamma"),
+    )
+    assert missing_institutions_for_month(ltd_rows, date(2026, 6, 30)) == (
+        InstitutionSummary("bank_b", "Banco Beta"),
+    )
+
+    series_a = institution_series(ltd_rows, "bank_a")
+    assert [(p.period_end, p.value) for p in series_a] == [
+        (date(2026, 4, 30), Decimal("0.80")),
+        (date(2026, 5, 31), None),
+        (date(2026, 6, 30), Decimal("0.95")),
+    ]
+    assert series_a[1] == SeriesPoint(date(2026, 5, 31), None, None)
+
+    series_b = institution_series(ltd_rows, "bank_b")
+    assert [(p.period_end, p.value) for p in series_b] == [
+        (date(2026, 5, 31), Decimal("0.70")),
+        (date(2026, 6, 30), None),
+    ]
+
+    series_c = institution_series(ltd_rows, "bank_c")
+    assert [(p.period_end, p.value) for p in series_c] == [
+        (date(2026, 6, 30), Decimal("0.99")),
+    ]
+    assert institution_series(ltd_rows, "unknown") == ()
+    assert institution_series((), "bank_a") == ()
+
+
+def test_formatting_and_csv_helpers() -> None:
+    assert format_month_es(date(2026, 6, 30)) == "junio 2026"
+    assert format_month_es(date(2025, 12, 31)) == "diciembre 2025"
+
+    assert display_metric_label("loans_to_deposits", "Fallback") == "Créditos / depósitos"
+    assert display_metric_label("unknown_code", "Fallback") == "Fallback"
+    assert display_scope_label("individual_legal_entity", "Fallback") == "Banco individual"
+    assert display_scope_label("other_scope", "Otro alcance") == "Otro alcance"
+    assert display_comparability_label("EXACT") == "Exacta"
+    assert display_comparability_label("HARMONIZED") == "Armonizada"
+    assert display_comparability_label("PROXY") == "Aproximada"
+    assert display_accepted_by_label("HUMAN") == "Persona"
+    assert display_accepted_by_label("SYSTEM_POLICY") == "Regla automática"
+
+    assert metric_display_decimal(Decimal("0.12345"), "percent", 2) == Decimal("12.34")
+    assert metric_display_decimal(Decimal("0.12355"), "percent", 2) == Decimal("12.36")
+    assert format_metric_value(_model(metric_value="0.986299289879092689")) == "98.63%"
+    assert (
+        format_metric_value(
+            _model(metric_value="12.345", display_format="number", display_decimal_places=1)
+        )
+        == "12.3"
+    )
+    assert format_exact_amount(Decimal("2196534521928.73"), "MXN") == "2,196,534,521,928.73 MXN"
+
+    utc_dt = datetime(2026, 6, 30, 18, 30, 0, tzinfo=UTC)
+    assert format_mexico_city_time(utc_dt) == "2026-06-30 12:30:00 (Ciudad de México)"
+
+    locator_text = format_source_locator({"member": "sh.csv", "row": {"b": "2", "a": "1"}})
+    assert locator_text == "member: sh.csv; row: {a=1, b=2}"
+
+    exact_row = _model(metric_value="0.986299289879092689")
+    csv_text = build_month_csv((exact_row,))
+    parsed = list(csv.DictReader(io.StringIO(csv_text)))
+    assert len(parsed) == 1
+    assert parsed[0]["metric_value"] == "0.986299289879092689"
+    assert parsed[0]["display_value"] == "98.63%"
