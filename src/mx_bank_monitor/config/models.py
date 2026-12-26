@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 from datetime import date
+from decimal import Decimal, InvalidOperation
 from enum import StrEnum
 from hashlib import sha256
 from types import MappingProxyType
@@ -10,6 +11,7 @@ from typing import Annotated, Literal, Self
 
 from pydantic import (
     BaseModel,
+    BeforeValidator,
     ConfigDict,
     Field,
     HttpUrl,
@@ -124,6 +126,26 @@ class AlertKind(StrEnum):
     PERCENTILE_EXTREME = "percentile_extreme"
     LARGEST_CHANGE = "largest_change"
     MISSING_VALUE = "missing_value"
+
+
+def _parse_positive_exact_decimal(value: object) -> Decimal:
+    if isinstance(value, Decimal):  # A loaded document that is validated again.
+        amount = value
+    else:
+        if not isinstance(value, str) or not value or value.strip() != value:
+            raise ValueError("minimum_amount must be an exact decimal text")
+        try:
+            amount = Decimal(value)
+        except InvalidOperation:
+            raise ValueError("minimum_amount must be an exact decimal text") from None
+    if not amount.is_finite():
+        raise ValueError("minimum_amount must be finite")
+    if amount <= 0:
+        raise ValueError("minimum_amount must be positive")
+    return amount
+
+
+PositiveExactDecimal = Annotated[Decimal, BeforeValidator(_parse_positive_exact_decimal)]
 
 
 class ContractModel(BaseModel):
@@ -677,6 +699,38 @@ class DriverDefinition(ContractModel):
         return self
 
 
+class MinimumAmountMetricSpec(ContractModel):
+    metric_code: Identifier
+    base_roles: tuple[Identifier, ...]
+
+    @model_validator(mode="after")
+    def validate_base_roles(self) -> Self:
+        if not self.base_roles:
+            raise ValueError("base_roles must not be empty")
+        _require_unique(self.base_roles, "base role")
+        return self
+
+
+class MinimumAmountDefinition(ContractModel):
+    code: Identifier
+    definition_version: PositiveVersion
+    label: NonEmptyText
+    lifecycle: DefinitionLifecycle
+    minimum_amount: PositiveExactDecimal
+    unit_code: MeasurementUnitCode
+    methodology_description: NonEmptyText
+    metrics: tuple[MinimumAmountMetricSpec, ...]
+
+    @model_validator(mode="after")
+    def validate_contract(self) -> Self:
+        if not self.metrics:
+            raise ValueError("metrics must not be empty")
+        _require_unique(
+            tuple(item.metric_code for item in self.metrics), "minimum amount metric code"
+        )
+        return self
+
+
 class _AlertDefinitionBase(ContractModel):
     code: Identifier
     definition_version: PositiveVersion
@@ -757,6 +811,7 @@ class AnalyticsDocument(VersionedDocument):
     rankings: tuple[RankingDefinition, ...]
     drivers: tuple[DriverDefinition, ...]
     alerts: tuple[AlertDefinition, ...]
+    minimum_amounts: tuple[MinimumAmountDefinition, ...]
 
     @model_validator(mode="after")
     def unique_analytics_definitions(self) -> Self:
@@ -764,6 +819,9 @@ class AnalyticsDocument(VersionedDocument):
         _require_unique(tuple(item.code for item in self.rankings), "ranking code")
         _require_unique(tuple(item.code for item in self.drivers), "driver code")
         _require_unique(tuple(item.code for item in self.alerts), "alert code")
+        _require_unique(
+            tuple(item.code for item in self.minimum_amounts), "minimum amount code"
+        )
 
         percentiles_by_key = {
             (item.code, item.definition_version): item for item in self.percentiles
@@ -808,12 +866,25 @@ class AnalyticsDocument(VersionedDocument):
             ),
             "metric with an active driver",
         )
+        _require_unique(
+            tuple(
+                spec.metric_code
+                for item in self.minimum_amounts
+                if item.lifecycle is DefinitionLifecycle.ACTIVE
+                for spec in item.metrics
+            ),
+            "metric with an active minimum amount",
+        )
         return self
 
 
 def analytics_definition_hash(
     definition: (
-        PercentileDefinition | RankingDefinition | DriverDefinition | AlertDefinition
+        PercentileDefinition
+        | RankingDefinition
+        | DriverDefinition
+        | AlertDefinition
+        | MinimumAmountDefinition
     ),
 ) -> str:
     """Return the canonical SHA-256 digest of a versioned analytics definition."""
@@ -1060,4 +1131,21 @@ class ConfigBundle(ContractModel):
                     metric_codes,
                     f"alert {alert.code}",
                 )
+        for minimum_amount in self.analytics.minimum_amounts:
+            for minimum_spec in minimum_amount.metrics:
+                require_reference(
+                    "metric",
+                    minimum_spec.metric_code,
+                    metric_codes,
+                    f"minimum amount {minimum_amount.code}",
+                )
+                metric = latest_metric_by_code[minimum_spec.metric_code]
+                known_roles = {item.role for item in metric.inputs}
+                for role_name in minimum_spec.base_roles:
+                    if role_name not in known_roles:
+                        raise ValueError(
+                            f"minimum amount {minimum_amount.code} metric "
+                            f"{minimum_spec.metric_code} references unknown input role "
+                            f"{role_name}"
+                        )
         return self
