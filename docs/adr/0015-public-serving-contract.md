@@ -36,6 +36,9 @@ cannot reach any internal schema. `public.bank_metrics` stays untouched.
 `serving.publishable_bank_metrics_v1` adds the public columns. It also requires that the latest
 definitions of the institution and of the scope are active.
 
+ADR 0018 adds second versions of both views. Publication and withdrawal use them. They accept inputs
+of another institution or month, and each input also shows its `institution_code` and `period_end`.
+
 ### Publication
 
 `mbm publish-metrics` makes the table equal to that view in one transaction. Readers see the previous

@@ -794,3 +794,14 @@ def test_market_share_coverage_sentence_uses_exact_decimals_and_checks_missing_b
     assert "aproximado" in proxy_text
     assert "%" not in proxy_text
     assert market_share_coverage_sentence("loans_to_deposits", rows, ()) is None
+
+    # A covered bank that never had this metric is missing too, not silently left out.
+    other = _model(
+        metric_code="loans_to_deposits",
+        institution_code="bank_c",
+        institution_label="Banco Gamma",
+        observation_id=3,
+    )
+    assert missing_institutions_for_month(
+        (*rows, other), rows[0].period_end, metric_code="loans_market_share"
+    ) == (InstitutionSummary("bank_c", "Banco Gamma"),)

@@ -41,7 +41,7 @@ remain unchanged.
 - **System total identity**: registered as `banca_multiple_total` with `registration_type:
   cnbv_aggregate_code` and `registration_code: "5"`. Published aggregates are never subjects of
   bank metrics; only institutions with a `cnbv_institution_code` registration are calculated as
-  metric subjects.
+  metric subjects. The engine enforces this rule; the database does not check it.
 - **Candidate months**: a month enters calculation only when at least one offset-0 input of a
   subject bank exists, or when an existing observation or open warning already expects it. A total
   fact alone or an offset fact alone creates no new gap issues.
@@ -68,6 +68,11 @@ remain unchanged.
   month; a month missing the total is quarantined.
 - Prior-period addressing (`period_offset_months`) is structurally enforced and ready for
   year-over-year growth metrics without another schema migration.
+
+- Definitions must be published before the backfill runs. Otherwise the fifth entity is not
+  registered, and every month is quarantined until someone resolves its issues.
+- The public lineage has two new keys, and an older dashboard rejects unknown keys. Update the
+  dashboard before `mbm publish-metrics` runs with this version.
 
 ## Rejected alternatives
 

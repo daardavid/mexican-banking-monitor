@@ -314,7 +314,7 @@ def _render_lineage_expander(
                 "Aceptado el": [
                     format_mexico_city_time(item.accepted_at) for item in selected_row.inputs
                 ],
-                "Registro del banco": [
+                "Registro en la fuente": [
                     item.registration_code for item in selected_row.inputs
                 ],
                 "Concepto en la fuente": [
@@ -452,7 +452,9 @@ def main() -> None:
     st.subheader(metric_name)
 
     month_rows = rows_for_month(metric_rows, selected_month)
-    missing_banks = missing_institutions_for_month(metric_rows, selected_month)
+    missing_banks = missing_institutions_for_month(
+        metrics, selected_month, metric_code=selected_code
+    )
     total_banks = len(month_rows) + len(missing_banks)
 
     _render_summary_tiles(month_rows, total_banks, selected_month)

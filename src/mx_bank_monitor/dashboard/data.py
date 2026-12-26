@@ -542,10 +542,11 @@ def missing_institutions_for_month(
     *,
     metric_code: str | None = None,
 ) -> tuple[InstitutionSummary, ...]:
+    """Return covered banks without the metric. A bank with any published metric is covered."""
     scoped = _filter_metric(rows, metric_code)
     present = {row.institution_code for row in scoped if row.period_end == period_end}
     return tuple(
-        bank for bank in institutions_for_metric(scoped) if bank.institution_code not in present
+        bank for bank in institutions_for_metric(rows) if bank.institution_code not in present
     )
 
 

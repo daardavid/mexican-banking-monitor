@@ -167,7 +167,8 @@ latest_scope as (
     from registry.reporting_scope_versions as definition
     order by definition.reporting_scope_id, definition.definition_version desc
 ),
-lineage as (
+-- Materialized: without statistics, the planner can repeat an inlined aggregate for every row.
+lineage as materialized (
     select
         input.metric_observation_id,
         jsonb_agg(
