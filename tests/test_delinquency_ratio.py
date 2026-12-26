@@ -127,19 +127,20 @@ def test_expected_combinations_for_040124_in_202207_and_202208() -> None:
         combo for combo in expected_combinations("202207") if combo[0] == "040124"
     ]
     assert citi_202207 == [
-        ("040124", "40100013", "130"),
-        ("040124", "40100013", "133"),
+        ("040124", concept, saldo)
+        for concept in ("40100001", "40100002", "40100013")
+        for saldo in ("130", "133")
     ]
 
     citi_202208 = [
         combo for combo in expected_combinations("202208") if combo[0] == "040124"
     ]
-    assert len(WINDOW_CONCEPTS) == 5
+    assert len(WINDOW_CONCEPTS) == 7
     assert citi_202208 == sorted(
         ("040124", concept, saldo)
         for concept, saldo in product(WINDOW_CONCEPTS, REQUIRED_SALDO_CODES)
     )
-    assert len(citi_202208) == 10
+    assert len(citi_202208) == 14
 
 
 @pytest.mark.usefixtures("first_reviewed_banks")

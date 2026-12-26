@@ -135,6 +135,8 @@ _METRIC_LABELS_ES: Mapping[str, str] = {
     "loans_yoy_growth": "Crecimiento anual de cartera",
     "deposits_yoy_growth": "Crecimiento anual de captación",
     "delinquency_ratio": "Índice de morosidad (IMOR)",
+    "return_on_assets": "Rentabilidad sobre activos (ROA)",
+    "return_on_equity": "Rentabilidad sobre capital (ROE)",
 }
 MARKET_SHARE_METRICS: frozenset[str] = frozenset(
     {
@@ -174,6 +176,8 @@ _ALERT_METRIC_PHRASES_ES: Mapping[str, str] = {
     "loans_yoy_growth": "el crecimiento anual de cartera",
     "deposits_yoy_growth": "el crecimiento anual de captación",
     "delinquency_ratio": "el índice de morosidad",
+    "return_on_assets": "la rentabilidad sobre activos",
+    "return_on_equity": "la rentabilidad sobre capital",
 }
 _ALERT_LABELS_ES: Mapping[str, str] = {
     "historical_extreme": "Extremo histórico",
@@ -201,6 +205,9 @@ _CONCEPT_LABELS_ES: Mapping[str, str] = {
     "traditional_deposits": "Captación tradicional",
     "loans_stages_1_2": "Cartera en etapas 1 y 2",
     "loans_stage_3": "Cartera en etapa 3",
+    "net_income_ytd": "Resultado neto acumulado del año",
+    "total_assets": "Activo total",
+    "shareholders_equity": "Capital contable",
 }
 _COMPARABILITY_LABELS_ES: Mapping[str, str] = {
     "EXACT": "Exacta",

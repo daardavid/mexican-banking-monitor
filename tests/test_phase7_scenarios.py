@@ -1156,16 +1156,16 @@ def test_full_flow_idempotency_keeps_all_counts_stable_except_runs(
         "registry.regulatory_registrations": 5,
         "registry.institution_aliases": 5,
         "registry.institution_cohorts": 0,
-        "registry.regulatory_concepts": 5,
-        "registry.regulatory_concept_scopes": 10,
-        "semantic.canonical_concepts": 5,
-        "semantic.canonical_concept_versions": 5,
-        "semantic.canonical_concept_version_scopes": 5,
-        "semantic.concept_mappings": 5,
-        "semantic.concept_mapping_versions": 5,
-        "metrics.metric_definitions": 6,
-        "metrics.metric_definition_versions": 6,
-        "metrics.metric_definition_version_inputs": 12,
+        "registry.regulatory_concepts": 7,
+        "registry.regulatory_concept_scopes": 14,
+        "semantic.canonical_concepts": 7,
+        "semantic.canonical_concept_versions": 7,
+        "semantic.canonical_concept_version_scopes": 7,
+        "semantic.concept_mappings": 7,
+        "semantic.concept_mapping_versions": 7,
+        "metrics.metric_definitions": 8,
+        "metrics.metric_definition_versions": 8,
+        "metrics.metric_definition_version_inputs": 62,
         "reported.reported_facts": 72,
         "audit.review_decisions": 72,
         "audit.quality_issues": 0,
@@ -1191,7 +1191,7 @@ def test_full_flow_idempotency_keeps_all_counts_stable_except_runs(
             calc = calculate_metric(connection, metric, git_sha=GIT_SHA, purpose="test")
 
             if pass_number == 1:
-                assert pub == PublishReport(inserted=31, reused=0)
+                assert pub == PublishReport(inserted=39, reused=0)
                 assert (
                     ing.status,
                     ing.facts_inserted,
@@ -1206,7 +1206,7 @@ def test_full_flow_idempotency_keeps_all_counts_stable_except_runs(
                     (),
                 )
             else:
-                assert pub == PublishReport(inserted=0, reused=31)
+                assert pub == PublishReport(inserted=0, reused=39)
                 assert (
                     ing.status,
                     ing.facts_inserted,

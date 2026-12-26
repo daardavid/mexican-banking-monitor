@@ -31,6 +31,8 @@ MAPPING_VERSION = {
     "net_income_ytd": 3,
     "loans_stages_1_2": 1,
     "loans_stage_3": 1,
+    "total_assets": 1,
+    "shareholders_equity": 1,
 }
 FIRST_MAPPED_DAY = {
     "gross_loans": date(2022, 1, 1),
@@ -39,6 +41,9 @@ FIRST_MAPPED_DAY = {
     "net_income_ytd": date(2023, 1, 1),
     "loans_stages_1_2": date(2022, 1, 1),
     "loans_stage_3": date(2022, 1, 1),
+    # Only profitability uses them, and it needs net income.
+    "total_assets": date(2023, 1, 1),
+    "shareholders_equity": date(2023, 1, 1),
 }
 MONTHS = ("202201", "202312", "202412", "202501", "202601")
 
