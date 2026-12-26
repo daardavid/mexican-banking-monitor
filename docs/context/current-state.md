@@ -31,7 +31,8 @@ not a changelog and does not make the roadmap executable.
   `feat/dashboard-first-regulatory-slice` is MERGED / COMPLETE. PR28
   `feat/cnbv-backfill-runner` is MERGED / NOT RUN IN PRODUCTION. PR29
   `feat/cnbv-backfill-pilot-13-months` is MERGED / RUN LOCALLY ONLY. PR30
-  `feat/cnbv-historical-mappings-2025-2026` is IMPLEMENTED / NOT PUBLISHED.
+  `feat/cnbv-historical-mappings-2025-2026` is MERGED / NOT PUBLISHED. PR31
+  `feat/cnbv-historical-mappings-2022-2024` is IMPLEMENTED / NOT PUBLISHED.
 
 ## Implemented now
 
@@ -266,7 +267,9 @@ not a changelog and does not make the roadmap executable.
   `Load CNBV history`. The local pilot was clean and agrees with the CNBV bulletin; the evidence is in
   `docs/qa/cnbv-backfill-pilot.md`.
 - PR30 `feat/cnbv-historical-mappings-2025-2026` starts the three mappings on 1 January 2025. The evidence
-  for each batch is in `docs/qa/cnbv-historical-mappings.md`.
+  for each batch is in `docs/qa/cnbv-historical-mappings.md`. PR31
+  `feat/cnbv-historical-mappings-2022-2024` moves the start of loans and deposits to 1 January 2022, and of
+  net income to 1 January 2023, because banks could use two interest methods in 2022.
 - The repository still has no real production facts, production metric calculation, or public v1
   dataset.
 
@@ -288,7 +291,7 @@ PR23 MERGED / NOT RUN IN PRODUCTION; PR23 NO DATABASE MIGRATION;
 PR24 MERGED / DEPLOYED; PR25 MERGED / NO DATABASE MIGRATION;
 PR26 MERGED / DEPLOYED; PR27 MERGED / NO DATABASE MIGRATION;
 PR28 MERGED / NO DATABASE MIGRATION; PR29 MERGED / NO DATABASE MIGRATION;
-PR30 IMPLEMENTED / NO DATABASE MIGRATION`
+PR30 MERGED / NO DATABASE MIGRATION; PR31 IMPLEMENTED / NO DATABASE MIGRATION`
 
 Architecture ADRs 0003–0007 are accepted and frozen on `main`. They establish separate institution
 and registration identity, temporal/review and supersession semantics, controlled reporting scope,
@@ -586,7 +589,8 @@ parsing contract. This summary does not replace it.
 - `PR29 feat/cnbv-backfill-pilot-13-months` — MERGED / COMPLETE. NO DATABASE MIGRATION. GitHub PR #45 merged
   it at `592266409b1c30f2a0668cfb74b692afbe4272e1`. The production pilot
   has not run.
-- `PR30 feat/cnbv-historical-mappings-2025-2026` — IMPLEMENTED. NO DATABASE MIGRATION.
+- `PR30 feat/cnbv-historical-mappings-2025-2026` — MERGED / COMPLETE. NO DATABASE MIGRATION.
+- `PR31 feat/cnbv-historical-mappings-2022-2024` — IMPLEMENTED. NO DATABASE MIGRATION.
 - Regulatory Data Core v1 schema work — STARTED / PR10 AND PR11 DEPLOYED / VERIFIED; PR12 MERGED /
   COMPLETE with production Storage PROVISIONED / VERIFIED; PR13 MERGED / COMPLETE with production
   deployment COMPLETE / VERIFIED; PR14 MERGED / COMPLETE with production deployment COMPLETE /

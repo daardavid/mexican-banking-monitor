@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -14,17 +15,28 @@ from test_metric_engine import _calculate
 from test_regulatory_slice import GIT_SHA, _build_outcome, _bundle_and_source, _rows
 
 from mx_bank_monitor.ingestion.artifacts import LocalArtifactStore
+from mx_bank_monitor.ingestion.cnbv_period_window import MIN_BACKFILL_PERIOD
 from mx_bank_monitor.persistence.backfill import run_backfill
 
-FIRST_MAPPED_DAY = date(2025, 1, 1)
-MONTHS = ("202412", "202501", "202512", "202601")
+MAPPING_VERSION = 3
+FIRST_MAPPED_DAY = {
+    "gross_loans": date(2022, 1, 1),
+    "traditional_deposits": date(2022, 1, 1),
+    # In 2022 banks could still choose between two interest methods.
+    "net_income_ytd": date(2023, 1, 1),
+}
+MONTHS = ("202201", "202312", "202412", "202501", "202601")
 
 
-def _first_reviewed_year_only(documents: dict[str, Any]) -> None:
-    """Rebuild the mappings as first published, before any historical batch."""
-    for item in documents["mappings"]["mappings"]:
-        item["definition_version"] = 1
-        item["valid_from"] = date(2026, 1, 1)
+def _earlier_batch(version: int, first_day: date) -> Callable[[dict[str, Any]], None]:
+    """Rebuild the mappings as an earlier batch published them."""
+
+    def edit(documents: dict[str, Any]) -> None:
+        for item in documents["mappings"]["mappings"]:
+            item["definition_version"] = version
+            item["valid_from"] = first_day
+
+    return edit
 
 
 def _current_metrics(database_url: str) -> dict[str, dict[UUID, Decimal]]:
@@ -39,27 +51,29 @@ def _current_metrics(database_url: str) -> dict[str, dict[UUID, Decimal]]:
     return months
 
 
-def test_every_mapping_is_exact_open_and_starts_on_the_same_reviewed_day() -> None:
+def test_every_mapping_is_exact_open_and_starts_on_its_reviewed_day() -> None:
     bundle, _ = _bundle_and_source()
     mappings = bundle.mappings.mappings
 
-    assert {item.canonical_concept_code for item in mappings} == {
-        "gross_loans",
-        "traditional_deposits",
-        "net_income_ytd",
-    }
+    assert {
+        item.canonical_concept_code: item.valid_from for item in mappings
+    } == FIRST_MAPPED_DAY
     for item in mappings:
-        assert item.valid_from == FIRST_MAPPED_DAY
+        assert item.definition_version == MAPPING_VERSION
         assert item.valid_to is None
         assert item.comparability.value == "EXACT"
         assert item.lifecycle.value == "active"
         assert item.reporting_scope_code == "individual_legal_entity"
 
 
+def test_no_mapping_starts_before_the_first_month_that_may_be_loaded() -> None:
+    assert min(FIRST_MAPPED_DAY.values()).strftime("%Y%m") == MIN_BACKFILL_PERIOD
+
+
 def test_historical_batch_adds_the_new_months_and_keeps_the_earlier_ones(
     migrated_database_url: str, tmp_path: Path
 ) -> None:
-    _publish_definitions(migrated_database_url, _first_reviewed_year_only)
+    _publish_definitions(migrated_database_url, _earlier_batch(1, date(2026, 1, 1)))
     bundle, source = _bundle_and_source()
     with psycopg.connect(migrated_database_url) as connection:
         run_backfill(
@@ -75,10 +89,17 @@ def test_historical_batch_adds_the_new_months_and_keeps_the_earlier_ones(
     before = _current_metrics(migrated_database_url)
     assert list(before) == ["202601"]
 
+    _publish_definitions(migrated_database_url, _earlier_batch(2, date(2025, 1, 1)))
     _publish_definitions(migrated_database_url)
     _calculate(migrated_database_url, metric)
     after = _current_metrics(migrated_database_url)
     assert after["202601"] == before["202601"]
-    assert list(after) == [
-        month for month in MONTHS if month >= FIRST_MAPPED_DAY.strftime("%Y%m")
-    ]
+    assert list(after) == list(MONTHS)
+    assert all(len(banks) == 4 for banks in after.values())
+
+    income_months = _rows(
+        migrated_database_url,
+        "select distinct to_char(period_end, 'YYYYMM') from semantic.canonical_observations_v2 "
+        "where concept_code = 'net_income_ytd' order by 1",
+    )
+    assert [row[0] for row in income_months] == [month for month in MONTHS if month >= "202301"]
