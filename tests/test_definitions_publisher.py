@@ -18,6 +18,7 @@ from mx_bank_monitor.persistence.definitions import (
     PublishReport,
     canonical_json,
     definition_hash,
+    metric_definition_hash,
     publish_definitions,
 )
 
@@ -94,17 +95,34 @@ def test_hash_ignores_key_order_and_keeps_exact_text() -> None:
 def test_first_publish_projects_the_reviewed_definitions(migrated_database_url: str) -> None:
     report = _publish(migrated_database_url, _bundle())
 
-    assert report == PublishReport(inserted=19, reused=0)
+    assert report == PublishReport(inserted=22, reused=0)
     assert _rows(
         migrated_database_url,
         "select i.institution_code, r.registration_code, r.valid_from::text, r.valid_to "
         "from registry.regulatory_registrations r join registry.institutions i "
         "using (institution_id) order by 1",
     ) == [
+        ("banca_multiple_total", "5", "2000-12-01", None),
         ("banco_azteca", "040127", "2002-10-01", None),
         ("banorte", "040072", "2000-12-01", None),
         ("banregio", "040058", "2000-12-01", None),
         ("bbva_mexico", "040012", "2000-12-01", None),
+    ]
+    assert _rows(
+        migrated_database_url,
+        "select d.metric_code, vi.input_role, i.institution_code, vi.period_offset_months "
+        "from metrics.metric_definition_version_inputs vi "
+        "join metrics.metric_definition_versions v using (metric_definition_version_id) "
+        "join metrics.metric_definitions d using (metric_definition_id) "
+        "left join registry.institutions i on i.institution_id = vi.institution_id "
+        "order by 1, 2",
+    ) == [
+        ("deposits_market_share", "denominator", "banca_multiple_total", 0),
+        ("deposits_market_share", "numerator", None, 0),
+        ("loans_market_share", "denominator", "banca_multiple_total", 0),
+        ("loans_market_share", "numerator", None, 0),
+        ("loans_to_deposits", "denominator", None, 0),
+        ("loans_to_deposits", "numerator", None, 0),
     ]
     assert _rows(
         migrated_database_url,
@@ -155,7 +173,7 @@ def test_stored_snapshots_reproduce_their_hashes(migrated_database_url: str) -> 
     _publish(migrated_database_url, _bundle())
 
     stored = _rows(migrated_database_url, _VERSIONS)
-    assert len(stored) == 19
+    assert len(stored) == 22
     for kind, _, snapshot, digest, git_sha in stored:
         assert definition_hash(snapshot) == digest
         assert git_sha == SHA_1
@@ -167,8 +185,91 @@ def test_republish_changes_nothing(migrated_database_url: str) -> None:
     _publish(migrated_database_url, _bundle())
     before = _counts(migrated_database_url), _rows(migrated_database_url, _VERSIONS)
 
-    assert _publish(migrated_database_url, _bundle(), SHA_2) == PublishReport(0, 19)
+    assert _publish(migrated_database_url, _bundle(), SHA_2) == PublishReport(0, 22)
     assert (_counts(migrated_database_url), _rows(migrated_database_url, _VERSIONS)) == before
+
+
+def test_loans_to_deposits_v1_hash_omits_default_input_addressing(
+    migrated_database_url: str,
+) -> None:
+    """Default institution_code and period_offset_months leave loans_to_deposits v1 unchanged."""
+    bundle = _bundle()
+    loans_to_deposits = next(
+        item for item in bundle.metrics.metrics if item.code == "loans_to_deposits"
+    )
+    pre_pr32_snapshot: dict[str, object] = {
+        "code": "loans_to_deposits",
+        "definition_version": 1,
+        "label": "Loans to deposits",
+        "lifecycle": "active",
+        "implementation_key": "loans_to_deposits",
+        "inputs": [
+            {
+                "role": "numerator",
+                "canonical_concept_code": "gross_loans",
+                "reporting_scope_code": "individual_legal_entity",
+            },
+            {
+                "role": "denominator",
+                "canonical_concept_code": "traditional_deposits",
+                "reporting_scope_code": "individual_legal_entity",
+            },
+        ],
+        "reporting_scope_rule": "exact",
+        "output": {
+            "unit_code": "ratio",
+            "display_format": "percent",
+            "display_decimal_places": 2,
+        },
+        "frequency": "monthly",
+        "rounding": {
+            "mode": "ROUND_HALF_EVEN",
+            "calculation_decimal_places": 18,
+        },
+        "methodology_description": (
+            "Divide gross loans by traditional deposits for the same entity, "
+            "period, scope, currency, and compatible units."
+        ),
+    }
+    expected_hash = "820275502f119ff02d71f2669d76fd09ede3d8060a27ad47c4c27618bfd46a37"
+    assert definition_hash(pre_pr32_snapshot) == expected_hash
+    assert metric_definition_hash(loans_to_deposits) == expected_hash
+
+    _publish(migrated_database_url, bundle)
+    stored = _rows(
+        migrated_database_url,
+        "select d.metric_code, v.definition_snapshot, v.definition_hash "
+        "from metrics.metric_definition_versions v "
+        "join metrics.metric_definitions d using (metric_definition_id) "
+        "where d.metric_code in ('loans_to_deposits', 'loans_market_share') "
+        "order by 1",
+    )
+    by_code = {code: (snapshot, digest) for code, snapshot, digest in stored}
+    assert by_code["loans_to_deposits"] == (pre_pr32_snapshot, expected_hash)
+    share_inputs = by_code["loans_market_share"][0]["inputs"]
+    assert share_inputs == [
+        {
+            "role": "numerator",
+            "canonical_concept_code": "gross_loans",
+            "reporting_scope_code": "individual_legal_entity",
+        },
+        {
+            "role": "denominator",
+            "canonical_concept_code": "gross_loans",
+            "reporting_scope_code": "individual_legal_entity",
+            "institution_code": "banca_multiple_total",
+        },
+    ]
+
+    offset_variant = loans_to_deposits.model_copy(
+        update={
+            "inputs": (
+                loans_to_deposits.inputs[0],
+                loans_to_deposits.inputs[1].model_copy(update={"period_offset_months": 12}),
+            )
+        }
+    )
+    assert metric_definition_hash(offset_variant) != expected_hash
 
 
 @pytest.mark.parametrize(
@@ -270,7 +371,7 @@ def test_new_canonical_version_needs_and_accepts_a_new_mapping_pin(
     )
     _publish(migrated_database_url, _bundle())
 
-    assert _publish(migrated_database_url, _bundle(edit), SHA_2) == PublishReport(2, 17)
+    assert _publish(migrated_database_url, _bundle(edit), SHA_2) == PublishReport(2, 20)
     assert _rows(
         migrated_database_url,
         "select mv.definition_version, cv.definition_version "
@@ -290,10 +391,10 @@ def test_new_institution_version_keeps_its_registration(migrated_database_url: s
     _publish(migrated_database_url, _bundle())
     before = _counts(migrated_database_url)
 
-    assert _publish(migrated_database_url, _bundle(edit), SHA_2) == PublishReport(1, 18)
+    assert _publish(migrated_database_url, _bundle(edit), SHA_2) == PublishReport(1, 21)
     after = _counts(migrated_database_url)
-    assert after.pop("registry.institution_definition_versions") == 5
-    assert before.pop("registry.institution_definition_versions") == 4
+    assert after.pop("registry.institution_definition_versions") == 6
+    assert before.pop("registry.institution_definition_versions") == 5
     assert after == before
 
 

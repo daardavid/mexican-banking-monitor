@@ -24,3 +24,49 @@ metrics:
       mode: ROUND_HALF_EVEN
       calculation_decimal_places: 18
     methodology_description: Divide gross loans by traditional deposits for the same entity, period, scope, currency, and compatible units.
+  - code: loans_market_share
+    definition_version: 1
+    label: Loan market share
+    lifecycle: active
+    implementation_key: market_share
+    inputs:
+      - role: numerator
+        canonical_concept_code: gross_loans
+        reporting_scope_code: individual_legal_entity
+      - role: denominator
+        canonical_concept_code: gross_loans
+        reporting_scope_code: individual_legal_entity
+        institution_code: banca_multiple_total
+    reporting_scope_rule: exact
+    output:
+      unit_code: ratio
+      display_format: percent
+      display_decimal_places: 2
+    frequency: monthly
+    rounding:
+      mode: ROUND_HALF_EVEN
+      calculation_decimal_places: 18
+    methodology_description: Divide a bank's gross loans by the published CNBV Total Banca Múltiple gross loans for the same month and individual legal entity scope.
+  - code: deposits_market_share
+    definition_version: 1
+    label: Deposit market share
+    lifecycle: active
+    implementation_key: market_share
+    inputs:
+      - role: numerator
+        canonical_concept_code: traditional_deposits
+        reporting_scope_code: individual_legal_entity
+      - role: denominator
+        canonical_concept_code: traditional_deposits
+        reporting_scope_code: individual_legal_entity
+        institution_code: banca_multiple_total
+    reporting_scope_rule: exact
+    output:
+      unit_code: ratio
+      display_format: percent
+      display_decimal_places: 2
+    frequency: monthly
+    rounding:
+      mode: ROUND_HALF_EVEN
+      calculation_decimal_places: 18
+    methodology_description: Divide a bank's traditional deposits by the published CNBV Total Banca Múltiple traditional deposits for the same month and individual legal entity scope.

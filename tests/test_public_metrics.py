@@ -14,7 +14,14 @@ from uuid import UUID
 import psycopg
 import pytest
 from psycopg import errors, sql
-from test_metric_engine import _calculate, _ingest, _loans_fact
+from test_metric_engine import (
+    _backfill_two_months,
+    _calculate,
+    _ingest,
+    _loans_fact,
+    _metric_by_code,
+    _total_fact_id,
+)
 from test_phase7_scenarios import (
     BASE_RATIO_VALUE,
     REVISED_B_RATIO_VALUE,
@@ -73,6 +80,8 @@ EXPECTED_INPUT_KEYS = frozenset(
     {
         "role",
         "concept_code",
+        "institution_code",
+        "period_end",
         "value",
         "unit_code",
         "comparability",
@@ -133,7 +142,7 @@ def _public_count(url: str) -> int:
     stale = _scalar(
         url,
         "select count(*) from public.regulatory_bank_metrics_v1 published where not exists ("
-        "select 1 from serving.current_metric_observations current_value "
+        "select 1 from serving.current_metric_observations_v2 current_value "
         "where current_value.metric_observation_id = published.metric_observation_id)",
     )
     assert stale == 0
@@ -308,6 +317,8 @@ def test_first_publish_populates_full_row_lineage_and_hides_private_fields(
     ):
         assert entry["role"] == role
         assert entry["concept_code"] == concept_code
+        assert entry["institution_code"] == "bbva_mexico"
+        assert entry["period_end"] == "2026-06-30"
         assert type(entry["value"]) is str
         assert entry["value"] == expected_val
         assert entry["unit_code"] == "MXN"
@@ -1047,7 +1058,7 @@ def test_revoke_waits_for_uncommitted_publish_and_then_withdraws_row(
                 inserted = publisher.execute(
                     (
                         f"insert into public.regulatory_bank_metrics_v1 ({CONTENT_COLUMNS}) "
-                        f"select {CONTENT_COLUMNS} from serving.publishable_bank_metrics_v1"
+                        f"select {CONTENT_COLUMNS} from serving.publishable_bank_metrics_v2"
                     ).encode()
                 ).rowcount
                 assert inserted == 12
@@ -1143,7 +1154,9 @@ def test_public_table_access_rls_policy_and_legacy_table_intact(
                 "delete from public.regulatory_bank_metrics_v1",
                 "truncate public.regulatory_bank_metrics_v1",
                 "select 1 from serving.current_metric_observations",
+                "select 1 from serving.current_metric_observations_v2",
                 "select 1 from serving.publishable_bank_metrics_v1",
+                "select 1 from serving.publishable_bank_metrics_v2",
                 "select serving.lock_public_metrics_for_withdrawal()",
             ):
                 with (
@@ -1483,3 +1496,142 @@ def test_definition_that_is_not_active_leaves_the_public_table(
         )
     report = _publish_public(migrated_database_url)
     assert report == PublicationReport(0, 12 - remaining, remaining)
+
+
+def _seed_all_metrics(
+    url: str,
+    store: LocalArtifactStore,
+    *,
+    overrides: dict[tuple[str, str, str, str], str] | None = None,
+) -> None:
+    _backfill_two_months(url, store, overrides=overrides)
+    for code in ("loans_to_deposits", "loans_market_share", "deposits_market_share"):
+        _calculate(url, _metric_by_code(code))
+    assert _publish_public(url) == PublicationReport(inserted=24, removed=0, unchanged=0)
+
+
+def test_market_share_public_row_exposes_total_institution_and_period_in_lineage(
+    migrated_database_url: str,
+    store: LocalArtifactStore,
+) -> None:
+    overrides = {
+        ("202606", "040012", "40100185", "130"): "2500000000.00000",
+        ("202606", "5", "40100185", "130"): "10000000000.00000",
+    }
+    _seed_all_metrics(migrated_database_url, store, overrides=overrides)
+    total_loans_fact = _total_fact_id(migrated_database_url, "gross_loans", "2026-06-30")
+
+    assert (
+        _scalar(
+            migrated_database_url,
+            "select count(*) from public.regulatory_bank_metrics_v1 "
+            "where institution_code = 'banca_multiple_total'",
+        )
+        == 0
+    )
+
+    row = _rows(
+        migrated_database_url,
+        "select metric_value, inputs from public.regulatory_bank_metrics_v1 "
+        "where metric_code = 'loans_market_share' "
+        "and institution_code = 'bbva_mexico' and period_end = date '2026-06-30'",
+    )
+    assert len(row) == 1
+    metric_value, inputs = row[0]
+    assert metric_value == Decimal("0.250000000000000000")
+    assert isinstance(inputs, list) and len(inputs) == 2
+    den_entry, num_entry = inputs
+    assert set(den_entry) == EXPECTED_INPUT_KEYS
+    assert set(num_entry) == EXPECTED_INPUT_KEYS
+    assert den_entry["role"] == "denominator"
+    assert den_entry["institution_code"] == "banca_multiple_total"
+    assert den_entry["registration_code"] == "5"
+    assert den_entry["period_end"] == "2026-06-30"
+    assert den_entry["reported_fact_id"] == total_loans_fact
+    assert den_entry["value"] == "10000000000.00000"
+    assert num_entry["role"] == "numerator"
+    assert num_entry["institution_code"] == "bbva_mexico"
+    assert num_entry["period_end"] == "2026-06-30"
+    assert num_entry["value"] == "2500000000.00000"
+
+
+def test_two_accepted_chains_for_total_withdraw_only_that_months_market_shares(
+    migrated_database_url: str,
+    store: LocalArtifactStore,
+) -> None:
+    _seed_all_metrics(migrated_database_url, store)
+    total_june = _total_fact_id(migrated_database_url, "gross_loans", "2026-06-30")
+
+    with psycopg.connect(migrated_database_url) as connection:
+        second_chain = _insert_sql_successor(
+            connection,
+            predecessor_id=total_june,
+            supersession_reason="EXTRACTION_CORRECTION",
+            parser_version="2",
+            raw_value="9999999999.00000",
+            parsed_value=Decimal("9999999999.00000"),
+        )
+        connection.execute("set local session_replication_role = replica")
+        connection.execute(
+            "update reported.reported_facts set predecessor_reported_fact_id = null, "
+            "supersession_reason = null where reported_fact_id = %s",
+            (second_chain,),
+        )
+        connection.commit()
+        record_human_decision(
+            connection,
+            reported_fact_id=second_chain,
+            decision="ACCEPT",
+            actor_key="analyst_one",
+            reason="Accepted second chain for system total.",
+            expected_head_decision_id=None,
+        )
+
+    assert _public_count(migrated_database_url) == 20
+    remaining = _rows(
+        migrated_database_url,
+        "select metric_code, period_end, count(*) from public.regulatory_bank_metrics_v1 "
+        "group by 1, 2 order by 1, 2",
+    )
+    assert remaining == [
+        ("deposits_market_share", date(2026, 5, 31), 4),
+        ("deposits_market_share", date(2026, 6, 30), 4),
+        ("loans_market_share", date(2026, 5, 31), 4),
+        ("loans_to_deposits", date(2026, 5, 31), 4),
+        ("loans_to_deposits", date(2026, 6, 30), 4),
+    ]
+    assert _publish_public(migrated_database_url) == PublicationReport(0, 0, 20)
+
+
+def test_revoking_total_fact_withdraws_market_shares_but_not_loans_to_deposits(
+    migrated_database_url: str,
+    store: LocalArtifactStore,
+) -> None:
+    _seed_all_metrics(migrated_database_url, store)
+    total_june = _total_fact_id(migrated_database_url, "gross_loans", "2026-06-30")
+    head_id = _head_decision_id(migrated_database_url, total_june)
+
+    with psycopg.connect(migrated_database_url) as connection:
+        record_human_decision(
+            connection,
+            reported_fact_id=total_june,
+            decision="REVOKE",
+            actor_key="analyst_one",
+            reason="System total balance under review.",
+            expected_head_decision_id=head_id,
+        )
+
+    assert _public_count(migrated_database_url) == 20
+    remaining = _rows(
+        migrated_database_url,
+        "select metric_code, period_end, count(*) from public.regulatory_bank_metrics_v1 "
+        "group by 1, 2 order by 1, 2",
+    )
+    assert remaining == [
+        ("deposits_market_share", date(2026, 5, 31), 4),
+        ("deposits_market_share", date(2026, 6, 30), 4),
+        ("loans_market_share", date(2026, 5, 31), 4),
+        ("loans_to_deposits", date(2026, 5, 31), 4),
+        ("loans_to_deposits", date(2026, 6, 30), 4),
+    ]
+    assert _publish_public(migrated_database_url) == PublicationReport(0, 0, 20)

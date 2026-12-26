@@ -27,6 +27,7 @@ from mx_bank_monitor.dashboard.data import (
     build_month_csv,
     display_accepted_by_label,
     display_comparability_label,
+    display_institution_label,
     display_metric_label,
     display_scope_label,
     format_exact_amount,
@@ -38,6 +39,7 @@ from mx_bank_monitor.dashboard.data import (
     institutions_for_metric,
     latest_month,
     load_published_metrics,
+    market_share_coverage_sentence,
     metric_codes,
     metric_display_decimal,
     missing_institutions_for_month,
@@ -190,6 +192,26 @@ def test_models_are_frozen_exact_and_reject_floats() -> None:
 
     with pytest.raises(ValidationError):
         MetricInput.model_validate({**_raw_input(), "value": 123.45})
+
+    old_input = MetricInput.model_validate(_raw_input())
+    assert old_input.institution_code is None
+    assert old_input.period_end is None
+
+    addressed = MetricInput.model_validate(
+        {
+            **_raw_input(role="denominator"),
+            "institution_code": "banca_multiple_total",
+            "period_end": "2026-06-30",
+        }
+    )
+    assert addressed.institution_code == "banca_multiple_total"
+    assert addressed.period_end == date(2026, 6, 30)
+
+    with pytest.raises(ValidationError):
+        MetricInput.model_validate({**_raw_input(), "institution_code": ""})
+
+    with pytest.raises(ValidationError):
+        MetricInput.model_validate({**_raw_input(), "period_end": "not-a-date"})
 
 
 def test_require_publishable_key_rules() -> None:
@@ -690,7 +712,17 @@ def test_formatting_and_csv_helpers() -> None:
     assert format_month_es(date(2025, 12, 31)) == "diciembre 2025"
 
     assert display_metric_label("loans_to_deposits", "Fallback") == "Créditos / depósitos"
+    assert (
+        display_metric_label("loans_market_share", "Fallback")
+        == "Participación en cartera de crédito"
+    )
+    assert (
+        display_metric_label("deposits_market_share", "Fallback")
+        == "Participación en captación tradicional"
+    )
     assert display_metric_label("unknown_code", "Fallback") == "Fallback"
+    assert display_institution_label("banca_multiple_total") == "Total Banca Múltiple"
+    assert display_institution_label("other_code") == "other_code"
     assert display_scope_label("individual_legal_entity", "Fallback") == "Banco individual"
     assert display_scope_label("other_scope", "Otro alcance") == "Otro alcance"
     assert display_comparability_label("EXACT") == "Exacta"
@@ -722,3 +754,38 @@ def test_formatting_and_csv_helpers() -> None:
     assert len(parsed) == 1
     assert parsed[0]["metric_value"] == "0.986299289879092689"
     assert parsed[0]["display_value"] == "98.63%"
+
+
+def test_market_share_coverage_sentence_uses_exact_decimals_and_checks_missing_banks() -> None:
+    rows = (
+        _model(
+            metric_code="loans_market_share",
+            institution_code="bank_a",
+            institution_label="Banco Alfa",
+            observation_id=1,
+            metric_value="0.10004",
+        ),
+        _model(
+            metric_code="loans_market_share",
+            institution_code="bank_b",
+            institution_label="Banco Beta",
+            observation_id=2,
+            metric_value="0.10004",
+        ),
+    )
+    # Rounded sum 10.00% + 10.00% = 20.00%; exact Decimal sum 0.20008 rounds to 20.01%.
+    assert market_share_coverage_sentence("loans_market_share", rows, ()) == (
+        "Los bancos cubiertos concentran en conjunto el 20.01% del sistema en este mes."
+    )
+    assert market_share_coverage_sentence("deposits_market_share", rows, ()) == (
+        "Los bancos cubiertos concentran en conjunto el 20.01% del sistema en este mes."
+    )
+    missing_text = market_share_coverage_sentence(
+        "loans_market_share",
+        rows,
+        (InstitutionSummary("bank_c", "Banco Gamma"),),
+    )
+    assert missing_text is not None
+    assert "falta" in missing_text.lower()
+    assert "%" not in missing_text
+    assert market_share_coverage_sentence("loans_to_deposits", rows, ()) is None

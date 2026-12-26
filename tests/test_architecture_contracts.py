@@ -198,7 +198,7 @@ def test_pr7_operational_amendment_and_roadmap_state_are_current() -> None:
         "COMPLETE /\n  VERIFIED."
         in current_state
     )
-    assert "The repository contains exactly thirteen migrations." in current_state
+    assert "The repository contains exactly fourteen migrations." in current_state
     assert "Production has exactly thirteen migrations." in current_state
     assert "Production has exactly nine migrations." not in current_state
     assert "Production has exactly eight migrations." not in current_state
@@ -317,7 +317,7 @@ def test_pr15a_is_recorded_as_merged_and_production_verified() -> None:
         in current_state
     )
     assert "Production has exactly thirteen migrations." in current_state
-    assert "The repository contains exactly thirteen migrations." in current_state
+    assert "The repository contains exactly fourteen migrations." in current_state
     assert "Production has exactly nine migrations." not in current_state
     assert "Production has exactly eight migrations." not in current_state
     assert "Production has exactly seven migrations." not in current_state
@@ -407,7 +407,7 @@ def test_pr16_is_recorded_as_merged_and_production_verified() -> None:
         REPOSITORY_ROOT / "docs" / "context" / "current-state.md"
     ).read_text(encoding="utf-8")
 
-    assert "The repository contains exactly thirteen migrations." in current_state
+    assert "The repository contains exactly fourteen migrations." in current_state
     assert "Production has exactly thirteen migrations." in current_state
     assert "Production has exactly nine migrations." not in current_state
     assert "Production has exactly eight migrations." not in current_state
@@ -551,7 +551,7 @@ def test_pr17_is_recorded_as_merged_and_production_verified() -> None:
     assert "the final production dry-run was a no-op." in current_state
     assert "Independent read-only production verification is complete" in current_state
     assert "`PR17_PRODUCTION_VERIFICATION_PASS`" in current_state
-    assert "The repository contains exactly thirteen migrations." in current_state
+    assert "The repository contains exactly fourteen migrations." in current_state
     assert "Production has exactly thirteen migrations." in current_state
     assert "Production has exactly nine migrations." not in current_state
     assert "Pending production migrations: exactly 1." not in current_state
@@ -653,11 +653,14 @@ def test_pr18_is_recorded_as_merged_and_production_verified() -> None:
         "COMPLETE /\n  VERIFIED."
         in current_state
     )
-    assert "The repository contains exactly thirteen migrations." in current_state
-    assert "Repository migrations: 13." in current_state
+    assert "The repository contains exactly fourteen migrations." in current_state
+    assert "Repository migrations: 14." in current_state
     assert "Production has exactly thirteen migrations." in current_state
     assert "Production migrations: 13." in current_state
-    assert "Pending production migrations: none." in current_state
+    assert (
+        "Pending production migrations: `20261226120000_metric_input_addressing.sql`."
+        in current_state
+    )
     assert (
         "GitHub PR #30 merged PR18 at `e8515dc89e994dc2766504bfebe18ef0487eb939`."
         in current_state
@@ -813,9 +816,12 @@ def test_pr19_is_recorded_as_merged_and_complete() -> None:
     assert "ZipInfo.file_size" in current_state
     assert 'roadmap phrase "June 2026 release"' in current_state
     assert "first observed cumulative snapshot containing Apr\u2013Jun 2026" in current_state
-    assert "Repository migrations: 13." in current_state
+    assert "Repository migrations: 14." in current_state
     assert "Production migrations: 13." in current_state
-    assert "Pending production migrations: none." in current_state
+    assert (
+        "Pending production migrations: `20261226120000_metric_input_addressing.sql`."
+        in current_state
+    )
     assert (
         "zero real CNBV artifacts, zero evidence rows, zero reported facts,"
         in current_state

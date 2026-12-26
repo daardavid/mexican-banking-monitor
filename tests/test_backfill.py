@@ -34,12 +34,13 @@ from mx_bank_monitor import cli
 from mx_bank_monitor.ingestion.artifacts import LocalArtifactStore
 from mx_bank_monitor.ingestion.cnbv_historical_series import SourceNumber
 from mx_bank_monitor.ingestion.cnbv_period_window import (
+    WINDOW_CONCEPTS,
+    WINDOW_INSTITUTIONS,
     PeriodWindow,
     parse_period_window,
     period_window,
 )
 from mx_bank_monitor.ingestion.cnbv_portfolio import ObservationOutcome
-from mx_bank_monitor.ingestion.cnbv_three_period_slice import THREE_PERIOD_SELECTION
 from mx_bank_monitor.ingestion.discovery import ObservedRelease
 from mx_bank_monitor.persistence import backfill, regulatory_slice
 from mx_bank_monitor.persistence.backfill import (
@@ -81,8 +82,8 @@ def _synthetic_historical_csv(
     for index, (period, entidad, idconcepto, saldo) in enumerate(
         product(
             periods,
-            THREE_PERIOD_SELECTION.institutions,
-            THREE_PERIOD_SELECTION.concepts,
+            WINDOW_INSTITUTIONS,
+            WINDOW_CONCEPTS,
             SALDOS,
         )
     ):
@@ -163,7 +164,7 @@ def test_full_backfill_creates_audited_window_and_monthly_runs(
     assert len(report.periods) == 4
     assert [item.period for item in report.periods] == list(FOUR_PERIODS)
     assert all(item.status == "succeeded" for item in report.periods)
-    assert all(item.row_count == 24 for item in report.periods)
+    assert all(item.row_count == 30 for item in report.periods)
     assert all(item.missing_count == 0 and item.error_code is None for item in report.periods)
     assert report.succeeded_count == 4
     assert report.no_change_count == 0
@@ -174,10 +175,10 @@ def test_full_backfill_creates_audited_window_and_monthly_runs(
         report.facts_accepted,
         report.facts_pending,
         report.facts_unchanged,
-    ) == (96, 96, 0, 0)
+    ) == (120, 120, 0, 0)
 
-    assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 96
-    assert _scalar(migrated_database_url, "select count(*) from audit.review_decisions") == 96
+    assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 120
+    assert _scalar(migrated_database_url, "select count(*) from audit.review_decisions") == 120
     assert _scalar(migrated_database_url, "select count(*) from audit.quality_issues") == 0
     assert _rows(
         migrated_database_url,
@@ -250,7 +251,7 @@ def test_full_backfill_creates_audited_window_and_monthly_runs(
                     "kind": "backfill_period",
                     "window_ingestion_run_id": str(report.window_ingestion_run_id),
                     "period": item.period,
-                    "row_count": 24,
+                    "row_count": 30,
                     "rows_sha256": item.rows_sha256,
                     "values_sha256": ANY,
                 },
@@ -301,7 +302,7 @@ def test_rerun_without_resume_adds_no_fact_decision_or_issue(
         second.facts_accepted,
         second.facts_pending,
         second.facts_unchanged,
-    ) == (0, 0, 0, 96)
+    ) == (0, 0, 0, 120)
     assert second.window_ingestion_run_id != first.window_ingestion_run_id
     assert _scalar(
         migrated_database_url,
@@ -349,7 +350,7 @@ def test_resume_skips_every_finished_month(
     ) == (0, 0, 0, 0)
     # 5 runs from the first backfill + 1 window run from the resumed backfill (no new month runs).
     assert _scalar(migrated_database_url, "select count(*) from audit.ingestion_runs") == 6
-    assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 96
+    assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 120
 
 
 def test_interrupted_at_third_month_resumes_with_identical_facts(
@@ -381,7 +382,7 @@ def test_interrupted_at_third_month_resumes_with_identical_facts(
 
         assert raised.value.code == "internal_error"
         assert "202605" in str(raised.value)
-        assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 48
+        assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 60
 
         failed_third = _rows(
             migrated_database_url,
@@ -414,8 +415,8 @@ def test_interrupted_at_third_month_resumes_with_identical_facts(
         "succeeded",
         "succeeded",
     ]
-    assert resumed.facts_inserted == 48
-    assert resumed.facts_accepted == 48
+    assert resumed.facts_inserted == 60
+    assert resumed.facts_accepted == 60
     assert _scalar(
         migrated_database_url,
         "select restart_of_ingestion_run_id from audit.ingestion_runs where ingestion_run_id = %s",
@@ -487,7 +488,7 @@ def test_missing_bank_quarantines_only_that_month_and_restarts_when_fixed(
         assert quarantined.missing_count == 6
         assert quarantined.error_code == "source_slice_incomplete"
         assert quarantined.facts_inserted == 0
-        assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 72
+        assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 90
         assert (
             _scalar(
                 migrated_database_url,
@@ -506,7 +507,7 @@ def test_missing_bank_quarantines_only_that_month_and_restarts_when_fixed(
         )
         assert issue.details["missing_combinations"] == [
             {"entidad": "040127", "idconcepto": concept, "saldo": saldo}
-            for concept, saldo in sorted(product(THREE_PERIOD_SELECTION.concepts, SALDOS))
+            for concept, saldo in sorted(product(WINDOW_CONCEPTS, SALDOS))
         ]
 
         second = run_backfill(
@@ -530,8 +531,8 @@ def test_missing_bank_quarantines_only_that_month_and_restarts_when_fixed(
         "no_change",
     ]
     assert second.quarantined_periods == ()
-    assert second.periods[1].facts_inserted == 24
-    assert second.periods[1].facts_accepted == 24
+    assert second.periods[1].facts_inserted == 30
+    assert second.periods[1].facts_accepted == 30
     assert _scalar(
         migrated_database_url,
         "select restart_of_ingestion_run_id from audit.ingestion_runs where ingestion_run_id = %s",
@@ -542,7 +543,7 @@ def test_missing_bank_quarantines_only_that_month_and_restarts_when_fixed(
         "select restart_of_ingestion_run_id from audit.ingestion_runs where ingestion_run_id = %s",
         (second.periods[0].ingestion_run_id,),
     ) is None
-    assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 96
+    assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 120
 
 
 def test_blank_value_quarantines_only_that_month_and_restarts_when_fixed(
@@ -614,7 +615,49 @@ def test_blank_value_quarantines_only_that_month_and_restarts_when_fixed(
         "select restart_of_ingestion_run_id from audit.ingestion_runs where ingestion_run_id = %s",
         (second.periods[2].ingestion_run_id,),
     ) == quarantined.ingestion_run_id
-    assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 96
+    assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 120
+
+
+def test_backfill_loads_system_total_and_quarantines_month_missing_total(
+    migrated_database_url: str,
+    tmp_path: Path,
+) -> None:
+    bundle, source = _bundle_and_source()
+    store = LocalArtifactStore(tmp_path)
+    missing_total_csv = _synthetic_historical_csv(FOUR_PERIODS, omit_bank={("202604", "5")})
+
+    with psycopg.connect(migrated_database_url) as connection:
+        _publish(connection, bundle)
+        report = run_backfill(
+            connection,
+            _build_outcome(source, historical_csv=missing_total_csv),
+            store,
+            source=source,
+            git_sha=GIT_SHA,
+            periods=FOUR_PERIODS,
+        )
+        issues = list_open_issues(connection)
+
+    assert [item.status for item in report.periods] == [
+        "succeeded",
+        "quarantined",
+        "succeeded",
+        "succeeded",
+    ]
+    assert report.periods[1].missing_count == 6
+    assert report.periods[1].error_code == "source_slice_incomplete"
+    assert len(issues) == 1
+    assert issues[0].details["missing_combinations"] == [
+        {"entidad": "5", "idconcepto": concept, "saldo": saldo}
+        for concept, saldo in sorted(product(WINDOW_CONCEPTS, SALDOS))
+    ]
+    total_facts = _scalar(
+        migrated_database_url,
+        "select count(*) from reported.reported_facts f "
+        "join registry.regulatory_registrations r using (regulatory_registration_id) "
+        "where r.registration_type = 'cnbv_aggregate_code' and r.registration_code = '5'",
+    )
+    assert total_facts == 18
 
 
 def test_revised_value_in_new_zip_adds_only_that_pending_fact(
@@ -665,9 +708,9 @@ def test_revised_value_in_new_zip_adds_only_that_pending_fact(
         second.facts_accepted,
         second.facts_pending,
         second.facts_unchanged,
-    ) == (1, 0, 1, 95)
-    assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 97
-    assert _scalar(migrated_database_url, "select count(*) from audit.review_decisions") == 96
+    ) == (1, 0, 1, 119)
+    assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 121
+    assert _scalar(migrated_database_url, "select count(*) from audit.review_decisions") == 120
     assert [(item.severity, item.code) for item in open_issues] == [("REVIEW", "source_revision")]
     assert _rows(
         migrated_database_url,
@@ -700,15 +743,15 @@ def test_newest_month_without_later_month_stays_pending(
         )
         issues = list_open_issues(connection)
 
-    assert [item.facts_accepted for item in report.periods] == [24, 24, 24, 0]
-    assert [item.facts_pending for item in report.periods] == [0, 0, 0, 24]
-    assert len(issues) == 24
+    assert [item.facts_accepted for item in report.periods] == [30, 30, 30, 0]
+    assert [item.facts_pending for item in report.periods] == [0, 0, 0, 30]
+    assert len(issues) == 30
     assert all(
         item.severity == "REVIEW" and item.code == "package_not_eligible" for item in issues
     )
     assert (
         _scalar(migrated_database_url, "select count(*) from serving.current_publishable_facts")
-        == 72
+        == 90
     )
 
 
@@ -717,9 +760,9 @@ def test_slice_first_and_backfill_second_add_no_duplicate(
     tmp_path: Path,
 ) -> None:
     bundle, source = _bundle_and_source()
-    outcome = _build_outcome(source)
-    store = LocalArtifactStore(tmp_path)
     slice_periods = period_window("202604", "202606")
+    outcome = _build_outcome(source, historical_csv=_synthetic_historical_csv(slice_periods))
+    store = LocalArtifactStore(tmp_path)
 
     with psycopg.connect(migrated_database_url) as connection:
         _publish(connection, bundle)
@@ -739,18 +782,18 @@ def test_slice_first_and_backfill_second_add_no_duplicate(
         )
 
     assert [item.status for item in backfill_report.periods] == [
-        "no_change",
-        "no_change",
-        "no_change",
+        "succeeded",
+        "succeeded",
+        "succeeded",
     ]
     assert (
         backfill_report.facts_inserted,
         backfill_report.facts_accepted,
         backfill_report.facts_pending,
         backfill_report.facts_unchanged,
-    ) == (0, 0, 0, 72)
-    assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 72
-    assert _scalar(migrated_database_url, "select count(*) from audit.review_decisions") == 72
+    ) == (18, 18, 0, 72)
+    assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 90
+    assert _scalar(migrated_database_url, "select count(*) from audit.review_decisions") == 90
     assert _scalar(migrated_database_url, "select count(*) from audit.quality_issues") == 0
 
 
@@ -831,7 +874,7 @@ def test_changed_rows_sha256_parser_version_or_artifact_is_not_skipped(
         )
         assert [item.status for item in artifact_report.periods] == ["no_change"] * 4
 
-    assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 96
+    assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 120
 
 
 def test_month_local_determinism_error_quarantines_only_that_month(
@@ -884,7 +927,7 @@ def test_month_local_determinism_error_quarantines_only_that_month(
     assert [(item.severity, item.code) for item in issues] == [
         ("BLOCKER", "determinism_violation")
     ]
-    assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 96
+    assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 120
 
 
 def test_database_failure_stops_backfill_and_keeps_committed_months(
@@ -928,7 +971,7 @@ def test_database_failure_stops_backfill_and_keeps_committed_months(
 
     assert raised.value.code == "database_failed"
     assert "202605" in str(raised.value)
-    assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 48
+    assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 60
     period_runs = _rows(
         migrated_database_url,
         """
@@ -1044,7 +1087,7 @@ def test_newer_snapshot_cataloged_midway_stops_the_load(
     assert raised.value.code == "release_superseded"
     assert "202604" in str(raised.value)
     assert _scalar(migrated_database_url, issues) == before
-    assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 96
+    assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 120
 
 
 def test_definitions_changed_midway_stop_the_load(
@@ -1064,7 +1107,7 @@ def test_definitions_changed_midway_stop_the_load(
             on_period=rename,
         )
     assert raised.value.code == "definitions_changed"
-    assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 24
+    assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 30
 
 
 @pytest.mark.parametrize("code", ["concept_unresolved", "scope_unresolved", "label_mismatch"])
@@ -1121,7 +1164,7 @@ def test_interrupt_inside_a_month_rolls_it_back_and_resumes(
         _scalar(migrated_database_url, restart, (resumed.periods[1].ingestion_run_id,))
         == interrupted[0][0]
     )
-    assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 96
+    assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 120
 
     # The failure is already repaired, so a later run of that month is not a restart.
     later = _run(migrated_database_url, tmp_path, csv, resume=False)
@@ -1164,10 +1207,10 @@ def test_concurrent_backfills_create_each_fact_once(
         futures = [pool.submit(_run, migrated_database_url, tmp_path, csv) for _ in range(3)]
         reports = [future.result(timeout=60) for future in futures]
 
-    assert sum(report.facts_inserted for report in reports) == 96
+    assert sum(report.facts_inserted for report in reports) == 120
     assert all(report.quarantined_count == 0 for report in reports)
-    assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 96
-    assert _scalar(migrated_database_url, "select count(*) from audit.review_decisions") == 96
+    assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 120
+    assert _scalar(migrated_database_url, "select count(*) from audit.review_decisions") == 120
 
 
 def test_window_after_the_source_ends_is_an_operator_error(

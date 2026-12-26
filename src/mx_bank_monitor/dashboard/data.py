@@ -79,6 +79,17 @@ _SPANISH_MONTHS: tuple[str, ...] = (
 )
 _METRIC_LABELS_ES: Mapping[str, str] = {
     "loans_to_deposits": "Créditos / depósitos",
+    "loans_market_share": "Participación en cartera de crédito",
+    "deposits_market_share": "Participación en captación tradicional",
+}
+MARKET_SHARE_METRICS: frozenset[str] = frozenset(
+    {
+        "loans_market_share",
+        "deposits_market_share",
+    }
+)
+_INSTITUTION_LABELS_ES: Mapping[str, str] = {
+    "banca_multiple_total": "Total Banca Múltiple",
 }
 _SCOPE_LABELS_ES: Mapping[str, str] = {
     "individual_legal_entity": "Banco individual",
@@ -143,6 +154,8 @@ class MetricInput(BaseModel):
 
     role: NonEmptyStr
     concept_code: NonEmptyStr
+    institution_code: NonEmptyStr | None = None
+    period_end: StrictDate | None = None
     value: ExactDecimal
     unit_code: NonEmptyStr
     comparability: ComparabilityKind
@@ -604,6 +617,10 @@ def display_concept_label(concept_code: str) -> str:
     return _CONCEPT_LABELS_ES.get(concept_code, concept_code)
 
 
+def display_institution_label(institution_code: str) -> str:
+    return _INSTITUTION_LABELS_ES.get(institution_code, institution_code)
+
+
 def display_comparability_label(comparability: str) -> str:
     return _COMPARABILITY_LABELS_ES.get(comparability, comparability)
 
@@ -632,6 +649,34 @@ def format_metric_value(row: PublishedMetric) -> str:
     )
     rendered = f"{rounded:,.{row.display_decimal_places}f}"
     return f"{rendered}%" if row.display_format == "percent" else rendered
+
+
+def market_share_coverage_sentence(
+    metric_code: str,
+    month_rows: Sequence[PublishedMetric],
+    missing_banks: Sequence[InstitutionSummary],
+) -> str | None:
+    """Summarize covered banks' combined system share for one month when none is missing."""
+    if metric_code not in MARKET_SHARE_METRICS:
+        return None
+    if missing_banks or not month_rows:
+        return (
+            "No se muestra la participación conjunta del sistema porque falta al menos "
+            "un banco cubierto en este mes."
+        )
+    total = sum((row.metric_value for row in month_rows), Decimal(0))
+    sample = month_rows[0]
+    rounded = metric_display_decimal(
+        total,
+        sample.display_format,
+        sample.display_decimal_places,
+    )
+    rendered = f"{rounded:,.{sample.display_decimal_places}f}"
+    suffix = "%" if sample.display_format == "percent" else ""
+    return (
+        f"Los bancos cubiertos concentran en conjunto el {rendered}{suffix} "
+        "del sistema en este mes."
+    )
 
 
 def format_exact_amount(value: Decimal, unit_code: str) -> str:

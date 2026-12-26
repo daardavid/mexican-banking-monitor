@@ -49,7 +49,7 @@ def publish_bank_metrics(connection: DatabaseConnection) -> PublicationReport:
             removed = connection.execute(
                 "with publishable as materialized ("
                 "select metric_observation_id, to_jsonb(p) as content "
-                "from serving.publishable_bank_metrics_v1 p"
+                "from serving.publishable_bank_metrics_v2 p"
                 ") delete from public.regulatory_bank_metrics_v1 published "
                 "where not exists (select 1 from publishable "
                 "where publishable.metric_observation_id = published.metric_observation_id "
@@ -57,7 +57,7 @@ def publish_bank_metrics(connection: DatabaseConnection) -> PublicationReport:
             ).rowcount
             inserted = connection.execute(
                 f"insert into public.regulatory_bank_metrics_v1 ({_COLUMNS}) "
-                f"select {_COLUMNS} from serving.publishable_bank_metrics_v1 p "
+                f"select {_COLUMNS} from serving.publishable_bank_metrics_v2 p "
                 "where not exists (select 1 from public.regulatory_bank_metrics_v1 published "
                 "where published.metric_observation_id = p.metric_observation_id)"
             ).rowcount

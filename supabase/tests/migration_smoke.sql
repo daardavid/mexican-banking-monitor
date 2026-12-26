@@ -351,14 +351,16 @@ with expected_relations (schema_name, relation_name, expected_kind) as (
         and pg_catalog.to_regclass('semantic.canonical_observations_v1') is not null
         and (
             select
-                count(*) = 6
+                count(*) = 8
                 and bool_and((relation.relname, relation.relkind::text) in (
                     ('reported_fact_revision_ancestry', 'v'),
                     ('current_observed_facts', 'v'),
                     ('current_publishable_facts', 'v'),
                     ('current_publishable_facts_v2', 'v'),
                     ('current_metric_observations', 'v'),
-                    ('publishable_bank_metrics_v1', 'v')
+                    ('current_metric_observations_v2', 'v'),
+                    ('publishable_bank_metrics_v1', 'v'),
+                    ('publishable_bank_metrics_v2', 'v')
                 ))
             from pg_catalog.pg_class relation
             join pg_catalog.pg_namespace namespace
@@ -834,14 +836,16 @@ with evidence_columns_gate as (
         and pg_catalog.to_regclass('semantic.canonical_observations_v1') is not null
         and (
             select
-                count(*) = 6
+                count(*) = 8
                 and bool_and((serving_relation.relname, serving_relation.relkind::text) in (
                     ('reported_fact_revision_ancestry', 'v'),
                     ('current_observed_facts', 'v'),
                     ('current_publishable_facts', 'v'),
                     ('current_publishable_facts_v2', 'v'),
                     ('current_metric_observations', 'v'),
-                    ('publishable_bank_metrics_v1', 'v')
+                    ('current_metric_observations_v2', 'v'),
+                    ('publishable_bank_metrics_v1', 'v'),
+                    ('publishable_bank_metrics_v2', 'v')
                 ))
             from pg_catalog.pg_class serving_relation
             join pg_catalog.pg_namespace serving_namespace
@@ -6790,7 +6794,7 @@ $$;
 
 with pr16_relation_gate as (
     select
-        count(*) = 6
+        count(*) = 8
         and bool_and(relation.relkind = 'v')
         and bool_and(relation.relname in (
             'reported_fact_revision_ancestry',
@@ -6798,7 +6802,9 @@ with pr16_relation_gate as (
             'current_publishable_facts',
             'current_publishable_facts_v2',
             'current_metric_observations',
-            'publishable_bank_metrics_v1'
+            'current_metric_observations_v2',
+            'publishable_bank_metrics_v1',
+            'publishable_bank_metrics_v2'
         ))
         and not exists (
             select 1

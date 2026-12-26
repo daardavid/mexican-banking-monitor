@@ -237,7 +237,13 @@ def test_repository_config_bundle_is_valid_and_deterministic() -> None:
         "banorte": ("040072", date(2000, 12, 1)),
         "banco_azteca": ("040127", date(2002, 10, 1)),
         "banregio": ("040058", date(2000, 12, 1)),
+        "banca_multiple_total": ("5", date(2000, 12, 1)),
     }
+    total = next(
+        item for item in first.institutions.institutions if item.code == "banca_multiple_total"
+    )
+    assert total.registrations[0].registration_type == "cnbv_aggregate_code"
+    assert total.cohorts == ()
     assert [scope.code for scope in first.reporting_scopes.reporting_scopes] == [
         "individual_legal_entity",
         "bank_with_sofom_er",
@@ -255,7 +261,11 @@ def test_repository_config_bundle_is_valid_and_deterministic() -> None:
         "40100085": ("traditional_deposits", "individual_legal_entity"),
         "40100013": ("net_income_ytd", "individual_legal_entity"),
     }
-    assert [metric.code for metric in first.metrics.metrics] == ["loans_to_deposits"]
+    assert [metric.code for metric in first.metrics.metrics] == [
+        "loans_to_deposits",
+        "loans_market_share",
+        "deposits_market_share",
+    ]
     assert "formula:" not in (repository_root / "config" / "metrics.yml").read_text(
         encoding="utf-8"
     )
@@ -1040,6 +1050,52 @@ def test_active_mapping_transformation_is_rejected_until_python_registry_exists(
     with pytest.raises(
         ConfigValidationError, match="before the executable transformation registry exists"
     ):
+        load_config_bundle(config_dir)
+
+
+def test_metric_input_addressing_fields_are_validated(tmp_path: Path) -> None:
+    documents = _valid_documents()
+    documents["institutions.yml"]["institutions"] = [
+        _institution("system_total", "System Total", registration_code="5")
+    ]
+    metric_input = documents["metrics.yml"]["metrics"][0]["inputs"][1]
+    metric_input["institution_code"] = "system_total"
+    metric_input["period_offset_months"] = 12
+    config_dir = tmp_path / "config"
+    _write_bundle(config_dir, documents)
+
+    bundle = load_config_bundle(config_dir)
+    declared = bundle.metrics.metrics[0].inputs[1]
+    assert declared.institution_code == "system_total"
+    assert declared.period_offset_months == 12
+    assert bundle.metrics.metrics[0].inputs[0].institution_code is None
+    assert bundle.metrics.metrics[0].inputs[0].period_offset_months == 0
+
+    metric_input["period_offset_months"] = 120
+    _write_bundle(config_dir, documents)
+    assert load_config_bundle(config_dir).metrics.metrics[0].inputs[1].period_offset_months == 120
+
+    metric_input["institution_code"] = "unknown_total"
+    _write_bundle(config_dir, documents)
+    with pytest.raises(ConfigValidationError, match="references unknown institution unknown_total"):
+        load_config_bundle(config_dir)
+
+    metric_input["institution_code"] = "Not-Valid"
+    _write_bundle(config_dir, documents)
+    with pytest.raises(ConfigValidationError, match="String should match pattern"):
+        load_config_bundle(config_dir)
+
+
+@pytest.mark.parametrize("bad_offset", [-1, 121, True, "12", 1.5])
+def test_metric_input_rejects_invalid_period_offset_months(
+    tmp_path: Path, bad_offset: object
+) -> None:
+    documents = _valid_documents()
+    documents["metrics.yml"]["metrics"][0]["inputs"][0]["period_offset_months"] = bad_offset
+    config_dir = tmp_path / "config"
+    _write_bundle(config_dir, documents)
+
+    with pytest.raises(ConfigValidationError):
         load_config_bundle(config_dir)
 
 

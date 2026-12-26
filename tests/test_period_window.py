@@ -12,7 +12,6 @@ from test_cnbv_three_period_slice import (
     ALL_CONCEPTS,
     ALL_INSTITUTIONS,
     CONCEPTS,
-    INSTITUTIONS,
     SALDOS,
     Row,
     _release,
@@ -25,6 +24,7 @@ from mx_bank_monitor.ingestion.cnbv_historical_series import (
     SourcePeriod,
 )
 from mx_bank_monitor.ingestion.cnbv_period_window import (
+    WINDOW_INSTITUTIONS,
     PeriodSlice,
     PeriodWindow,
     parse_period_window,
@@ -46,7 +46,7 @@ def _window_rows(
         ("40100999", "040999", "202001", "130", "1.5"),
     ]
     for index, (period, institution, concept, saldo) in enumerate(
-        product(periods, INSTITUTIONS, CONCEPTS, SALDOS)
+        product(periods, WINDOW_INSTITUTIONS, CONCEPTS, SALDOS)
     ):
         rows.append((concept, institution, period, saldo, f"{index + 10}.25"))
     if later_period is not None:
@@ -112,12 +112,12 @@ def test_parse_period_window_scans_historical_member_once_and_returns_frozen_sli
     assert window.source_period_min == SourcePeriod.parse("202001")
     assert window.source_period_max == SourcePeriod.parse("202607")
     assert [row.idconcepto for row in window.concept_catalog_rows] == list(CONCEPTS)
-    assert [row.entidad for row in window.institution_catalog_rows] == list(INSTITUTIONS)
+    assert [row.entidad for row in window.institution_catalog_rows] == list(WINDOW_INSTITUTIONS)
     assert [item.period.raw for item in window.slices] == list(periods)
 
     for period_slice in window.slices:
         assert type(period_slice) is PeriodSlice
-        assert len(period_slice.rows) == 24
+        assert len(period_slice.rows) == 30
         assert period_slice.missing == ()
         expected_payload = [
             [
@@ -183,12 +183,12 @@ def test_missing_bank_and_blank_value_are_recorded_per_period() -> None:
     window = parse_period_window(_release(blanked), periods)
     april, may, june = window.slices
 
-    assert len(april.rows) == 18
+    assert len(april.rows) == 24
     assert april.missing == tuple(
         sorted(("040127", concept, saldo) for concept, saldo in product(CONCEPTS, SALDOS))
     )
 
-    assert len(may.rows) == 24
+    assert len(may.rows) == 30
     blank_rows = [row for row in may.rows if row.valor is None]
     assert len(blank_rows) == 1
     assert isinstance(blank_rows[0], HistoricalSeriesRow)
@@ -201,7 +201,7 @@ def test_missing_bank_and_blank_value_are_recorded_per_period() -> None:
     assert may.rows_sha256 != absent_window.slices[1].rows_sha256
     assert may.rows_sha256 != complete_window.slices[1].rows_sha256
 
-    assert len(june.rows) == 24
+    assert len(june.rows) == 30
     assert june.missing == ()
 
 
@@ -220,8 +220,8 @@ def test_missing_target_in_catalog_fails_whole_window() -> None:
     with pytest.raises(SourceSliceIncompleteError):
         parse_period_window(_release(rows, concepts=concepts), periods)
 
-    inst_rows = [row for row in _window_rows(periods) if row[1] != INSTITUTIONS[1]]
-    institutions = tuple(code for code in ALL_INSTITUTIONS if code != INSTITUTIONS[1])
+    inst_rows = [row for row in _window_rows(periods) if row[1] != WINDOW_INSTITUTIONS[1]]
+    institutions = tuple(code for code in ALL_INSTITUTIONS if code != WINDOW_INSTITUTIONS[1])
     with pytest.raises(SourceSliceIncompleteError):
         parse_period_window(_release(inst_rows, institutions=institutions), periods)
 
@@ -230,7 +230,7 @@ def test_month_after_the_source_ends_has_every_combination_missing() -> None:
     periods = ("202604", "202605", "202606")
     rows = _window_rows(("202604", "202605"), later_period=None)
     window = parse_period_window(_release(rows), periods)
-    assert [len(item.missing) for item in window.slices] == [0, 0, 24]
+    assert [len(item.missing) for item in window.slices] == [0, 0, 30]
 
 
 @pytest.mark.parametrize(

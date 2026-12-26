@@ -488,6 +488,8 @@ class MetricInput(ContractModel):
     role: Identifier
     canonical_concept_code: Identifier
     reporting_scope_code: Identifier
+    institution_code: Identifier | None = None
+    period_offset_months: Annotated[StrictInt, Field(ge=0, le=120)] = 0
 
 
 class MetricOutput(ContractModel):
@@ -555,6 +557,7 @@ class ConfigBundle(ContractModel):
     @model_validator(mode="after")
     def validate_cross_references(self) -> Self:
         source_codes = {item.code for item in self.sources.sources}
+        institution_codes = {item.code for item in self.institutions.institutions}
         scope_codes = {item.code for item in self.reporting_scopes.reporting_scopes}
         concept_codes = {item.code for item in self.concepts.concepts}
         concept_by_code = {item.code: item for item in self.concepts.concepts}
@@ -697,6 +700,13 @@ class ConfigBundle(ContractModel):
                     scope_codes,
                     f"metric {metric.code} input {metric_input.role}",
                 )
+                if metric_input.institution_code is not None:
+                    require_reference(
+                        "institution",
+                        metric_input.institution_code,
+                        institution_codes,
+                        f"metric {metric.code} input {metric_input.role}",
+                    )
                 concept = concept_by_code[metric_input.canonical_concept_code]
                 if metric_input.reporting_scope_code not in concept.reporting_scope_codes:
                     raise ValueError(

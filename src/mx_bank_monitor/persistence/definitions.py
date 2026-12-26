@@ -18,6 +18,7 @@ from mx_bank_monitor.config.models import (
     ConfigBundle,
     InstitutionDefinition,
     MetricDefinition,
+    MetricInput,
     SourceDefinition,
     normalize_institution_alias,
 )
@@ -62,6 +63,25 @@ def _uuid(row: tuple[object, ...] | None) -> UUID:
 
 def _snapshot(definition: BaseModel, **extra: object) -> dict[str, object]:
     return {**definition.model_dump(mode="json"), **extra}
+
+
+def _metric_input_snapshot(declared: MetricInput) -> dict[str, object]:
+    item: dict[str, object] = {
+        "role": declared.role,
+        "canonical_concept_code": declared.canonical_concept_code,
+        "reporting_scope_code": declared.reporting_scope_code,
+    }
+    if declared.institution_code is not None:
+        item["institution_code"] = declared.institution_code
+    if declared.period_offset_months != 0:
+        item["period_offset_months"] = declared.period_offset_months
+    return item
+
+
+def _metric_snapshot(metric: MetricDefinition) -> dict[str, object]:
+    snapshot = _snapshot(metric)
+    snapshot["inputs"] = [_metric_input_snapshot(item) for item in metric.inputs]
+    return snapshot
 
 
 class _Publisher:
@@ -369,7 +389,7 @@ def _publish_institution_rows(
 
 def _publish_institutions(
     publisher: _Publisher, bundle: ConfigBundle, regulator_id: UUID, sources: Mapping[str, UUID]
-) -> None:
+) -> dict[str, UUID]:
     institutions = bundle.institutions.institutions
     _require_current(
         "institution",
@@ -379,6 +399,7 @@ def _publish_institutions(
         ),
         {item.code: item.definition_version for item in institutions},
     )
+    identities: dict[str, UUID] = {}
     for institution in institutions:
         label = f"institution {institution.code}"
         institution_id = publisher.identity(
@@ -390,6 +411,7 @@ def _publish_institutions(
             (institution.code,),
             (institution.country,),
         )
+        identities[institution.code] = institution_id
         version_id, is_new = publisher.version(
             label,
             institution.definition_version,
@@ -415,6 +437,7 @@ def _publish_institutions(
             _publish_institution_rows(
                 publisher, institution, (institution_id, version_id), regulator_id, sources
             )
+    return identities
 
 
 def _publish_regulatory_concepts(
@@ -623,6 +646,7 @@ def _publish_metrics(
     publisher: _Publisher,
     bundle: ConfigBundle,
     scopes: Mapping[str, UUID],
+    institutions: Mapping[str, UUID],
     canonical: Mapping[str, tuple[UUID, UUID, int]],
 ) -> None:
     current: dict[object, int] = {}
@@ -650,7 +674,7 @@ def _publish_metrics(
         version_id, inserted = publisher.version(
             label,
             metric.definition_version,
-            _snapshot(metric),
+            _metric_snapshot(metric),
             publisher.rows(
                 "select definition_version, definition_hash, metric_definition_version_id "
                 "from metrics.metric_definition_versions where metric_definition_id = %s",
@@ -683,22 +707,30 @@ def _publish_metrics(
         )
         if inserted:
             for declared in metric.inputs:
+                institution_id = (
+                    None
+                    if declared.institution_code is None
+                    else institutions[declared.institution_code]
+                )
                 publisher.rows(
                     "insert into metrics.metric_definition_version_inputs "
                     "(metric_definition_version_id, input_role, canonical_concept_id, "
-                    "reporting_scope_id) values (%s, %s, %s, %s) returning input_role",
+                    "reporting_scope_id, institution_id, period_offset_months) "
+                    "values (%s, %s, %s, %s, %s, %s) returning input_role",
                     (
                         version_id,
                         declared.role,
                         canonical[declared.canonical_concept_code][0],
                         scope_id,
+                        institution_id,
+                        declared.period_offset_months,
                     ),
                 )
 
 
 def metric_definition_hash(metric: MetricDefinition) -> str:
     """Return the hash that publishing this metric definition stores."""
-    return definition_hash(_snapshot(metric))
+    return definition_hash(_metric_snapshot(metric))
 
 
 def source_config_hash(source: SourceDefinition) -> str:
@@ -721,11 +753,11 @@ def publish_definitions(
             regulator_id = _publish_constants(publisher)
             sources = _publish_sources(publisher, bundle, regulator_id)
             scopes = _publish_scopes(publisher, bundle)
-            _publish_institutions(publisher, bundle, regulator_id, sources)
+            institutions = _publish_institutions(publisher, bundle, regulator_id, sources)
             regulatory = _publish_regulatory_concepts(publisher, bundle, sources, scopes)
             canonical = _publish_canonical_concepts(publisher, bundle, scopes)
             _publish_mappings(publisher, bundle, scopes, regulatory, canonical)
-            _publish_metrics(publisher, bundle, scopes, canonical)
+            _publish_metrics(publisher, bundle, scopes, institutions, canonical)
     except psycopg.Error as error:
         raise DefinitionPublishError(
             "the database rejected the definitions; nothing was published "

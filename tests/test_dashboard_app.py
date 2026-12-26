@@ -491,3 +491,79 @@ def test_app_multiple_indicators_and_unknown_fallbacks(monkeypatch: pytest.Monke
     at.selectbox[0].select("Créditos / depósitos").run()
     assert not at.exception
     assert ("Alcance", "Banco individual") in [(m.label, m.value) for m in at.metric]
+
+
+def test_app_market_share_shows_coverage_sentence_and_denominator_institution(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("MBM_SUPABASE_URL", BASE_URL)
+    monkeypatch.setenv("MBM_SUPABASE_PUBLISHABLE_KEY", PUBLISHABLE_KEY)
+
+    def share_row(
+        *,
+        institution_code: str,
+        institution_label: str,
+        period_end: str,
+        observation_id: int,
+        metric_value: str,
+    ) -> dict[str, Any]:
+        row = _row(
+            metric_code="loans_market_share",
+            metric_label="Loan market share",
+            institution_code=institution_code,
+            institution_label=institution_label,
+            period_end=period_end,
+            observation_id=observation_id,
+            metric_value=metric_value,
+        )
+        row["inputs"][0]["concept_code"] = "gross_loans"
+        row["inputs"][0]["institution_code"] = "banca_multiple_total"
+        row["inputs"][0]["period_end"] = period_end
+        row["inputs"][0]["registration_code"] = "5"
+        row["inputs"][1]["institution_code"] = institution_code
+        row["inputs"][1]["period_end"] = period_end
+        return row
+
+    dataset = [
+        share_row(
+            institution_code="bank_alpha",
+            institution_label="Banco Alfa",
+            period_end="2026-05-31",
+            observation_id=1,
+            metric_value="0.200040000000000000",
+        ),
+        share_row(
+            institution_code="bank_beta",
+            institution_label="Banco Beta",
+            period_end="2026-05-31",
+            observation_id=2,
+            metric_value="0.150040000000000000",
+        ),
+        share_row(
+            institution_code="bank_alpha",
+            institution_label="Banco Alfa",
+            period_end="2026-06-30",
+            observation_id=3,
+            metric_value="0.210000000000000000",
+        ),
+    ]
+    _install_mock_http(monkeypatch, lambda req: _json_response(req, dataset))
+
+    at = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
+    assert not at.exception
+    assert "Participación en cartera de crédito" in [el.value for el in at.subheader]
+
+    june_md = "\n".join(el.value for el in at.markdown)
+    assert "falta al menos un banco cubierto" in june_md
+    assert "concentran en conjunto" not in june_md
+
+    inputs_df = at.expander[0].dataframe[0].value
+    assert list(inputs_df["Institución"]) == ["Total Banca Múltiple", "Banco Alfa"]
+
+    at.selectbox[0].select("mayo 2026").run()
+    assert not at.exception
+    may_md = "\n".join(el.value for el in at.markdown)
+    assert (
+        "Los bancos cubiertos concentran en conjunto el 35.01% del sistema en este mes."
+        in may_md
+    )

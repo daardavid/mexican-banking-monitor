@@ -28,6 +28,7 @@ from mx_bank_monitor.ingestion.cnbv_historical_series import (
     InstitutionCatalogRow,
     SourcePeriod,
 )
+from mx_bank_monitor.ingestion.cnbv_period_window import WINDOW_INSTITUTIONS
 from mx_bank_monitor.ingestion.cnbv_portfolio import ArtifactFailure, ObservationOutcome
 from mx_bank_monitor.ingestion.cnbv_three_period_slice import (
     THREE_PERIOD_SELECTION,
@@ -60,6 +61,11 @@ PARSER_VERSION = "1"
 POLICY_KEY = "cnbv_slice_clean_root"
 POLICY_VERSION = "1"
 REGISTRATION_TYPE = "cnbv_institution_code"
+AGGREGATE_REGISTRATION_TYPE = "cnbv_aggregate_code"
+REGISTRATION_TYPES: Final[tuple[str, ...]] = (
+    REGISTRATION_TYPE,
+    AGGREGATE_REGISTRATION_TYPE,
+)
 UNIT_CODE = "MXN"
 SCOPE_BY_SALDO: dict[str, str] = {
     "130": "individual_legal_entity",
@@ -285,11 +291,11 @@ def _verify_definitions(
         join registry.institutions as inst using (institution_id)
         join registry.institution_definition_versions as idv using (institution_id)
         where reg.regulator_id = %s
-          and reg.registration_type = %s
+          and reg.registration_type = any(%s)
           and reg.registration_code = any(%s)
         order by inst.institution_id, idv.definition_version desc
         """,
-        (regulator_id, REGISTRATION_TYPE, list(THREE_PERIOD_SELECTION.institutions)),
+        (regulator_id, list(REGISTRATION_TYPES), list(WINDOW_INSTITUTIONS)),
     ).fetchall()
     if any(row[3] != "active" for row in identity_rows):
         raise RegulatorySliceError(
@@ -918,10 +924,10 @@ def _resolve_registrations(
             valid_to
         from registry.regulatory_registrations
         where regulator_id = %s
-          and registration_type = %s
+          and registration_type = any(%s)
           and registration_code = any(%s)
         """,
-        (regulator_id, REGISTRATION_TYPE, list(THREE_PERIOD_SELECTION.institutions)),
+        (regulator_id, list(REGISTRATION_TYPES), list(WINDOW_INSTITUTIONS)),
     ).fetchall()
 
     by_code: dict[str, list[_RegistrationRow]] = {}
