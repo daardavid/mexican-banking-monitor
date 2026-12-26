@@ -16,10 +16,17 @@ import httpx
 import pytest
 from pydantic import ValidationError
 
-from mx_bank_monitor.config.models import percentile_definition_hash
+from mx_bank_monitor.config.models import (
+    Comparability,
+    DefinitionLifecycle,
+    analytics_definition_hash,
+    percentile_definition_hash,
+)
 from mx_bank_monitor.dashboard.data import (
     DEFAULT_ANALYTICS_PATH,
     PUBLIC_METRIC_COLUMNS,
+    RANKING_ROUNDED_DISPLAY_NOTE_ES,
+    RANKING_SCOPE_NOTE_ES,
     DashboardDataError,
     InstitutionSummary,
     MetricInput,
@@ -40,6 +47,10 @@ from mx_bank_monitor.dashboard.data import (
     format_percentile_definition_es,
     format_percentile_missing_months_es,
     format_percentile_summary_es,
+    format_ranking_coverage_es,
+    format_ranking_definition_es,
+    format_ranking_excluded_banks_es,
+    format_ranking_missing_banks_es,
     format_source_locator,
     growth_nominal_note,
     institution_series,
@@ -51,7 +62,10 @@ from mx_bank_monitor.dashboard.data import (
     metric_codes,
     metric_display_decimal,
     missing_institutions_for_month,
+    month_bank_ranking,
     percentile_definition_for_metric,
+    ranking_definition_for_metric,
+    ranking_has_rounded_display_collision,
     require_publishable_key,
     rows_for_metric,
     rows_for_month,
@@ -112,6 +126,7 @@ def _raw_row(
     institution_label: str = "Banco Alfa",
     period_end: str = "2026-06-30",
     observation_id: int = 1,
+    metric_definition_version: int = 1,
     metric_value: str = "0.986299289879092689",
     comparability: str = "EXACT",
     display_format: str = "percent",
@@ -124,7 +139,7 @@ def _raw_row(
         "institution_code": institution_code,
         "period_end": period_end,
         "metric_observation_id": observation_id,
-        "metric_definition_version": 1,
+        "metric_definition_version": metric_definition_version,
         "metric_label": "Loans to deposits",
         "methodology_description": "Divide gross loans by traditional deposits.",
         "institution_label": institution_label,
@@ -869,6 +884,7 @@ def test_analytics_config_loading_and_percentile_texts(tmp_path: Path) -> None:
     missing = load_analytics_config(tmp_path / "missing.yml")
     assert missing.document is None
     assert missing.error_message is not None
+    assert "ranking comparable" in missing.error_message
     assert "percentil histórico" in missing.error_message
 
     broken_path = tmp_path / "analytics.yml"
@@ -876,6 +892,8 @@ def test_analytics_config_loading_and_percentile_texts(tmp_path: Path) -> None:
     broken = load_analytics_config(broken_path)
     assert broken.document is None
     assert broken.error_message is not None
+    assert "ranking comparable" in broken.error_message
+    assert "percentil histórico" in broken.error_message
 
     # 14 months with one gap (Aug 2025): 13 observations ending Jun 2026.
     months = [
@@ -927,3 +945,199 @@ def test_analytics_config_loading_and_percentile_texts(tmp_path: Path) -> None:
     short_res = bank_historical_percentile(rows[1:], "bank_a", date(2026, 6, 30), definition)
     assert "al menos 13 meses" in format_percentile_summary_es(short_res, definition)
     assert "disponibles: 12" in format_percentile_summary_es(short_res, definition)
+
+
+def test_month_bank_ranking_and_spanish_texts() -> None:
+    loaded = load_analytics_config(DEFAULT_ANALYTICS_PATH)
+    assert loaded.document is not None
+    definition = ranking_definition_for_metric(loaded.document, "loans_to_deposits")
+    assert definition is not None
+    assert ranking_definition_for_metric(loaded.document, "unknown_metric") is None
+
+    full_rows = (
+        _model(
+            institution_code="bank_a",
+            institution_label="Banco Alfa",
+            observation_id=1,
+            metric_value="0.95",
+        ),
+        _model(
+            institution_code="bank_b",
+            institution_label="Banco Beta",
+            observation_id=2,
+            metric_value="0.80",
+        ),
+        _model(
+            institution_code="bank_c",
+            institution_label="Banco Gamma",
+            observation_id=3,
+            metric_value="0.80",
+        ),
+        _model(
+            institution_code="bank_d",
+            institution_label="Banco Delta",
+            observation_id=4,
+            metric_value="0.70",
+        ),
+    )
+    full_result = month_bank_ranking(full_rows, date(2026, 6, 30), definition)
+    assert [(entry.position, entry.institution_code) for entry in full_result.entries] == [
+        (1, "bank_a"),
+        (2, "bank_b"),
+        (2, "bank_c"),
+        (4, "bank_d"),
+    ]
+    assert format_ranking_coverage_es(full_result, definition) == (
+        "Cobertura del ranking: 4 de 4 bancos cubiertos con dato comparable."
+    )
+    rows_by_code = {row.institution_code: row for row in full_rows}
+    labels_by_code = {row.institution_code: row.institution_label for row in full_rows}
+    assert not ranking_has_rounded_display_collision(full_result, rows_by_code)
+    assert format_ranking_excluded_banks_es(full_result, rows_by_code) is None
+    assert format_ranking_missing_banks_es(full_result, labels_by_code) is None
+
+    detail = format_ranking_definition_es(
+        definition, full_result, scope_label="Individual legal entity"
+    )
+    assert "comparable_bank_ranking v1" in detail
+    assert analytics_definition_hash(definition)[:12] in detail
+    assert "Banco individual" in detail
+    assert "1, 2, 3, 4" in detail
+    assert "solo a los bancos incluidos en el monitor y no al sistema completo" in (
+        RANKING_SCOPE_NOTE_ES
+    )
+    assert "un valor mayor y no que un banco sea mejor" in RANKING_SCOPE_NOTE_ES
+
+    # Values differing only after 2 displayed decimal places keep distinct positions.
+    near_rows = (
+        _model(
+            institution_code="bank_a",
+            institution_label="Banco Alfa",
+            observation_id=10,
+            metric_value="0.100040000000000000",
+        ),
+        _model(
+            institution_code="bank_b",
+            institution_label="Banco Beta",
+            observation_id=11,
+            metric_value="0.100030000000000000",
+        ),
+        _model(
+            institution_code="bank_proxy",
+            institution_label="Banco Proxy",
+            observation_id=12,
+            metric_value="0.500000000000000000",
+            comparability="PROXY",
+        ),
+        _model(
+            institution_code="bank_missing",
+            institution_label="Banco Ausente",
+            period_end="2026-05-31",
+            observation_id=13,
+            metric_value="0.200000000000000000",
+        ),
+    )
+    near_result = month_bank_ranking(near_rows, date(2026, 6, 30), definition)
+    assert [(entry.position, entry.institution_code) for entry in near_result.entries] == [
+        (1, "bank_a"),
+        (2, "bank_b"),
+    ]
+    near_by_code = {
+        row.institution_code: row for row in near_rows if row.period_end == date(2026, 6, 30)
+    }
+    near_labels = {row.institution_code: row.institution_label for row in near_rows}
+    assert ranking_has_rounded_display_collision(near_result, near_by_code)
+    assert "no son empate" in RANKING_ROUNDED_DISPLAY_NOTE_ES
+    assert format_ranking_coverage_es(near_result, definition) == (
+        "Cobertura del ranking: 2 de 4 bancos cubiertos con dato comparable."
+    )
+    assert format_ranking_excluded_banks_es(near_result, near_by_code) == (
+        "Bancos excluidos del ranking por comparabilidad no permitida: Banco Proxy (aproximada)."
+    )
+    assert format_ranking_missing_banks_es(near_result, near_labels) == (
+        "Bancos cubiertos excluidos del ranking por falta de dato publicado en este mes: "
+        "Banco Ausente."
+    )
+
+    mixed_scope_rows = (
+        _model(institution_code="bank_a", observation_id=20, metric_value="0.90"),
+        _model(
+            institution_code="bank_b",
+            observation_id=21,
+            metric_value="0.80",
+            reporting_scope_code="bank_with_sofom_er",
+        ),
+    )
+    mixed_scope = month_bank_ranking(mixed_scope_rows, date(2026, 6, 30), definition)
+    assert mixed_scope.reason == "mixed_scope"
+    assert "alcances de reporte distintos" in format_ranking_coverage_es(mixed_scope, definition)
+
+    mixed_version_rows = (
+        _model(
+            institution_code="bank_a",
+            observation_id=30,
+            metric_value="0.90",
+            metric_definition_version=1,
+        ),
+        _model(
+            institution_code="bank_b",
+            observation_id=31,
+            metric_value="0.80",
+            metric_definition_version=2,
+        ),
+    )
+    mixed_version = month_bank_ranking(mixed_version_rows, date(2026, 6, 30), definition)
+    assert mixed_version.reason == "mixed_definition_version"
+    assert "versiones distintas de definición" in format_ranking_coverage_es(
+        mixed_version, definition
+    )
+
+    other_metric = _model(
+        metric_code="loans_yoy_growth", institution_code="bank_z", observation_id=40
+    )
+    with_gap = month_bank_ranking(
+        (*mixed_version_rows[:1], other_metric),
+        date(2026, 6, 30),
+        definition,
+        metric_code=mixed_version_rows[0].metric_code,
+    )
+    assert with_gap.missing_value_banks == ("bank_z",)
+    assert with_gap.banks_covered == 2
+
+    one_bank = month_bank_ranking(full_rows[:1], date(2026, 6, 30), definition)
+    assert one_bank.reason == "not_enough_banks"
+    assert "al menos 2 bancos comparables (1 de 1 bancos cubiertos con dato comparable)" in (
+        format_ranking_coverage_es(one_bank, definition)
+    )
+
+
+def test_ranking_follows_its_reviewed_definition_and_not_the_defaults() -> None:
+    document = load_analytics_config(DEFAULT_ANALYTICS_PATH).document
+    assert document is not None
+    shipped = ranking_definition_for_metric(document, "loans_to_deposits")
+    assert shipped is not None
+    rows = (
+        _model(institution_code="bank_a", observation_id=1, metric_value="0.90"),
+        _model(
+            institution_code="bank_b",
+            observation_id=2,
+            metric_value="0.80",
+            comparability="HARMONIZED",
+        ),
+    )
+    month = date(2026, 6, 30)
+    assert month_bank_ranking(rows, month, shipped).reason == "not_enough_banks"
+
+    wider = shipped.model_copy(
+        update={"comparability": (Comparability.EXACT, Comparability.HARMONIZED)}
+    )
+    assert len(month_bank_ranking(rows, month, wider).entries) == 2
+    stricter = wider.model_copy(update={"minimum_banks": 3})
+    assert month_bank_ranking(rows, month, stricter).reason == "not_enough_banks"
+
+    draft = document.model_copy(
+        update={
+            "rankings": (shipped.model_copy(update={"lifecycle": DefinitionLifecycle.RETIRED}),)
+        }
+    )
+    assert ranking_definition_for_metric(draft, "loans_to_deposits") is None

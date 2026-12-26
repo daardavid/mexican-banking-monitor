@@ -13,7 +13,10 @@ import streamlit as st
 from streamlit.testing.v1 import AppTest
 
 from mx_bank_monitor.config.loader import load_analytics_document
-from mx_bank_monitor.config.models import percentile_definition_hash
+from mx_bank_monitor.config.models import (
+    analytics_definition_hash,
+    percentile_definition_hash,
+)
 from mx_bank_monitor.dashboard import data as dashboard_data
 from mx_bank_monitor.dashboard.data import DEFAULT_ANALYTICS_PATH
 from mx_bank_monitor.settings import get_settings
@@ -84,6 +87,7 @@ def _row(
     observation_id: int,
     metric_value: str,
     comparability: str = "EXACT",
+    metric_definition_version: int = 1,
     reporting_scope_code: str = "individual_legal_entity",
     reporting_scope_label: str = "Individual legal entity",
 ) -> dict[str, Any]:
@@ -92,7 +96,7 @@ def _row(
         "institution_code": institution_code,
         "period_end": period_end,
         "metric_observation_id": observation_id,
-        "metric_definition_version": 1,
+        "metric_definition_version": metric_definition_version,
         "metric_label": metric_label,
         "methodology_description": "Divide gross loans by traditional deposits.",
         "institution_label": institution_label,
@@ -199,6 +203,10 @@ def _plotly_specs(at: AppTest) -> list[dict[str, Any]]:
         assert isinstance(raw_spec, str) and raw_spec
         specs.append(json.loads(raw_spec))
     return specs
+
+
+def _expander(at: AppTest, label: str) -> Any:
+    return next(exp for exp in at.expander if exp.label == label)
 
 
 def _assert_no_secrets(at: AppTest) -> None:
@@ -407,15 +415,19 @@ def test_app_normal_data_with_missing_bank_proxy_and_gap(monkeypatch: pytest.Mon
     assert "Banco Beta: 81.23% (aproximado)" in markdown_text
     assert "Sin dato publicado para este mes: Banco Gamma." in markdown_text
 
-    assert [exp.label for exp in at.expander] == ["De dónde sale este dato"]
-    expander_md = "\n".join(el.value for el in at.expander[0].markdown)
+    assert [exp.label for exp in at.expander] == [
+        "Definición del ranking",
+        "De dónde sale este dato",
+    ]
+    lineage = _expander(at, "De dónde sale este dato")
+    expander_md = "\n".join(el.value for el in lineage.markdown)
     assert "Banco individual" in expander_md
     assert "Exacta" in expander_md
     assert "Divide gross loans by traditional deposits." in expander_md
     assert "2026-06-30 12:00:00 (Ciudad de México)" in expander_md
     assert "2026-06-30 12:30:00 (Ciudad de México)" in expander_md
 
-    inputs_df = at.expander[0].dataframe[0].value
+    inputs_df = lineage.dataframe[0].value
     assert list(inputs_df["Concepto"]) == [
         "Captación tradicional",
         "Cartera de crédito bruta",
@@ -437,14 +449,17 @@ def test_app_normal_data_with_missing_bank_proxy_and_gap(monkeypatch: pytest.Mon
     assert not at.exception
     assert len(_plotly_specs(at)) == 1
     assert "75.00%" in "\n".join(el.value for el in at.markdown)
-    assert "Armonizada" in "\n".join(el.value for el in at.expander[0].markdown)
+    assert "Armonizada" in "\n".join(
+        el.value for el in _expander(at, "De dónde sale este dato").markdown
+    )
     _assert_no_secrets(at)
 
     # PROXY bank in the selected month shows "Aproximada" in the expander.
     at.selectbox[1].select("Banco Beta").run()
     assert not at.exception
-    assert "Aproximada" in "\n".join(el.value for el in at.expander[0].markdown)
-    assert list(at.expander[0].dataframe[0].value["Comparabilidad"]) == ["Aproximada"] * 2
+    beta_lineage = _expander(at, "De dónde sale este dato")
+    assert "Aproximada" in "\n".join(el.value for el in beta_lineage.markdown)
+    assert list(beta_lineage.dataframe[0].value["Comparabilidad"]) == ["Aproximada"] * 2
     # Its approximate month is a gap in the line and is named in text.
     assert [value is None for value in _plotly_specs(at)[1]["data"][0]["y"]] == [False, False, True]
     assert "Valores aproximados, no comparables con los demás: junio 2026 81.23%." in [
@@ -455,7 +470,9 @@ def test_app_normal_data_with_missing_bank_proxy_and_gap(monkeypatch: pytest.Mon
     # Missing bank in the selected month shows an honest notice inside the expander.
     at.selectbox[1].select("Banco Gamma").run()
     assert not at.exception
-    assert any("Sin dato publicado" in el.value for el in at.expander[0].info)
+    assert any(
+        "Sin dato publicado" in el.value for el in _expander(at, "De dónde sale este dato").info
+    )
     _assert_no_secrets(at)
 
 
@@ -561,7 +578,7 @@ def test_app_market_share_shows_coverage_sentence_and_denominator_institution(
     assert "falta al menos un banco cubierto" in june_md
     assert "concentran en conjunto" not in june_md
 
-    inputs_df = at.expander[0].dataframe[0].value
+    inputs_df = _expander(at, "De dónde sale este dato").dataframe[0].value
     assert list(inputs_df["Institución"]) == ["Total Banca Múltiple", "Banco Alfa"]
 
     at.selectbox[0].select("mayo 2026").run()
@@ -687,12 +704,18 @@ def test_app_growth_negative_values_input_months_and_historical_percentile(
 
     definition = load_analytics_document(DEFAULT_ANALYTICS_PATH).percentiles[0]
     expected_hash_prefix = percentile_definition_hash(definition)[:12]
-    expander_md = "\n".join(el.value for el in at.expander[0].markdown)
+    lineage = _expander(at, "De dónde sale este dato")
+    expander_md = "\n".join(el.value for el in lineage.markdown)
     assert f"historical_percentile v1 (hash `{expected_hash_prefix}`)" in expander_md
     assert "agosto 2025" in expander_md
 
-    inputs_df = at.expander[0].dataframe[0].value
+    inputs_df = lineage.dataframe[0].value
     assert list(inputs_df["Mes"]) == ["junio 2025", "junio 2026"]
+
+    ranking_df = at.dataframe[0].value
+    assert list(ranking_df["Posición"]) == [1, 2]
+    assert list(ranking_df["Banco"]) == ["Banco Alfa", "Banco Beta"]
+    assert list(ranking_df["Valor"]) == ["14.00%", "-5.23%"]
 
     # Switch to Banco Beta: negative line chart point and not_enough_history percentile text.
     at.selectbox[1].select("Banco Beta").run()
@@ -733,6 +756,200 @@ def test_app_missing_or_invalid_analytics_config_warns_and_keeps_page_working(
 
     assert not at.exception
     assert len(at.warning) == 1
+    assert "ranking comparable" in at.warning[0].value
     assert "percentil histórico" in at.warning[0].value
+    assert "Ranking de bancos cubiertos" not in [el.value for el in at.subheader]
     assert ("Mes", "junio 2026") in [(m.label, m.value) for m in at.metric]
     assert len(at.dataframe) >= 1
+
+
+def test_app_comparable_bank_ranking_table_ties_coverage_and_rounding(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("MBM_SUPABASE_URL", BASE_URL)
+    monkeypatch.setenv("MBM_SUPABASE_PUBLISHABLE_KEY", PUBLISHABLE_KEY)
+
+    dataset = [
+        _row(
+            institution_code="bank_alpha",
+            institution_label="Banco Alfa",
+            period_end="2026-06-30",
+            observation_id=1,
+            metric_value="0.950000000000000000",
+        ),
+        _row(
+            institution_code="bank_gamma",
+            institution_label="Banco Gamma",
+            period_end="2026-06-30",
+            observation_id=3,
+            metric_value="0.800000000000000000",
+        ),
+        _row(
+            institution_code="bank_beta",
+            institution_label="Banco Beta",
+            period_end="2026-06-30",
+            observation_id=2,
+            metric_value="0.800000000000000000",
+        ),
+        _row(
+            institution_code="bank_delta",
+            institution_label="Banco Delta",
+            period_end="2026-06-30",
+            observation_id=4,
+            metric_value="0.700040000000000000",
+        ),
+        _row(
+            institution_code="bank_epsilon",
+            institution_label="Banco Épsilon",
+            period_end="2026-06-30",
+            observation_id=5,
+            metric_value="0.700030000000000000",
+        ),
+        _row(
+            institution_code="bank_zeta",
+            institution_label="Banco Zeta",
+            period_end="2026-06-30",
+            observation_id=6,
+            metric_value="0.990000000000000000",
+            comparability="PROXY",
+        ),
+        _row(
+            institution_code="bank_eta",
+            institution_label="Banco Eta",
+            period_end="2026-05-31",
+            observation_id=7,
+            metric_value="0.650000000000000000",
+        ),
+    ]
+    _install_mock_http(monkeypatch, lambda req: _json_response(req, dataset))
+
+    at = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
+
+    assert not at.exception
+    assert "Ranking de bancos cubiertos" in [el.value for el in at.subheader]
+
+    ranking_df = at.dataframe[0].value
+    assert list(ranking_df.columns) == ["Posición", "Banco", "Valor"]
+    assert list(ranking_df["Posición"]) == [1, 2, 2, 4, 5]
+    assert list(ranking_df["Banco"]) == [
+        "Banco Alfa",
+        "Banco Beta",
+        "Banco Gamma",
+        "Banco Delta",
+        "Banco Épsilon",
+    ]
+    assert list(ranking_df["Valor"]) == ["95.00%", "80.00%", "80.00%", "70.00%", "70.00%"]
+
+    page_md = "\n".join(el.value for el in at.markdown)
+    assert "Cobertura del ranking: 5 de 7 bancos cubiertos con dato comparable." in page_md
+    assert "no son empate" in page_md
+    assert (
+        "Bancos excluidos del ranking por comparabilidad no permitida: Banco Zeta (aproximada)."
+        in page_md
+    )
+    assert (
+        "Bancos cubiertos excluidos del ranking por falta de dato publicado en este mes: "
+        "Banco Eta."
+        in page_md
+    )
+    assert "solo a los bancos incluidos en el monitor y no al sistema completo" in page_md
+    assert "un valor mayor y no que un banco sea mejor" in page_md
+
+    definition = load_analytics_document(DEFAULT_ANALYTICS_PATH).rankings[0]
+    expected_hash = analytics_definition_hash(definition)[:12]
+    ranking_exp = _expander(at, "Definición del ranking")
+    ranking_exp_md = "\n".join(el.value for el in ranking_exp.markdown)
+    assert f"comparable_bank_ranking v1 (hash `{expected_hash}`)" in ranking_exp_md
+
+
+@pytest.mark.parametrize(
+    ("case", "extra_kwargs", "expected_text"),
+    [
+        (
+            "mixed_scope",
+            {
+                "reporting_scope_code": "bank_with_sofom_er",
+                "reporting_scope_label": "Bank with SOFOM ER",
+            },
+            "alcances de reporte distintos",
+        ),
+        (
+            "mixed_definition_version",
+            {"metric_definition_version": 2},
+            "versiones distintas de definición",
+        ),
+    ],
+)
+def test_app_ranking_blocks_mixed_scope_and_mixed_version(
+    monkeypatch: pytest.MonkeyPatch,
+    case: str,
+    extra_kwargs: dict[str, Any],
+    expected_text: str,
+) -> None:
+    monkeypatch.setenv("MBM_SUPABASE_URL", BASE_URL)
+    monkeypatch.setenv("MBM_SUPABASE_PUBLISHABLE_KEY", PUBLISHABLE_KEY)
+
+    dataset = [
+        _row(
+            institution_code="bank_alpha",
+            institution_label="Banco Alfa",
+            period_end="2026-06-30",
+            observation_id=1,
+            metric_value="0.950000000000000000",
+        ),
+        _row(
+            institution_code="bank_beta",
+            institution_label="Banco Beta",
+            period_end="2026-06-30",
+            observation_id=2,
+            metric_value="0.800000000000000000",
+            **extra_kwargs,
+        ),
+    ]
+    _install_mock_http(monkeypatch, lambda req: _json_response(req, dataset))
+
+    at = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
+
+    assert not at.exception, case
+    assert "Ranking de bancos cubiertos" in [el.value for el in at.subheader]
+    assert expected_text in "\n".join(el.value for el in at.markdown)
+    # Only the lineage inputs table and the month table exist; no ranking table is drawn.
+    assert all("Posición" not in list(df.value.columns) for df in at.dataframe)
+
+
+def test_app_ranking_counts_a_bank_known_only_by_another_metric(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("MBM_SUPABASE_URL", BASE_URL)
+    monkeypatch.setenv("MBM_SUPABASE_PUBLISHABLE_KEY", PUBLISHABLE_KEY)
+    dataset = [
+        _row(
+            metric_code=metric_code,
+            institution_code=code,
+            institution_label=label,
+            period_end="2026-06-30",
+            observation_id=number,
+            metric_value="0.500000000000000000",
+        )
+        for number, (metric_code, code, label) in enumerate(
+            (
+                ("loans_market_share", "bank_alpha", "Banco Alfa"),
+                ("loans_market_share", "bank_beta", "Banco Beta"),
+                ("loans_to_deposits", "bank_alpha", "Banco Alfa"),
+                ("loans_to_deposits", "bank_beta", "Banco Beta"),
+                ("loans_to_deposits", "bank_star", "Banco *Estrella*"),
+            ),
+            start=1,
+        )
+    ]
+    _install_mock_http(monkeypatch, lambda req: _json_response(req, dataset))
+
+    at = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
+    at.selectbox[0].select("Participación en cartera de crédito").run()
+
+    assert not at.exception
+    page = "\n".join(el.value for el in at.markdown)
+    assert "Cobertura del ranking: 2 de 3 bancos cubiertos con dato comparable." in page
+    assert "por falta de dato publicado en este mes: Banco \\*Estrella\\*." in page
+    assert [el.value for el in at.metric][1] == "2 de 3"
+    assert any("de cualquier indicador" in el.value for el in at.caption)

@@ -17,6 +17,8 @@ import streamlit as st
 from mx_bank_monitor.config.models import PercentileDefinition
 from mx_bank_monitor.dashboard.data import (
     DEFAULT_ANALYTICS_PATH,
+    RANKING_ROUNDED_DISPLAY_NOTE_ES,
+    RANKING_SCOPE_NOTE_ES,
     REQUEST_TIMEOUT_SECONDS,
     DashboardDataError,
     InstitutionSummary,
@@ -39,6 +41,10 @@ from mx_bank_monitor.dashboard.data import (
     format_percentile_definition_es,
     format_percentile_missing_months_es,
     format_percentile_summary_es,
+    format_ranking_coverage_es,
+    format_ranking_definition_es,
+    format_ranking_excluded_banks_es,
+    format_ranking_missing_banks_es,
     format_source_locator,
     growth_nominal_note,
     institution_series,
@@ -48,7 +54,10 @@ from mx_bank_monitor.dashboard.data import (
     market_share_coverage_sentence,
     metric_codes,
     missing_institutions_for_month,
+    month_bank_ranking,
     percentile_definition_for_metric,
+    ranking_definition_for_metric,
+    ranking_has_rounded_display_collision,
     rows_for_metric,
     rows_for_month,
     with_unique_labels,
@@ -255,7 +264,7 @@ def _render_summary_tiles(
     col_banks.metric("Bancos con dato publicado", f"{len(month_rows)} de {total_banks}")
     col_scope.metric("Alcance", scope_text)
     st.caption(
-        "El total cuenta los bancos con algún mes publicado de este indicador. "
+        "El total cuenta los bancos con algún mes publicado de cualquier indicador. "
         "Un banco o un mes sin ningún valor publicado no aparece en esta página."
     )
 
@@ -287,6 +296,68 @@ def _render_month_chart(
     if missing_banks:
         names = _markdown_text(", ".join(bank.institution_label for bank in missing_banks))
         st.markdown(f"Sin dato publicado para este mes: {names}.")
+
+
+def _render_ranking_section(
+    selected_code: str,
+    metrics: Sequence[PublishedMetric],
+    month_rows: Sequence[PublishedMetric],
+    selected_month: date,
+    analytics_config: LoadedAnalyticsConfig,
+) -> None:
+    if analytics_config.document is None:
+        return
+    definition = ranking_definition_for_metric(analytics_config.document, selected_code)
+    st.subheader("Ranking de bancos cubiertos")
+    if definition is None:
+        st.markdown("Este indicador no tiene un ranking definido.")
+        return
+
+    result = month_bank_ranking(
+        metrics, selected_month, definition, metric_code=selected_code
+    )
+    rows_by_code = {row.institution_code: row for row in month_rows}
+    covered_banks = institutions_for_metric(metrics)
+    labels_by_code = {bank.institution_code: bank.institution_label for bank in covered_banks}
+    escaped_labels = {code: _markdown_text(label) for code, label in labels_by_code.items()}
+
+    if result.entries:
+        ranking_df = pd.DataFrame(
+            {
+                "Posición": [entry.position for entry in result.entries],
+                "Banco": [labels_by_code[entry.institution_code] for entry in result.entries],
+                "Valor": [
+                    format_metric_value(rows_by_code[entry.institution_code])
+                    for entry in result.entries
+                ],
+            }
+        )
+        st.dataframe(ranking_df, hide_index=True)
+
+    st.markdown(format_ranking_coverage_es(result, definition))
+    if result.entries and ranking_has_rounded_display_collision(result, rows_by_code):
+        st.markdown(RANKING_ROUNDED_DISPLAY_NOTE_ES)
+    excluded_line = format_ranking_excluded_banks_es(result, rows_by_code, escaped_labels)
+    if excluded_line is not None:
+        st.markdown(excluded_line)
+    missing_line = format_ranking_missing_banks_es(result, escaped_labels)
+    if missing_line is not None:
+        st.markdown(missing_line)
+    if result.entries:
+        st.markdown(RANKING_SCOPE_NOTE_ES)
+
+    scope_fallback = next(
+        (
+            row.reporting_scope_label
+            for row in month_rows
+            if row.reporting_scope_code == result.reporting_scope_code
+        ),
+        None,
+    )
+    with st.expander("Definición del ranking"):
+        st.markdown(
+            format_ranking_definition_es(definition, result, scope_label=scope_fallback)
+        )
 
 
 def _render_lineage_expander(
@@ -431,9 +502,7 @@ def _render_bank_section(
 
     percentile_definition: PercentileDefinition | None = None
     percentile_result: HistoricalPercentileResult | None = None
-    if analytics_config.error_message is not None:
-        st.warning(analytics_config.error_message)
-    elif analytics_config.document is not None:
+    if analytics_config.document is not None:
         percentile_definition = percentile_definition_for_metric(
             analytics_config.document, selected_code
         )
@@ -549,6 +618,9 @@ def main() -> None:
 
     _render_summary_tiles(month_rows, total_banks, selected_month)
     _render_month_chart(selected_code, month_rows, missing_banks)
+    if analytics_config.error_message is not None:
+        st.warning(analytics_config.error_message)
+    _render_ranking_section(selected_code, metrics, month_rows, selected_month, analytics_config)
     _render_bank_section(
         selected_code, metric_rows, month_rows, selected_month, analytics_config
     )

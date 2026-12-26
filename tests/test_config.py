@@ -15,7 +15,14 @@ from mx_bank_monitor.config import (
     load_config_bundle,
     normalize_institution_alias,
 )
-from mx_bank_monitor.config.models import Comparability, PercentileMethod
+from mx_bank_monitor.config.models import (
+    Comparability,
+    PercentileMethod,
+    RankingOrder,
+    RankingTieMethod,
+    analytics_definition_hash,
+    percentile_definition_hash,
+)
 
 runner = CliRunner()
 
@@ -140,6 +147,7 @@ def _valid_documents() -> dict[str, dict[str, Any]]:
         "analytics.yml": {
             "schema_version": 2,
             "percentiles": [],
+            "rankings": [],
         },
     }
 
@@ -283,6 +291,22 @@ def test_repository_config_bundle_is_valid_and_deterministic() -> None:
     assert percentile.comparability == (Comparability.EXACT,)
     assert percentile.method is PercentileMethod.MID_RANK
     assert percentile.metric_codes == (
+        "loans_to_deposits",
+        "loans_market_share",
+        "deposits_market_share",
+        "loans_yoy_growth",
+        "deposits_yoy_growth",
+    )
+    assert len(first.analytics.rankings) == 1
+    ranking = first.analytics.rankings[0]
+    assert ranking.code == "comparable_bank_ranking"
+    assert ranking.definition_version == 1
+    assert ranking.lifecycle.value == "active"
+    assert ranking.comparability == (Comparability.EXACT,)
+    assert ranking.order is RankingOrder.DESCENDING
+    assert ranking.tie_method is RankingTieMethod.COMPETITION
+    assert ranking.minimum_banks == 2
+    assert ranking.metric_codes == (
         "loans_to_deposits",
         "loans_market_share",
         "deposits_market_share",
@@ -1130,6 +1154,7 @@ def test_validate_config_cli_reports_success_and_clean_failure(tmp_path: Path) -
     assert valid.exit_code == 0
     assert "config valid: schema_version=2 sources=1 institutions=0" in valid.output
     assert "percentiles=0" in valid.output
+    assert "rankings=0" in valid.output
 
     (config_dir / "concepts.yml").write_text("concepts: [\n", encoding="utf-8")
     invalid = runner.invoke(cli.app, ["validate-config", "--config-dir", str(config_dir)])
@@ -1243,3 +1268,128 @@ def test_analytics_percentile_comparability_validation(
 
     with pytest.raises(ConfigValidationError, match=match):
         load_config_bundle(config_dir)
+
+
+def _ranking() -> dict[str, Any]:
+    return {
+        "code": "comparable_bank_ranking",
+        "definition_version": 1,
+        "label": "Comparable bank ranking",
+        "lifecycle": "active",
+        "comparability": ["EXACT"],
+        "order": "descending",
+        "tie_method": "competition",
+        "minimum_banks": 2,
+        "methodology_description": "Strict ranking of covered banks by exact metric value.",
+        "metric_codes": ["loans_to_deposits"],
+    }
+
+
+def test_analytics_ranking_contract_extra_fields_and_shared_hash(tmp_path: Path) -> None:
+    documents = _valid_documents()
+    documents["analytics.yml"]["percentiles"] = [_percentile()]
+    documents["analytics.yml"]["rankings"] = [_ranking()]
+    config_dir = tmp_path / "config"
+    _write_bundle(config_dir, documents)
+
+    bundle = load_config_bundle(config_dir)
+    assert len(bundle.analytics.rankings) == 1
+    ranking = bundle.analytics.rankings[0]
+    percentile = bundle.analytics.percentiles[0]
+    assert ranking.code == "comparable_bank_ranking"
+    assert len(analytics_definition_hash(ranking)) == 64
+    assert analytics_definition_hash(percentile) == percentile_definition_hash(percentile)
+
+    documents["analytics.yml"]["rankings"][0]["extra_key"] = "forbidden"
+    _write_bundle(config_dir, documents)
+    with pytest.raises(ConfigValidationError, match="Extra inputs are not permitted"):
+        load_config_bundle(config_dir)
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "match"),
+    [
+        ("minimum_banks", 1, "greater than or equal to 2"),
+        ("minimum_banks", True, "valid integer"),
+        ("order", "ascending", "Input should be"),
+        ("tie_method", "dense", "Input should be"),
+    ],
+)
+def test_analytics_ranking_bounds_and_vocabularies(
+    tmp_path: Path, field: str, value: object, match: str
+) -> None:
+    documents = _valid_documents()
+    item = _ranking()
+    item[field] = value
+    documents["analytics.yml"]["rankings"] = [item]
+    config_dir = tmp_path / "config"
+    _write_bundle(config_dir, documents)
+
+    with pytest.raises(ConfigValidationError, match=match):
+        load_config_bundle(config_dir)
+
+
+def test_analytics_ranking_codes_and_metric_references_validated(tmp_path: Path) -> None:
+    config_dir = tmp_path / "config"
+
+    documents = _valid_documents()
+    documents["analytics.yml"]["rankings"] = [_ranking(), _ranking()]
+    _write_bundle(config_dir, documents)
+    with pytest.raises(ConfigValidationError, match="duplicate ranking code"):
+        load_config_bundle(config_dir)
+
+    documents = _valid_documents()
+    item = _ranking()
+    item["metric_codes"] = ["loans_to_deposits", "loans_to_deposits"]
+    documents["analytics.yml"]["rankings"] = [item]
+    _write_bundle(config_dir, documents)
+    with pytest.raises(ConfigValidationError, match="duplicate metric code: loans_to_deposits"):
+        load_config_bundle(config_dir)
+
+    item["metric_codes"] = ["missing_metric"]
+    _write_bundle(config_dir, documents)
+    with pytest.raises(ConfigValidationError, match="references unknown metric missing_metric"):
+        load_config_bundle(config_dir)
+
+    item["metric_codes"] = []
+    _write_bundle(config_dir, documents)
+    with pytest.raises(ConfigValidationError, match="metric_codes must not be empty"):
+        load_config_bundle(config_dir)
+
+
+@pytest.mark.parametrize(
+    ("comparability", "match"),
+    [
+        ([], "comparability must not be empty"),
+        (["EXACT", "EXACT"], "duplicate comparability class"),
+        (["PROXY"], "ranking comparability cannot include PROXY"),
+        (["NOT_COMPARABLE"], "ranking comparability cannot include NOT_COMPARABLE"),
+    ],
+)
+def test_analytics_ranking_comparability_validation(
+    tmp_path: Path, comparability: list[str], match: str
+) -> None:
+    documents = _valid_documents()
+    item = _ranking()
+    item["comparability"] = comparability
+    documents["analytics.yml"]["rankings"] = [item]
+    config_dir = tmp_path / "config"
+    _write_bundle(config_dir, documents)
+
+    with pytest.raises(ConfigValidationError, match=match):
+        load_config_bundle(config_dir)
+
+
+def test_analytics_allows_one_active_ranking_per_metric(tmp_path: Path) -> None:
+    documents = _valid_documents()
+    second = _ranking()
+    second["code"] = "another_ranking"
+    documents["analytics.yml"]["rankings"] = [_ranking(), second]
+    config_dir = tmp_path / "config"
+    _write_bundle(config_dir, documents)
+    with pytest.raises(ConfigValidationError, match="metric with an active ranking"):
+        load_config_bundle(config_dir)
+
+    second["lifecycle"] = "retired"
+    _write_bundle(config_dir, documents)
+    assert len(load_config_bundle(config_dir).analytics.rankings) == 2
