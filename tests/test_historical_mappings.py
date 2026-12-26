@@ -12,10 +12,11 @@ from test_metric_engine import _calculate
 from test_regulatory_slice import GIT_SHA, _build_outcome, _bundle_and_source, _rows
 
 from mx_bank_monitor.ingestion.artifacts import LocalArtifactStore
+from mx_bank_monitor.ingestion.cnbv_period_window import MIN_BACKFILL_PERIOD
 from mx_bank_monitor.persistence.backfill import run_backfill
 
-FIRST_MAPPED_DAY = date(2025, 1, 1)
-MONTHS = ("202412", "202501", "202512", "202601")
+FIRST_MAPPED_DAY = date(2022, 1, 1)
+MONTHS = ("202201", "202312", "202412", "202501", "202601")
 
 
 def _first_reviewed_year_only(documents: dict[str, Any]) -> None:
@@ -51,6 +52,10 @@ def test_every_mapping_is_exact_open_and_starts_on_the_same_reviewed_day() -> No
         assert item.reporting_scope_code == "individual_legal_entity"
 
 
+def test_no_mapping_starts_before_the_first_month_that_may_be_loaded() -> None:
+    assert FIRST_MAPPED_DAY.strftime("%Y%m") == MIN_BACKFILL_PERIOD
+
+
 def test_historical_batch_adds_the_new_months_and_keeps_the_earlier_ones(
     migrated_database_url: str, tmp_path: Path
 ) -> None:
@@ -71,6 +76,4 @@ def test_historical_batch_adds_the_new_months_and_keeps_the_earlier_ones(
 
     _publish_definitions(migrated_database_url)
     _calculate(migrated_database_url, metric)
-    assert _metric_months(migrated_database_url) == [
-        month for month in MONTHS if month >= FIRST_MAPPED_DAY.strftime("%Y%m")
-    ]
+    assert _metric_months(migrated_database_url) == list(MONTHS)

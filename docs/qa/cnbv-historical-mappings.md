@@ -24,9 +24,31 @@ checks support each batch. All use the source file described in `docs/qa/cnbv-ba
 | --- | --- | --- | --- | --- |
 | Fiscal year 2026 | 1 | 2026-01-01 | 80 of 80 for each total | June 2026 |
 | 2025 to 2026 | 2 | 2025-01-01 | 96 of 96 more for each total | June 2025, December 2025 |
+| 2022 to 2024 | 3 | 2022-01-01 | 288 of 288 more for each total | December 2022, December 2024 |
 
 Each batch is a new mapping version with an earlier start. The highest version that covers a day decides
 (ADR 0008), so months that were already mapped keep the same meaning.
+
+## Quality report per year
+
+`mbm backfill-report` over the local load of the real file:
+
+| Year | Ready months | Facts | Warnings |
+| --- | --- | --- | --- |
+| 2022 | 12 of 12 | 288 | 0 |
+| 2023 | 12 of 12 | 288 | 0 |
+| 2024 | 12 of 12 | 288 | 0 |
+| 2025 | 12 of 12 | 288 | 0 |
+
+On the two dates of the last batch, Banregio's loans and net income differ from the bulletin of the same
+month, because CNBV restated them later. The restated values match (see `docs/qa/cnbv-backfill-pilot.md`).
+The monitor holds the values that CNBV publishes today, not the ones first printed in 2022 or 2024.
+
+## Before January 2022
+
+The mappings stop there on purpose. The accounting criteria changed on that date, and CNBV states that the
+series is not comparable across it. An earlier start needs its own review and probably another
+comparability class.
 
 ## Concepts left out
 
