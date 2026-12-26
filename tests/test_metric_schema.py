@@ -597,7 +597,7 @@ def test_access_rls_and_schema_inventory(migrated_database_url: str) -> None:
 
 
 def _add_mapping_version(env: MetricEnv, column: str, value: str) -> UUID:
-    """Store version 2 of the loans mapping with one column changed."""
+    """Store the next version of the loans mapping with one column changed."""
     columns = [
         "concept_mapping_id", "canonical_concept_id", "reporting_scope_id",
         "canonical_concept_version_id", "definition_version", "valid_from", "valid_to",
@@ -611,7 +611,7 @@ def _add_mapping_version(env: MetricEnv, column: str, value: str) -> UUID:
     ).format(
         sql.SQL(", ").join(map(sql.Identifier, columns)),
         sql.SQL(", ").join(
-            sql.SQL("2") if name == "definition_version"
+            sql.SQL("definition_version + 1") if name == "definition_version"
             else sql.Literal(value) if name == column
             else sql.Identifier(name)
             for name in columns

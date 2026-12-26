@@ -55,8 +55,9 @@ the later backfill.
 A run blocks unless the catalog label of every target institution and concept equals the published
 label. A code is never resolved by name.
 
-Mappings are valid from `2026-01-01`, the fiscal year reviewed here. CNBV states that January 2022
-broke comparability, so earlier periods need the later historical mapping work.
+Mappings were first valid from `2026-01-01`, the fiscal year reviewed here. CNBV states that January 2022
+broke comparability, so earlier periods need a reviewed mapping version. The current start date is in
+`config/mappings.yml`, and the evidence for each batch is in `docs/qa/cnbv-historical-mappings.md`.
 
 ### Definitions publisher
 

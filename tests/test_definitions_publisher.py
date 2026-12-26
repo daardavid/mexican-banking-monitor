@@ -261,8 +261,13 @@ def test_new_canonical_version_needs_and_accepts_a_new_mapping_pin(
         _bump_canonical(documents)
         for mapping in documents["mappings"]["mappings"]:
             if mapping["canonical_concept_code"] == "gross_loans":
-                mapping["definition_version"] = 2
+                mapping["definition_version"] += 1
 
+    current = next(
+        item.definition_version
+        for item in _bundle().mappings.mappings
+        if item.canonical_concept_code == "gross_loans"
+    )
     _publish(migrated_database_url, _bundle())
 
     assert _publish(migrated_database_url, _bundle(edit), SHA_2) == PublishReport(2, 17)
@@ -273,7 +278,7 @@ def test_new_canonical_version_needs_and_accepts_a_new_mapping_pin(
         "join semantic.canonical_concept_versions cv using (canonical_concept_version_id) "
         "join semantic.canonical_concepts c on c.canonical_concept_id = cv.canonical_concept_id "
         "where c.concept_code = 'gross_loans' order by 1",
-    ) == [(1, 1), (2, 2)]
+    ) == [(current, 1), (current + 1, 2)]
 
 
 def test_new_institution_version_keeps_its_registration(migrated_database_url: str) -> None:
