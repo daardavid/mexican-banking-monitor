@@ -1,7 +1,7 @@
 schema_version: 2
 
 # Versioned definitions for analytical views derived from public.regulatory_bank_metrics_v1.
-# These definitions live in Git and are not published to the database (ADR 0019, ADR 0020).
+# These definitions live in Git and are not published to the database (ADR 0019, ADR 0020, ADR 0021).
 percentiles:
   - code: historical_percentile
     definition_version: 1
@@ -29,6 +29,76 @@ rankings:
     tie_method: competition
     minimum_banks: 2
     methodology_description: Strict monthly ranking of covered banks with exact comparability, matching reporting scope, and matching metric definition version, ordered from highest to lowest exact value with standard competition ties (1, 2, 2, 4).
+    metric_codes:
+      - loans_to_deposits
+      - loans_market_share
+      - deposits_market_share
+      - loans_yoy_growth
+      - deposits_yoy_growth
+
+drivers:
+  - code: ratio_input_effects
+    definition_version: 1
+    label: Ratio input effects
+    lifecycle: active
+    method: midpoint
+    comparability: [EXACT]
+    methodology_description: Exact midpoint decomposition of the monthly change in a ratio metric (or growth ratio minus 1) into the effect of its numerator input and the effect of its denominator input, using exact Fraction arithmetic over consecutive comparable observations of the same metric definition version.
+    metrics:
+      - metric_code: loans_to_deposits
+        numerator_role: numerator
+        denominator_role: denominator
+      - metric_code: loans_market_share
+        numerator_role: numerator
+        denominator_role: denominator
+      - metric_code: deposits_market_share
+        numerator_role: numerator
+        denominator_role: denominator
+      - metric_code: loans_yoy_growth
+        numerator_role: current
+        denominator_role: base
+        constant_offset: -1
+      - metric_code: deposits_yoy_growth
+        numerator_role: current
+        denominator_role: base
+        constant_offset: -1
+
+alerts:
+  - code: historical_extreme
+    definition_version: 1
+    label: Historical extreme
+    lifecycle: active
+    kind: percentile_extreme
+    comparability: [EXACT]
+    percentile_code: historical_percentile
+    percentile_definition_version: 1
+    low: 5
+    high: 95
+    methodology_description: Flags a bank when its monthly historical percentile (computed by historical_percentile v1) is at or below 5 or at or above 95.
+    metric_codes:
+      - loans_to_deposits
+      - loans_yoy_growth
+      - deposits_yoy_growth
+  - code: largest_monthly_change
+    definition_version: 1
+    label: Largest monthly change
+    lifecycle: active
+    kind: largest_change
+    comparability: [EXACT]
+    window_months: 36
+    minimum_changes: 12
+    methodology_description: Flags a bank when the absolute change from the immediately previous calendar month is strictly larger than every other consecutive monthly change of that bank in the trailing 36-month window, requiring at least 12 earlier consecutive comparable changes of the same metric definition version.
+    metric_codes:
+      - loans_to_deposits
+      - loans_market_share
+      - deposits_market_share
+  - code: missing_value
+    definition_version: 1
+    label: Missing value
+    lifecycle: active
+    kind: missing_value
+    comparability: [EXACT]
+    methodology_description: Flags a covered bank that has a comparable published value in the immediately previous calendar month and none in the selected month while at least one other covered bank has a comparable published value in the selected month.
     metric_codes:
       - loans_to_deposits
       - loans_market_share

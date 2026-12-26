@@ -12,7 +12,9 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation, localcontext
+from fractions import Fraction
 from pathlib import Path
+from types import MappingProxyType
 from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
@@ -31,12 +33,37 @@ from pydantic import (
 
 from mx_bank_monitor.config.loader import ConfigValidationError, load_analytics_document
 from mx_bank_monitor.config.models import (
+    AlertDefinition,
     AnalyticsDocument,
     DefinitionLifecycle,
+    DriverDefinition,
+    DriverMetricSpec,
+    LargestChangeAlertDefinition,
     PercentileDefinition,
+    PercentileExtremeAlertDefinition,
     RankingDefinition,
     analytics_definition_hash,
 )
+from mx_bank_monitor.domain.alerts import (
+    AlertEvaluationResult,
+    AlertObservation,
+    AlertRule,
+    LargestChangeFacts,
+    LargestChangeRule,
+    MissingValueFacts,
+    MissingValueRule,
+    PercentileExtremeFacts,
+    PercentileExtremeRule,
+    TriggeredAlert,
+    evaluate_alerts,
+)
+from mx_bank_monitor.domain.drivers import (
+    DriverInputFact,
+    DriverObservation,
+    RatioDriverResult,
+    calculate_ratio_input_effects,
+)
+from mx_bank_monitor.domain.metric_engine import round_half_even
 from mx_bank_monitor.domain.percentiles import (
     HistoricalObservation,
     HistoricalPercentileResult,
@@ -125,6 +152,29 @@ RANKING_ROUNDED_DISPLAY_NOTE_ES = (
     "El orden usa valores exactos; posiciones distintas con el mismo valor mostrado no "
     "son empate y difieren en decimales posteriores."
 )
+ALERTS_NEUTRALITY_NOTE_ES = (
+    "Una alerta señala un dato inusual para revisar y no constituye una opinión sobre el banco."
+)
+_ALERT_METRIC_PHRASES_ES: Mapping[str, str] = {
+    "loans_to_deposits": "la relación créditos / depósitos",
+    "loans_market_share": "la participación en cartera",
+    "deposits_market_share": "la participación en captación",
+    "loans_yoy_growth": "el crecimiento anual de cartera",
+    "deposits_yoy_growth": "el crecimiento anual de captación",
+}
+_ALERT_LABELS_ES: Mapping[str, str] = {
+    "historical_extreme": "Extremo histórico",
+    "largest_monthly_change": "Mayor cambio mensual",
+    "missing_value": "Dato faltante",
+}
+_ALERT_REASON_LABELS_ES: Mapping[str, str] = {
+    "missing_value": "Sin dato publicado en este mes",
+    "missing_previous_month": "Sin dato publicado en el mes anterior",
+    "not_comparable": "Comparabilidad no permitida para la regla",
+    "mixed_definition_version": "Versión distinta de definición del indicador",
+    "not_enough_history": "Historia insuficiente en la ventana",
+    "no_other_bank_with_value": "Ningún otro banco cubierto tiene dato comparable en este mes",
+}
 _INSTITUTION_LABELS_ES: Mapping[str, str] = {
     "banca_multiple_total": "Total Banca Múltiple",
 }
@@ -743,8 +793,8 @@ def load_analytics_config(path: Path = DEFAULT_ANALYTICS_PATH) -> LoadedAnalytic
         return LoadedAnalyticsConfig(
             document=None,
             error_message=(
-                "No se pudo cargar la configuración del ranking comparable ni del "
-                "percentil histórico; el resto del tablero sigue disponible."
+                "No se pudo cargar la configuración de las alertas del mes, del ranking "
+                "comparable ni del percentil histórico; el resto del tablero sigue disponible."
             ),
         )
 
@@ -767,6 +817,381 @@ def ranking_definition_for_metric(
         if item.lifecycle is DefinitionLifecycle.ACTIVE and metric_code in item.metric_codes:
             return item
     return None
+
+
+def active_alert_definitions(document: AnalyticsDocument) -> tuple[AlertDefinition, ...]:
+    return tuple(
+        sorted(
+            (item for item in document.alerts if item.lifecycle is DefinitionLifecycle.ACTIVE),
+            key=lambda item: item.code,
+        )
+    )
+
+
+def active_driver_definitions(document: AnalyticsDocument) -> tuple[DriverDefinition, ...]:
+    return tuple(
+        sorted(
+            (item for item in document.drivers if item.lifecycle is DefinitionLifecycle.ACTIVE),
+            key=lambda item: item.code,
+        )
+    )
+
+
+def driver_spec_for_metric(
+    document: AnalyticsDocument,
+    metric_code: str,
+) -> tuple[DriverDefinition, DriverMetricSpec] | None:
+    for driver_def in active_driver_definitions(document):
+        for spec in driver_def.metrics:
+            if spec.metric_code == metric_code:
+                return driver_def, spec
+    return None
+
+
+def _build_alert_rules(document: AnalyticsDocument) -> tuple[AlertRule, ...]:
+    percentiles_by_key = {
+        (item.code, item.definition_version): item for item in document.percentiles
+    }
+    rules: list[AlertRule] = []
+    for definition in active_alert_definitions(document):
+        allowed = frozenset(item.value for item in definition.comparability)
+        if isinstance(definition, PercentileExtremeAlertDefinition):
+            percentile = percentiles_by_key[
+                (definition.percentile_code, definition.percentile_definition_version)
+            ]
+            rules.append(
+                PercentileExtremeRule(
+                    code=definition.code,
+                    definition_version=definition.definition_version,
+                    metric_codes=definition.metric_codes,
+                    allowed_comparabilities=allowed,
+                    window_months=percentile.window_months,
+                    minimum_observations=percentile.minimum_observations,
+                    low=Decimal(definition.low),
+                    high=Decimal(definition.high),
+                )
+            )
+        elif isinstance(definition, LargestChangeAlertDefinition):
+            rules.append(
+                LargestChangeRule(
+                    code=definition.code,
+                    definition_version=definition.definition_version,
+                    metric_codes=definition.metric_codes,
+                    allowed_comparabilities=allowed,
+                    window_months=definition.window_months,
+                    minimum_changes=definition.minimum_changes,
+                )
+            )
+        else:
+            rules.append(
+                MissingValueRule(
+                    code=definition.code,
+                    definition_version=definition.definition_version,
+                    metric_codes=definition.metric_codes,
+                    allowed_comparabilities=allowed,
+                )
+            )
+    return tuple(rules)
+
+
+def month_alerts(
+    rows: Sequence[PublishedMetric],
+    period_end: date,
+    document: AnalyticsDocument,
+) -> AlertEvaluationResult:
+    """Evaluate all active alert rules for one month over all published metrics and banks."""
+    covered = tuple(bank.institution_code for bank in institutions_for_metric(rows))
+    observations = tuple(
+        AlertObservation(
+            metric_code=row.metric_code,
+            institution_code=row.institution_code,
+            period_end=row.period_end,
+            metric_value=row.metric_value,
+            comparability=row.comparability,
+            metric_definition_version=row.metric_definition_version,
+            metric_observation_id=row.metric_observation_id,
+        )
+        for row in rows
+    )
+    return evaluate_alerts(
+        observations,
+        period_end,
+        _build_alert_rules(document),
+        covered_institutions=covered,
+    )
+
+
+def alert_ratio_driver(
+    rows: Sequence[PublishedMetric],
+    alert: TriggeredAlert,
+    document: AnalyticsDocument,
+) -> RatioDriverResult | None:
+    """Calculate the midpoint input driver for one triggered alert when defined."""
+    if isinstance(alert.facts, MissingValueFacts):
+        return None
+    resolved = driver_spec_for_metric(document, alert.metric_code)
+    if resolved is None:
+        return None
+    driver_def, spec = resolved
+    observations = tuple(
+        DriverObservation(
+            period_end=row.period_end,
+            metric_value=row.metric_value,
+            comparability=row.comparability,
+            metric_definition_version=row.metric_definition_version,
+            metric_observation_id=row.metric_observation_id,
+            inputs=tuple(
+                DriverInputFact(
+                    role=inp.role,
+                    concept_code=inp.concept_code,
+                    value=inp.value,
+                    institution_code=inp.institution_code,
+                    period_end=inp.period_end,
+                )
+                for inp in row.inputs
+            ),
+        )
+        for row in rows
+        if row.metric_code == alert.metric_code
+        and row.institution_code == alert.institution_code
+    )
+    return calculate_ratio_input_effects(
+        observations,
+        alert.period_end,
+        numerator_role=spec.numerator_role,
+        denominator_role=spec.denominator_role,
+        constant_offset=spec.constant_offset,
+        allowed_comparabilities=frozenset(item.value for item in driver_def.comparability),
+    )
+
+
+def format_alert_metric_phrase_es(metric_code: str, fallback_label: str) -> str:
+    return _ALERT_METRIC_PHRASES_ES.get(
+        metric_code, display_metric_label(metric_code, fallback_label).lower()
+    )
+
+
+def _direction_es(change: Decimal | Fraction) -> str:
+    if change == 0:
+        return "no cambió"
+    return "subió" if change > 0 else "bajó"
+
+
+def _format_signed_fraction_change(
+    value: Fraction,
+    display_format: str,
+    decimal_places: int,
+) -> str:
+    scaled = value * 100 if display_format == "percent" else value
+    rounded = round_half_even(scaled, decimal_places)
+    rendered = f"{rounded:,.{decimal_places}f}"
+    return f"+{rendered}" if rounded > 0 else rendered
+
+
+def _format_change_magnitude_es(
+    value: Decimal,
+    display_format: str,
+    decimal_places: int,
+) -> str:
+    rounded = metric_display_decimal(value.copy_abs(), display_format, decimal_places)
+    rendered = f"{rounded:,.{decimal_places}f}"
+    return f"{rendered} puntos porcentuales" if display_format == "percent" else rendered
+
+
+def _driver_part_label_es(
+    fact: DriverInputFact,
+    *,
+    metric_institution_code: str,
+    observation_period: date,
+) -> str:
+    short_concepts = {
+        "gross_loans": "la cartera",
+        "traditional_deposits": "la captación",
+    }
+    if fact.institution_code is not None and fact.institution_code != metric_institution_code:
+        if fact.institution_code == "banca_multiple_total":
+            return "el total del sistema"
+        return display_institution_label(fact.institution_code)
+    base_label = short_concepts.get(
+        fact.concept_code, display_concept_label(fact.concept_code).lower()
+    )
+    if fact.role == "base" or (
+        fact.period_end is not None and fact.period_end != observation_period
+    ):
+        if fact.concept_code in short_concepts:
+            return f"{base_label} del año anterior"
+        return f"{base_label} del mes base"
+    if fact.role == "current":
+        if fact.concept_code in short_concepts:
+            return f"{base_label} del mes"
+        return f"{base_label} actual"
+    if fact.concept_code in short_concepts:
+        return f"{base_label} del banco"
+    return base_label
+
+
+def format_alert_sentence_es(
+    alert: TriggeredAlert,
+    *,
+    bank_label: str,
+    metric_fallback_label: str,
+    display_format: str = "percent",
+    display_decimal_places: int = 2,
+) -> str:
+    metric_phrase = format_alert_metric_phrase_es(alert.metric_code, metric_fallback_label)
+    facts = alert.facts
+    if isinstance(facts, PercentileExtremeFacts):
+        bound_text = (
+            f"igual o superior al umbral de {facts.high}"
+            if facts.side == "high"
+            else f"igual o inferior al umbral de {facts.low}"
+        )
+        return (
+            f"{bank_label}: {metric_phrase} se ubicó en el percentil histórico "
+            f"{facts.percentile:.1f} ({facts.observations_used} de {facts.window_months} meses), "
+            f"{bound_text}."
+        )
+    if isinstance(facts, LargestChangeFacts):
+        direction = _direction_es(facts.change)
+        magnitude = _format_change_magnitude_es(
+            facts.change, display_format, display_decimal_places
+        )
+        return (
+            f"{bank_label}: {metric_phrase} {direction} {magnitude}, "
+            f"su mayor cambio mensual entre {facts.earlier_changes_count + 1} comparables "
+            f"(ventana de {facts.window_months} meses)."
+        )
+    return (
+        f"{bank_label}: no tiene dato publicado de {metric_phrase} en "
+        f"{format_month_es(alert.period_end)}, después de haber tenido dato en "
+        f"{format_month_es(facts.last_period_end)}."
+    )
+
+
+_DRIVER_UNAVAILABLE_ES: Mapping[str, str] = MappingProxyType(
+    {
+        "missing_current_month": "falta el dato del mes",
+        "missing_previous_month": "falta el dato del mes anterior",
+        "not_comparable": "los dos meses no son comparables",
+        "mixed_definition_version": "la definición del indicador cambió entre los dos meses",
+    }
+)
+
+
+def format_driver_sentence_es(
+    driver: RatioDriverResult,
+    *,
+    metric_institution_code: str,
+    display_format: str = "percent",
+    display_decimal_places: int = 2,
+) -> str:
+    """Say how the month changed, how each input moved, and the effect of each on the change."""
+    if (
+        driver.numerator_effect is None
+        or driver.denominator_effect is None
+        or driver.total_change is None
+        or driver.previous_numerator is None
+        or driver.previous_denominator is None
+        or driver.current_numerator is None
+        or driver.current_denominator is None
+    ):
+        reason = _DRIVER_UNAVAILABLE_ES.get(driver.reason or "", "sin insumos suficientes")
+        return f"El cambio del mes no se puede descomponer: {reason}."
+    num_text = _format_signed_fraction_change(
+        driver.numerator_effect, display_format, display_decimal_places
+    )
+    den_text = _format_signed_fraction_change(
+        driver.denominator_effect, display_format, display_decimal_places
+    )
+    unit = " puntos porcentuales" if display_format == "percent" else ""
+    num_label = _driver_part_label_es(
+        driver.current_numerator,
+        metric_institution_code=metric_institution_code,
+        observation_period=driver.current_period,
+    )
+    den_label = _driver_part_label_es(
+        driver.current_denominator,
+        metric_institution_code=metric_institution_code,
+        observation_period=driver.current_period,
+    )
+    total = _format_signed_fraction_change(
+        abs(driver.total_change), display_format, display_decimal_places
+    ).removeprefix("+")
+    moved = _direction_es(driver.total_change)
+    total_text = f"{moved} {total}{unit}" if driver.total_change != 0 else moved
+    num_moved = _direction_es(driver.current_numerator.value - driver.previous_numerator.value)
+    den_moved = _direction_es(
+        driver.current_denominator.value - driver.previous_denominator.value
+    )
+    return (
+        f"En el mes el indicador {total_text}: {num_label} {num_moved} (efecto {num_text}) y "
+        f"{den_label} {den_moved} (efecto {den_text}). Cifras redondeadas por separado."
+    )
+
+
+def format_no_alerts_es(result: AlertEvaluationResult) -> str:
+    word = "revisión evaluada" if result.evaluated_checks == 1 else "revisiones evaluadas"
+    return f"Sin alertas este mes ({result.evaluated_checks} {word})."
+
+
+def format_alerts_coverage_es(result: AlertEvaluationResult) -> str:
+    not_eval = len(result.not_evaluated)
+    eval_word = "revisión evaluada" if result.evaluated_checks == 1 else "revisiones evaluadas"
+    skip_word = "no evaluada" if not_eval == 1 else "no evaluadas"
+    return (
+        f"Cobertura de alertas: {result.evaluated_checks} {eval_word} y "
+        f"{not_eval} {skip_word} ({result.total_checks} en total)."
+    )
+
+
+def format_alerts_not_evaluated_es(
+    result: AlertEvaluationResult,
+    *,
+    bank_labels: Mapping[str, str],
+    metric_fallbacks: Mapping[str, str],
+) -> str:
+    if not result.not_evaluated:
+        return "Todas las revisiones configuradas se evaluaron en este mes."
+    reason_counts: dict[str, int] = {}
+    grouped: dict[tuple[str, str, str], list[str]] = {}
+    for item in result.not_evaluated:
+        reason_counts[item.reason] = reason_counts.get(item.reason, 0) + 1
+        key = (item.alert_code, item.metric_code, item.reason)
+        grouped.setdefault(key, []).append(
+            bank_labels.get(item.institution_code, item.institution_code)
+        )
+    lines = ["**Resumen por motivo:**"]
+    for reason in sorted(reason_counts):
+        label = _ALERT_REASON_LABELS_ES.get(reason, reason)
+        lines.append(f"- {label}: {reason_counts[reason]}")
+    lines.append("")
+    lines.append("**Detalle por regla e indicador:**")
+    for (alert_code, metric_code, reason), banks in grouped.items():
+        alert_label = _ALERT_LABELS_ES.get(alert_code, alert_code)
+        metric_label = display_metric_label(
+            metric_code, metric_fallbacks.get(metric_code, metric_code)
+        )
+        reason_label = _ALERT_REASON_LABELS_ES.get(reason, reason)
+        banks_text = ", ".join(banks)
+        lines.append(f"- **{alert_label} ({metric_label}):** {reason_label} ({banks_text}).")
+    return "\n".join(lines)
+
+
+def format_alerts_definitions_es(document: AnalyticsDocument) -> str:
+    lines: list[str] = []
+    for alert_def in active_alert_definitions(document):
+        digest = analytics_definition_hash(alert_def)[:12]
+        lines.append(
+            f"- **Alerta:** {alert_def.code} v{alert_def.definition_version} "
+            f"(hash `{digest}`): {alert_def.methodology_description}"
+        )
+    for driver_def in active_driver_definitions(document):
+        digest = analytics_definition_hash(driver_def)[:12]
+        lines.append(
+            f"- **Descomposición:** {driver_def.code} v{driver_def.definition_version} "
+            f"(hash `{digest}`): {driver_def.methodology_description}"
+        )
+    return "\n".join(lines)
 
 
 def month_bank_ranking(

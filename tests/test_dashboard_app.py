@@ -416,6 +416,8 @@ def test_app_normal_data_with_missing_bank_proxy_and_gap(monkeypatch: pytest.Mon
     assert "Sin dato publicado para este mes: Banco Gamma." in markdown_text
 
     assert [exp.label for exp in at.expander] == [
+        "Revisiones no evaluadas",
+        "Definiciones de alertas y descomposición",
         "Definición del ranking",
         "De dónde sale este dato",
     ]
@@ -756,8 +758,10 @@ def test_app_missing_or_invalid_analytics_config_warns_and_keeps_page_working(
 
     assert not at.exception
     assert len(at.warning) == 1
+    assert "alertas del mes" in at.warning[0].value
     assert "ranking comparable" in at.warning[0].value
     assert "percentil histórico" in at.warning[0].value
+    assert "Alertas del mes" not in [el.value for el in at.subheader]
     assert "Ranking de bancos cubiertos" not in [el.value for el in at.subheader]
     assert ("Mes", "junio 2026") in [(m.label, m.value) for m in at.metric]
     assert len(at.dataframe) >= 1
@@ -915,6 +919,170 @@ def test_app_ranking_blocks_mixed_scope_and_mixed_version(
     assert expected_text in "\n".join(el.value for el in at.markdown)
     # Only the lineage inputs table and the month table exist; no ranking table is drawn.
     assert all("Posición" not in list(df.value.columns) for df in at.dataframe)
+
+
+def test_app_alerts_across_all_metrics_with_driver_and_provenance(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("MBM_SUPABASE_URL", BASE_URL)
+    monkeypatch.setenv("MBM_SUPABASE_PUBLISHABLE_KEY", PUBLISHABLE_KEY)
+
+    # Selected indicator will be loans_to_deposits (calm), while loans_market_share triggers
+    # largest_monthly_change (with driver) and missing_value.
+    dataset: list[dict[str, Any]] = [
+        _row(
+            metric_code="loans_to_deposits",
+            metric_label="Loans to deposits",
+            institution_code="bbva_mexico",
+            institution_label="BBVA México",
+            period_end="2026-06-30",
+            observation_id=1,
+            metric_value="0.986299289879092689",
+        ),
+        _row(
+            metric_code="loans_to_deposits",
+            metric_label="Loans to deposits",
+            institution_code="banorte",
+            institution_label="Banorte",
+            period_end="2026-06-30",
+            observation_id=2,
+            metric_value="0.986299289879092689",
+        ),
+    ]
+    share_months = [
+        "2025-05-31",
+        "2025-06-30",
+        "2025-07-31",
+        "2025-08-31",
+        "2025-09-30",
+        "2025-10-31",
+        "2025-11-30",
+        "2025-12-31",
+        "2026-01-31",
+        "2026-02-28",
+        "2026-03-31",
+        "2026-04-30",
+        "2026-05-31",
+        "2026-06-30",
+    ]
+    for idx, month in enumerate(share_months):
+        is_last = idx == len(share_months) - 1
+        num_val = "1383" if is_last else str(988 + idx)
+        den_val = "12500" if is_last else "10000"
+        metric_val = "0.110640000000000000" if is_last else f"0.0{988 + idx}"
+        if idx == len(share_months) - 2:
+            num_val = "1000"
+            metric_val = "0.100000000000000000"
+        share_row = _row(
+            metric_code="loans_market_share",
+            metric_label="Loan market share",
+            institution_code="bbva_mexico",
+            institution_label="BBVA México",
+            period_end=month,
+            observation_id=100 + idx,
+            metric_value=metric_val,
+        )
+        share_row["inputs"][0]["role"] = "denominator"
+        share_row["inputs"][0]["concept_code"] = "gross_loans"
+        share_row["inputs"][0]["institution_code"] = "banca_multiple_total"
+        share_row["inputs"][0]["period_end"] = month
+        share_row["inputs"][0]["value"] = den_val
+        share_row["inputs"][1]["role"] = "numerator"
+        share_row["inputs"][1]["concept_code"] = "gross_loans"
+        share_row["inputs"][1]["institution_code"] = "bbva_mexico"
+        share_row["inputs"][1]["period_end"] = month
+        share_row["inputs"][1]["value"] = num_val
+        dataset.append(share_row)
+
+    dataset.append(
+        _row(
+            metric_code="loans_market_share",
+            metric_label="Loan market share",
+            institution_code="banorte",
+            institution_label="Banorte",
+            period_end="2026-05-31",
+            observation_id=200,
+            metric_value="0.120000000000000000",
+        )
+    )
+
+    _install_mock_http(monkeypatch, lambda req: _json_response(req, dataset))
+
+    at = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
+
+    assert not at.exception
+    # Switch to "Créditos / depósitos" (calm), yet alerts from loans_market_share still show.
+    at.selectbox[0].select("Créditos / depósitos").run()
+    assert not at.exception
+    assert at.selectbox[0].value == "Créditos / depósitos"
+    assert "Alertas del mes" in [el.value for el in at.subheader]
+
+    page_md = "\n".join(el.value for el in at.markdown)
+    assert (
+        "BBVA México: la participación en cartera subió 1.06 puntos porcentuales, "
+        "su mayor cambio mensual entre 13 comparables (ventana de 36 meses)."
+        in page_md
+    )
+    assert (
+        "En el mes el indicador subió 1.06 puntos porcentuales: la cartera del banco subió "
+        "(efecto +3.45) y el total del sistema subió (efecto -2.38). "
+        "Cifras redondeadas por separado."
+        in page_md
+    )
+    assert (
+        "Banorte: no tiene dato publicado de la participación en cartera en junio 2026, "
+        "después de haber tenido dato en mayo 2026."
+        in page_md
+    )
+    assert "Cobertura de alertas:" in page_md
+    assert "Una alerta señala un dato inusual para revisar y no constituye una opinión" in page_md
+    for forbidden in ("riesgo", "bueno", "malo", "recomienda", "recomendación"):
+        assert forbidden not in page_md.lower()
+
+    reasons_exp = _expander(at, "Revisiones no evaluadas")
+    assert "Resumen por motivo" in "\n".join(el.value for el in reasons_exp.markdown)
+
+    analytics_doc = load_analytics_document(DEFAULT_ANALYTICS_PATH)
+    defs_exp = _expander(at, "Definiciones de alertas y descomposición")
+    defs_md = "\n".join(el.value for el in defs_exp.markdown)
+    for alert_def in analytics_doc.alerts:
+        assert f"{alert_def.code} v{alert_def.definition_version}" in defs_md
+        assert analytics_definition_hash(alert_def)[:12] in defs_md
+    for driver_def in analytics_doc.drivers:
+        assert f"{driver_def.code} v{driver_def.definition_version}" in defs_md
+        assert analytics_definition_hash(driver_def)[:12] in defs_md
+
+
+def test_app_no_alerts_state_shows_evaluated_count(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("MBM_SUPABASE_URL", BASE_URL)
+    monkeypatch.setenv("MBM_SUPABASE_PUBLISHABLE_KEY", PUBLISHABLE_KEY)
+
+    dataset = [
+        _row(
+            institution_code="bank_alpha",
+            institution_label="Banco Alfa",
+            period_end="2026-06-30",
+            observation_id=1,
+            metric_value="0.986299289879092689",
+        ),
+        _row(
+            institution_code="bank_beta",
+            institution_label="Banco Beta",
+            period_end="2026-06-30",
+            observation_id=2,
+            metric_value="0.800000000000000000",
+        ),
+    ]
+    _install_mock_http(monkeypatch, lambda req: _json_response(req, dataset))
+
+    at = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
+
+    assert not at.exception
+    assert "Alertas del mes" in [el.value for el in at.subheader]
+    page_md = "\n".join(el.value for el in at.markdown)
+    assert "Sin alertas este mes (2 revisiones evaluadas)." in page_md
+    assert "Cobertura de alertas: 2 revisiones evaluadas" in page_md
+    assert "Una alerta señala un dato inusual para revisar" in page_md
 
 
 def test_app_ranking_counts_a_bank_known_only_by_another_metric(
