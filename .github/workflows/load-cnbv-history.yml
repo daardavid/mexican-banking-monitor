@@ -38,7 +38,7 @@ jobs:
     name: Load and check one window
     needs: main-guard
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 120
     environment: production
     env:
       NO_COLOR: "1"

@@ -96,7 +96,7 @@ def test_hash_ignores_key_order_and_keeps_exact_text() -> None:
 def test_first_publish_projects_the_reviewed_definitions(migrated_database_url: str) -> None:
     report = _publish(migrated_database_url, _bundle())
 
-    assert report == PublishReport(inserted=24, reused=0)
+    assert report == PublishReport(inserted=39, reused=0)
     assert _rows(
         migrated_database_url,
         "select i.institution_code, r.registration_code, r.valid_from::text, r.valid_to "
@@ -118,6 +118,8 @@ def test_first_publish_projects_the_reviewed_definitions(migrated_database_url: 
         "left join registry.institutions i on i.institution_id = vi.institution_id "
         "order by 1, 2",
     ) == [
+        ("delinquency_ratio", "stage_3", None, 0),
+        ("delinquency_ratio", "stages_1_2", None, 0),
         ("deposits_market_share", "denominator", "banca_multiple_total", 0),
         ("deposits_market_share", "numerator", None, 0),
         ("deposits_yoy_growth", "base", None, 12),
@@ -128,6 +130,12 @@ def test_first_publish_projects_the_reviewed_definitions(migrated_database_url: 
         ("loans_to_deposits", "numerator", None, 0),
         ("loans_yoy_growth", "base", None, 12),
         ("loans_yoy_growth", "current", None, 0),
+        *(
+            (metric, f"{role}_m{back:02d}", None, back)
+            for metric in ("return_on_assets", "return_on_equity")
+            for role, months in (("balance", 12), ("income", 13))
+            for back in range(months)
+        ),
     ]
     assert _rows(
         migrated_database_url,
@@ -140,11 +148,15 @@ def test_first_publish_projects_the_reviewed_definitions(migrated_database_url: 
         "join semantic.canonical_concept_versions cv using (canonical_concept_version_id) "
         "order by 1",
     ) == [
+        ("40100001", "individual_legal_entity", "total_assets", 1, "EXACT"),
+        ("40100002", "individual_legal_entity", "shareholders_equity", 1, "EXACT"),
         ("40100013", "individual_legal_entity", "net_income_ytd", 1, "EXACT"),
         ("40100085", "individual_legal_entity", "traditional_deposits", 1, "EXACT"),
         ("40100185", "individual_legal_entity", "gross_loans", 1, "EXACT"),
+        ("40100224", "individual_legal_entity", "loans_stages_1_2", 1, "EXACT"),
+        ("40100341", "individual_legal_entity", "loans_stage_3", 1, "EXACT"),
     ]
-    assert _counts(migrated_database_url)["registry.regulatory_concept_scopes"] == 6
+    assert _counts(migrated_database_url)["registry.regulatory_concept_scopes"] == 14
     assert _rows(
         migrated_database_url,
         "select unit_code, multiplier::text from registry.measurement_units order by 1",
@@ -178,7 +190,7 @@ def test_stored_snapshots_reproduce_their_hashes(migrated_database_url: str) -> 
     _publish(migrated_database_url, _bundle())
 
     stored = _rows(migrated_database_url, _VERSIONS)
-    assert len(stored) == 24
+    assert len(stored) == 39
     for kind, _, snapshot, digest, git_sha in stored:
         assert definition_hash(snapshot) == digest
         assert git_sha == SHA_1
@@ -190,7 +202,7 @@ def test_republish_changes_nothing(migrated_database_url: str) -> None:
     _publish(migrated_database_url, _bundle())
     before = _counts(migrated_database_url), _rows(migrated_database_url, _VERSIONS)
 
-    assert _publish(migrated_database_url, _bundle(), SHA_2) == PublishReport(0, 24)
+    assert _publish(migrated_database_url, _bundle(), SHA_2) == PublishReport(0, 39)
     assert (_counts(migrated_database_url), _rows(migrated_database_url, _VERSIONS)) == before
 
 
@@ -376,7 +388,7 @@ def test_new_canonical_version_needs_and_accepts_a_new_mapping_pin(
     )
     _publish(migrated_database_url, _bundle())
 
-    assert _publish(migrated_database_url, _bundle(edit), SHA_2) == PublishReport(2, 22)
+    assert _publish(migrated_database_url, _bundle(edit), SHA_2) == PublishReport(2, 37)
     assert _rows(
         migrated_database_url,
         "select mv.definition_version, cv.definition_version "
@@ -396,7 +408,7 @@ def test_new_institution_version_keeps_its_registration(migrated_database_url: s
     _publish(migrated_database_url, _bundle())
     before = _counts(migrated_database_url)
 
-    assert _publish(migrated_database_url, _bundle(edit), SHA_2) == PublishReport(1, 23)
+    assert _publish(migrated_database_url, _bundle(edit), SHA_2) == PublishReport(1, 38)
     after = _counts(migrated_database_url)
     assert after.pop("registry.institution_definition_versions") == 6
     assert before.pop("registry.institution_definition_versions") == 5

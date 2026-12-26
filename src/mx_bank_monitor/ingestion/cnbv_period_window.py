@@ -53,7 +53,13 @@ WINDOW_INSTITUTIONS: Final[tuple[str, ...]] = (
     *AGGREGATE_INSTITUTIONS,
     *_OTHER_BANKS,
 )
-WINDOW_CONCEPTS: Final[tuple[str, ...]] = THREE_PERIOD_SELECTION.concepts
+WINDOW_CONCEPTS: Final[tuple[str, ...]] = (
+    *THREE_PERIOD_SELECTION.concepts,
+    "40100224",
+    "40100341",
+    "40100001",
+    "40100002",
+)
 
 # Months in which a bank reports, when they do not span the whole window. They repeat the
 # registration dates of config/institutions.yml, and a test keeps both equal. A bank that stops
@@ -76,9 +82,9 @@ LAST_PERIOD_BY_INSTITUTION: Final[Mapping[str, str]] = MappingProxyType(
         "040143": "202508",
     }
 )
-# Reviewed gap (ADR 0016): CNBV prints no loans or deposits row for this bank in these months.
+# Reviewed gap (ADR 0016): in these months CNBV prints no loans or deposits row for this bank.
 _UNPUBLISHED_INSTITUTION: Final = "040124"
-_UNPUBLISHED_CONCEPTS: Final[tuple[str, ...]] = WINDOW_CONCEPTS[:2]
+_UNPUBLISHED_CONCEPTS: Final[tuple[str, ...]] = WINDOW_CONCEPTS[:2] + WINDOW_CONCEPTS[3:5]
 _UNPUBLISHED_PERIODS: Final[tuple[str, str]] = ("202201", "202207")
 
 

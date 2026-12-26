@@ -26,9 +26,42 @@ regulatory_concepts:
     reporting_scope_codes: [individual_legal_entity, bank_with_sofom_er]
     lifecycle: active
     valid_from: 2000-12-01
+  - source_code: cnbv_portfolio
+    code: "40100224"
+    definition_version: 1
+    label: Cartera de crédito con riesgo de crédito etapa 1 + 2
+    definition: Loan portfolio with credit risk in stages 1 and 2 under the January 2022 accounting criteria, excluding loans measured at fair value.
+    reporting_scope_codes: [individual_legal_entity, bank_with_sofom_er]
+    lifecycle: active
+    valid_from: 2022-01-01
+  - source_code: cnbv_portfolio
+    code: "40100341"
+    definition_version: 1
+    label: Cartera de crédito con riesgo de crédito etapa 3
+    definition: Loan portfolio with credit risk in stage 3 under the January 2022 accounting criteria, excluding loans measured at fair value.
+    reporting_scope_codes: [individual_legal_entity, bank_with_sofom_er]
+    lifecycle: active
+    valid_from: 2022-01-01
+  - source_code: cnbv_portfolio
+    code: "40100001"
+    definition_version: 1
+    label: Activo
+    definition: Total assets.
+    reporting_scope_codes: [individual_legal_entity, bank_with_sofom_er]
+    lifecycle: active
+    valid_from: 2000-12-01
+  - source_code: cnbv_portfolio
+    code: "40100002"
+    definition_version: 1
+    label: Capital contable
+    definition: Shareholders' equity.
+    reporting_scope_codes: [individual_legal_entity, bank_with_sofom_er]
+    lifecycle: active
+    valid_from: 2000-12-01
 
 # Balances start in January 2022, when the current accounting criteria began. Net income starts in 2023,
-# when every bank had to use the effective interest rate. An earlier start needs its own review and not
+# when every bank had to use the effective interest rate. Assets and equity start with it, because only
+# profitability uses them. An earlier start needs its own review and not
 # only an earlier date (docs/qa/cnbv-historical-mappings.md).
 mappings:
   - source_code: cnbv_portfolio
@@ -66,4 +99,52 @@ mappings:
     lifecycle: active
     methodology_notes: The source value is already cumulative for the fiscal year. No conversion is applied. In 2022 banks could still recognize interest by the contractual rate, so that year is left out.
     provenance: ADR 0012 and docs/qa/cnbv-historical-mappings.md.
+    valid_from: 2023-01-01
+  - source_code: cnbv_portfolio
+    regulatory_concept_code: "40100224"
+    regulatory_concept_definition_version: 1
+    canonical_concept_code: loans_stages_1_2
+    reporting_scope_code: individual_legal_entity
+    definition_version: 1
+    transformation_key: null
+    comparability: EXACT
+    lifecycle: active
+    methodology_notes: Direct balance of stage 1 and stage 2 loans under the January 2022 accounting criteria; loans measured at fair value are excluded.
+    provenance: ADR 0012 and docs/qa/cnbv-delinquency.md.
+    valid_from: 2022-01-01
+  - source_code: cnbv_portfolio
+    regulatory_concept_code: "40100341"
+    regulatory_concept_definition_version: 1
+    canonical_concept_code: loans_stage_3
+    reporting_scope_code: individual_legal_entity
+    definition_version: 1
+    transformation_key: null
+    comparability: EXACT
+    lifecycle: active
+    methodology_notes: Direct balance of stage 3 loans under the January 2022 accounting criteria; loans measured at fair value are excluded.
+    provenance: ADR 0012 and docs/qa/cnbv-delinquency.md.
+    valid_from: 2022-01-01
+  - source_code: cnbv_portfolio
+    regulatory_concept_code: "40100001"
+    regulatory_concept_definition_version: 1
+    canonical_concept_code: total_assets
+    reporting_scope_code: individual_legal_entity
+    definition_version: 1
+    transformation_key: null
+    comparability: EXACT
+    lifecycle: active
+    methodology_notes: Direct balance. It starts in 2023 because profitability, its only use, needs net income from 2023 on.
+    provenance: ADR 0012 and docs/qa/cnbv-profitability.md.
+    valid_from: 2023-01-01
+  - source_code: cnbv_portfolio
+    regulatory_concept_code: "40100002"
+    regulatory_concept_definition_version: 1
+    canonical_concept_code: shareholders_equity
+    reporting_scope_code: individual_legal_entity
+    definition_version: 1
+    transformation_key: null
+    comparability: EXACT
+    lifecycle: active
+    methodology_notes: Direct balance. It starts in 2023 because profitability, its only use, needs net income from 2023 on.
+    provenance: ADR 0012 and docs/qa/cnbv-profitability.md.
     valid_from: 2023-01-01

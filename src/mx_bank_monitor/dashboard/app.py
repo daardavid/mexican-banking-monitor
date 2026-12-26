@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -18,6 +19,7 @@ from mx_bank_monitor.config.models import PercentileDefinition
 from mx_bank_monitor.dashboard.data import (
     ALERTS_NEUTRALITY_NOTE_ES,
     DEFAULT_ANALYTICS_PATH,
+    LOW_AMOUNT_TEXT_ES,
     RANKING_ROUNDED_DISPLAY_NOTE_ES,
     RANKING_SCOPE_NOTE_ES,
     REQUEST_TIMEOUT_SECONDS,
@@ -45,6 +47,7 @@ from mx_bank_monitor.dashboard.data import (
     format_exact_amount,
     format_metric_value,
     format_mexico_city_time,
+    format_minimum_amount_note_es,
     format_month_es,
     format_no_alerts_es,
     format_percentile_definition_es,
@@ -70,6 +73,7 @@ from mx_bank_monitor.dashboard.data import (
     ranking_has_rounded_display_collision,
     rows_for_metric,
     rows_for_month,
+    split_low_amounts,
     with_unique_labels,
 )
 from mx_bank_monitor.domain.percentiles import HistoricalPercentileResult
@@ -161,11 +165,17 @@ def _build_bar_chart(rows: Sequence[PublishedMetric]) -> go.Figure:
     return fig
 
 
-def _build_line_chart(series: Sequence[SeriesPoint]) -> go.Figure:
-    """Draw comparable values only; PROXY months are gaps, as in the bar chart."""
+def _build_line_chart(
+    series: Sequence[SeriesPoint],
+    *,
+    low_amount_periods: Collection[date] = (),
+) -> go.Figure:
+    """Draw comparable values only; PROXY and hidden low-amount months are gaps."""
     shown = [
         point.metric
-        if point.metric is not None and point.metric.comparability != "PROXY"
+        if point.metric is not None
+        and point.metric.comparability != "PROXY"
+        and point.period_end not in low_amount_periods
         else None
         for point in series
     ]
@@ -230,6 +240,9 @@ def _unique_label_map(items: Sequence[tuple[str, str]]) -> dict[str, str]:
     }
 
 
+_FIRST_METRIC = "deposits_market_share"
+
+
 def _select_controls(
     metrics: Sequence[PublishedMetric],
 ) -> tuple[str, tuple[PublishedMetric, ...], date]:
@@ -240,7 +253,12 @@ def _select_controls(
             [(code, display_metric_label(code, fallback_by_code[code])) for code in codes]
         )
         col_metric, col_month = st.columns(2)
-        selected_metric_label = col_metric.selectbox("Indicador", options=tuple(code_by_label))
+        # A new metric must not change the page that opens first.
+        selected_metric_label = col_metric.selectbox(
+            "Indicador",
+            options=tuple(code_by_label),
+            index=codes.index(_FIRST_METRIC) if _FIRST_METRIC in codes else 0,
+        )
         selected_code = code_by_label[selected_metric_label]
         metric_rows = rows_for_metric(metrics, selected_code)
         month_by_label = {
@@ -283,6 +301,7 @@ def _render_month_chart(
     metric_code: str,
     month_rows: Sequence[PublishedMetric],
     missing_banks: Sequence[InstitutionSummary],
+    low_amount_banks: Sequence[InstitutionSummary] = (),
 ) -> None:
     chart_rows = tuple(row for row in month_rows if row.comparability != "PROXY")
     proxy_rows = tuple(row for row in month_rows if row.comparability == "PROXY")
@@ -291,6 +310,10 @@ def _render_month_chart(
         st.plotly_chart(_build_bar_chart(chart_rows))
     else:
         st.info("No hay valores comparables para graficar en este mes.")
+
+    if low_amount_banks:
+        names = _markdown_text(", ".join(bank.institution_label for bank in low_amount_banks))
+        st.markdown(f"{LOW_AMOUNT_TEXT_ES.capitalize()}: {names}.")
 
     coverage = market_share_coverage_sentence(metric_code, month_rows, missing_banks)
     if coverage is not None:
@@ -309,7 +332,8 @@ def _render_month_chart(
 
 
 def _render_alerts_section(
-    metrics: Sequence[PublishedMetric],
+    visible_metrics: Sequence[PublishedMetric],
+    hidden_metrics: Sequence[PublishedMetric],
     selected_month: date,
     analytics_config: LoadedAnalyticsConfig,
 ) -> None:
@@ -318,15 +342,21 @@ def _render_alerts_section(
         return
 
     st.subheader("Alertas del mes")
-    result = month_alerts(metrics, selected_month, document)
-    covered_banks = institutions_for_metric(metrics)
+    all_metrics = (*visible_metrics, *hidden_metrics)
+    result = month_alerts(
+        visible_metrics,
+        selected_month,
+        document,
+        hidden=hidden_metrics,
+    )
+    covered_banks = institutions_for_metric(all_metrics)
     escaped_labels = {
         bank.institution_code: _markdown_text(bank.institution_label)
         for bank in covered_banks
     }
-    metric_fallbacks = {row.metric_code: row.metric_label for row in metrics}
+    metric_fallbacks = {row.metric_code: row.metric_label for row in all_metrics}
     rows_by_key = {
-        (row.metric_code, row.institution_code, row.period_end): row for row in metrics
+        (row.metric_code, row.institution_code, row.period_end): row for row in all_metrics
     }
 
     if result.alerts:
@@ -342,7 +372,7 @@ def _render_alerts_section(
                 display_format=display_format,
                 display_decimal_places=decimal_places,
             )
-            driver_result = alert_ratio_driver(metrics, alert, document)
+            driver_result = alert_ratio_driver(visible_metrics, alert, document)
             driver_sentence = (
                 format_driver_sentence_es(
                     driver_result,
@@ -378,7 +408,8 @@ def _render_alerts_section(
 
 def _render_ranking_section(
     selected_code: str,
-    metrics: Sequence[PublishedMetric],
+    visible_metrics: Sequence[PublishedMetric],
+    hidden_metrics: Sequence[PublishedMetric],
     month_rows: Sequence[PublishedMetric],
     selected_month: date,
     analytics_config: LoadedAnalyticsConfig,
@@ -391,11 +422,25 @@ def _render_ranking_section(
         st.markdown("Este indicador no tiene un ranking definido.")
         return
 
+    all_metrics = (*visible_metrics, *hidden_metrics)
     result = month_bank_ranking(
-        metrics, selected_month, definition, metric_code=selected_code
+        visible_metrics, selected_month, definition, metric_code=selected_code
     )
+    hidden_codes = {
+        row.institution_code
+        for row in rows_for_month(rows_for_metric(hidden_metrics, selected_code), selected_month)
+    }
+    if hidden_codes:
+        all_covered_banks = institutions_for_metric(all_metrics)
+        result = replace(
+            result,
+            banks_covered=len(all_covered_banks),
+            missing_value_banks=tuple(
+                code for code in result.missing_value_banks if code not in hidden_codes
+            ),
+        )
     rows_by_code = {row.institution_code: row for row in month_rows}
-    covered_banks = institutions_for_metric(metrics)
+    covered_banks = institutions_for_metric(all_metrics)
     labels_by_code = {bank.institution_code: bank.institution_label for bank in covered_banks}
     escaped_labels = {code: _markdown_text(label) for code, label in labels_by_code.items()}
 
@@ -421,6 +466,9 @@ def _render_ranking_section(
     missing_line = format_ranking_missing_banks_es(result, escaped_labels)
     if missing_line is not None:
         st.markdown(missing_line)
+    if hidden_codes:
+        names = ", ".join(escaped_labels[code] for code in sorted(hidden_codes))
+        st.markdown(f"Fuera del ranking por monto muy bajo para calcular: {names}.")
     if result.entries:
         st.markdown(RANKING_SCOPE_NOTE_ES)
 
@@ -445,6 +493,8 @@ def _render_lineage_expander(
     *,
     percentile_definition: PercentileDefinition | None = None,
     percentile_result: HistoricalPercentileResult | None = None,
+    low_amount_months: Collection[date] = (),
+    low_amount: bool = False,
 ) -> None:
     with st.expander("De dónde sale este dato"):
         if selected_row is None:
@@ -454,10 +504,16 @@ def _render_lineage_expander(
             )
             if percentile_definition is not None and percentile_result is not None:
                 st.markdown(
-                    format_percentile_definition_es(percentile_definition, percentile_result)
+                    format_percentile_definition_es(
+                        percentile_definition,
+                        percentile_result,
+                        low_amount_months=low_amount_months,
+                    )
                 )
             return
 
+        if low_amount:
+            st.markdown(f"{LOW_AMOUNT_TEXT_ES.capitalize()}.")
         scope_label = display_scope_label(
             selected_row.reporting_scope_code,
             selected_row.reporting_scope_label,
@@ -473,7 +529,13 @@ def _render_lineage_expander(
         )
 
         if percentile_definition is not None and percentile_result is not None:
-            st.markdown(format_percentile_definition_es(percentile_definition, percentile_result))
+            st.markdown(
+                format_percentile_definition_es(
+                    percentile_definition,
+                    percentile_result,
+                    low_amount_months=low_amount_months,
+                )
+            )
 
         has_external_institution = any(
             item.institution_code is not None
@@ -548,21 +610,33 @@ def _render_lineage_expander(
 
 def _render_bank_section(
     selected_code: str,
-    metric_rows: Sequence[PublishedMetric],
-    month_rows: Sequence[PublishedMetric],
+    visible_metric_rows: Sequence[PublishedMetric],
+    hidden_metric_rows: Sequence[PublishedMetric],
+    visible_month_rows: Sequence[PublishedMetric],
+    hidden_month_rows: Sequence[PublishedMetric],
     selected_month: date,
     analytics_config: LoadedAnalyticsConfig,
 ) -> None:
     st.subheader("Detalle por banco")
-    banks = institutions_for_metric(metric_rows)
+    all_metric_rows = (*visible_metric_rows, *hidden_metric_rows)
+    banks = institutions_for_metric(all_metric_rows)
     code_by_label = _unique_label_map(
         [(bank.institution_code, bank.institution_label) for bank in banks]
     )
     selected_bank_label = st.selectbox("Banco", options=tuple(code_by_label))
     selected_bank_code = code_by_label[selected_bank_label]
 
-    series = institution_series(metric_rows, selected_bank_code)
-    published = [point.metric for point in series if point.metric is not None]
+    series = institution_series(all_metric_rows, selected_bank_code)
+    hidden_periods = {
+        row.period_end
+        for row in hidden_metric_rows
+        if row.institution_code == selected_bank_code
+    }
+    published = [
+        row
+        for row in visible_metric_rows
+        if row.institution_code == selected_bank_code
+    ]
     comparable = [row for row in published if row.comparability != "PROXY"]
     approximate = [row for row in published if row.comparability == "PROXY"]
     if len(comparable) == 1:
@@ -571,12 +645,28 @@ def _render_bank_section(
             f"({format_month_es(comparable[0].period_end)}): {format_metric_value(comparable[0])}"
         )
     elif comparable:
-        st.plotly_chart(_build_line_chart(series))
+        st.plotly_chart(
+            _build_line_chart(series, low_amount_periods=hidden_periods)
+        )
     if approximate:
         values = ", ".join(
             f"{format_month_es(row.period_end)} {format_metric_value(row)}" for row in approximate
         )
         st.markdown(f"Valores aproximados, no comparables con los demás: {values}.")
+
+    hidden_selected_row = next(
+        (
+            row
+            for row in hidden_month_rows
+            if row.institution_code == selected_bank_code
+        ),
+        None,
+    )
+    if hidden_selected_row is not None:
+        st.markdown(
+            f"**{_markdown_text(selected_bank_label)}** "
+            f"({format_month_es(selected_month)}): {LOW_AMOUNT_TEXT_ES}."
+        )
 
     percentile_definition: PercentileDefinition | None = None
     percentile_result: HistoricalPercentileResult | None = None
@@ -586,21 +676,30 @@ def _render_bank_section(
         )
         if percentile_definition is not None:
             percentile_result = bank_historical_percentile(
-                metric_rows,
+                visible_metric_rows,
                 selected_bank_code,
                 selected_month,
                 percentile_definition,
             )
-            st.markdown(format_percentile_summary_es(percentile_result, percentile_definition))
-            missing_line = format_percentile_missing_months_es(percentile_result)
+            st.markdown(
+                format_percentile_summary_es(
+                    percentile_result,
+                    percentile_definition,
+                    low_amount_months=hidden_periods,
+                )
+            )
+            missing_line = format_percentile_missing_months_es(
+                percentile_result,
+                low_amount_months=hidden_periods,
+            )
             if missing_line is not None:
                 st.markdown(missing_line)
         else:
             st.markdown("Este indicador no tiene un percentil histórico definido.")
 
     selected_row = next(
-        (row for row in month_rows if row.institution_code == selected_bank_code),
-        None,
+        (row for row in visible_month_rows if row.institution_code == selected_bank_code),
+        hidden_selected_row,
     )
     _render_lineage_expander(
         selected_row,
@@ -608,35 +707,53 @@ def _render_bank_section(
         selected_month,
         percentile_definition=percentile_definition,
         percentile_result=percentile_result,
+        low_amount_months=hidden_periods,
+        low_amount=selected_row is not None and hidden_selected_row is selected_row,
     )
 
 
 def _render_month_table(
     month_rows: Sequence[PublishedMetric],
+    hidden_month_rows: Sequence[PublishedMetric],
     metric_code: str,
     selected_month: date,
 ) -> None:
     st.subheader("Tabla del mes")
+    ordered_hidden = sorted(
+        hidden_month_rows,
+        key=lambda row: (row.institution_label.casefold(), row.institution_code),
+    )
     month_df = pd.DataFrame(
         {
-            "Banco": [row.institution_label for row in month_rows],
-            "Valor": [format_metric_value(row) for row in month_rows],
-            "Valor exacto": [format(row.metric_value, "f") for row in month_rows],
-            "Unidad": [row.output_unit_code for row in month_rows],
+            "Banco": [row.institution_label for row in month_rows]
+            + [row.institution_label for row in ordered_hidden],
+            "Valor": [format_metric_value(row) for row in month_rows]
+            + [LOW_AMOUNT_TEXT_ES for _ in ordered_hidden],
+            "Valor exacto": [format(row.metric_value, "f") for row in month_rows]
+            + ["" for _ in ordered_hidden],
+            "Unidad": [row.output_unit_code for row in month_rows]
+            + [row.output_unit_code for row in ordered_hidden],
             "Alcance": [
                 display_scope_label(row.reporting_scope_code, row.reporting_scope_label)
                 for row in month_rows
+            ]
+            + [
+                display_scope_label(row.reporting_scope_code, row.reporting_scope_label)
+                for row in ordered_hidden
             ],
             "Comparabilidad": [
                 display_comparability_label(row.comparability) for row in month_rows
-            ],
-            "Versión": [row.metric_definition_version for row in month_rows],
+            ]
+            + [display_comparability_label(row.comparability) for row in ordered_hidden],
+            "Versión": [row.metric_definition_version for row in month_rows]
+            + [row.metric_definition_version for row in ordered_hidden],
         }
     )
     st.dataframe(month_df, hide_index=True)
     st.download_button(
         label="Descargar CSV del mes",
-        data=build_month_csv(month_rows).encode("utf-8-sig"),  # Excel needs the BOM.
+        # Excel needs the BOM.
+        data=build_month_csv(month_rows, ordered_hidden).encode("utf-8-sig"),
         file_name=f"{metric_code}_{selected_month.isoformat()}.csv",
         mime="text/csv",
     )
@@ -681,29 +798,72 @@ def main() -> None:
         "Un cambio puede tardar hasta 10 minutos en verse al recargar."
     )
     analytics_config = _load_analytics_cached(str(DEFAULT_ANALYTICS_PATH))
-    selected_code, metric_rows, selected_month = _select_controls(metrics)
-    metric_name = display_metric_label(selected_code, metric_rows[0].metric_label)
+    if analytics_config.document is not None:
+        try:
+            visible_metrics, hidden_metrics = split_low_amounts(
+                metrics, analytics_config.document
+            )
+        except DashboardDataError as error:
+            _LOGGER.warning("The minimum amount could not be applied: %s", error)
+            st.error(
+                "No fue posible revisar los montos mínimos de los indicadores. "
+                "Intenta de nuevo más tarde."
+            )
+            return
+    else:
+        visible_metrics, hidden_metrics = metrics, ()
+    selected_code, all_metric_rows, selected_month = _select_controls(metrics)
+    metric_name = display_metric_label(selected_code, all_metric_rows[0].metric_label)
     st.subheader(metric_name)
+    if analytics_config.document is not None:
+        minimum_note = format_minimum_amount_note_es(analytics_config.document, selected_code)
+        if minimum_note is not None:
+            st.markdown(minimum_note)
     nominal_note = growth_nominal_note(selected_code)
     if nominal_note is not None:
         st.markdown(nominal_note)
 
-    month_rows = rows_for_month(metric_rows, selected_month)
+    visible_metric_rows = rows_for_metric(visible_metrics, selected_code)
+    hidden_metric_rows = rows_for_metric(hidden_metrics, selected_code)
+    month_rows = rows_for_month(visible_metric_rows, selected_month)
+    hidden_month_rows = rows_for_month(hidden_metric_rows, selected_month)
     missing_banks = missing_institutions_for_month(
         metrics, selected_month, metric_code=selected_code
     )
-    total_banks = len(month_rows) + len(missing_banks)
+    total_banks = len(month_rows) + len(hidden_month_rows) + len(missing_banks)
+    low_amount_banks = tuple(
+        sorted(
+            (
+                InstitutionSummary(row.institution_code, row.institution_label)
+                for row in hidden_month_rows
+            ),
+            key=lambda bank: (bank.institution_label.casefold(), bank.institution_code),
+        )
+    )
 
-    _render_summary_tiles(month_rows, total_banks, selected_month)
-    _render_month_chart(selected_code, month_rows, missing_banks)
+    _render_summary_tiles((*month_rows, *hidden_month_rows), total_banks, selected_month)
+    _render_month_chart(selected_code, month_rows, missing_banks, low_amount_banks)
     if analytics_config.error_message is not None:
         st.warning(analytics_config.error_message)
-    _render_alerts_section(metrics, selected_month, analytics_config)
-    _render_ranking_section(selected_code, metrics, month_rows, selected_month, analytics_config)
-    _render_bank_section(
-        selected_code, metric_rows, month_rows, selected_month, analytics_config
+    _render_alerts_section(visible_metrics, hidden_metrics, selected_month, analytics_config)
+    _render_ranking_section(
+        selected_code,
+        visible_metrics,
+        hidden_metrics,
+        month_rows,
+        selected_month,
+        analytics_config,
     )
-    _render_month_table(month_rows, selected_code, selected_month)
+    _render_bank_section(
+        selected_code,
+        visible_metric_rows,
+        hidden_metric_rows,
+        month_rows,
+        hidden_month_rows,
+        selected_month,
+        analytics_config,
+    )
+    _render_month_table(month_rows, hidden_month_rows, selected_code, selected_month)
 
 
 if __name__ == "__main__":

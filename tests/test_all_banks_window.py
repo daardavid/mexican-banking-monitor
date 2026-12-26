@@ -11,6 +11,7 @@ from pathlib import Path
 import psycopg
 import pytest
 from conftest import FIRST_REVIEWED_INSTITUTIONS, first_reviewed_bundle
+from test_backfill import _synthetic_concept_catalog_csv
 from test_regulatory_slice import (
     CONFIG_DIR,
     GIT_SHA,
@@ -109,7 +110,7 @@ def _historical_csv(
             index += 1
     lines.extend(extra_rows)
     distractor_period = _next_period(max(periods)) if later_period is None else later_period
-    lines.append(f'40,40100001,"040002","{distractor_period}",130,1143122555593.45')
+    lines.append(f'40,40200001,"040002","{distractor_period}",130,1143122555593.45')
     return ("\r\n".join(lines) + "\r\n").encode("ascii")
 
 
@@ -168,8 +169,9 @@ def test_expected_combinations_reflects_intervals_citi_gap_and_validation() -> N
         combo for combo in expected_combinations("202207") if combo[0] == "040124"
     ]
     assert citi_202207 == [
-        ("040124", "40100013", "130"),
-        ("040124", "40100013", "133"),
+        ("040124", concept, saldo)
+        for concept in ("40100001", "40100002", "40100013")
+        for saldo in ("130", "133")
     ]
 
     citi_202208 = [
@@ -192,6 +194,7 @@ def test_parse_period_window_complete_and_single_dropped_bank() -> None:
     complete_outcome = _build_outcome(
         source,
         historical_csv=_historical_csv(periods),
+        concept_csv=_synthetic_concept_catalog_csv(),
         institution_csv=catalog_csv,
     )
     assert complete_outcome.release is not None
@@ -207,6 +210,7 @@ def test_parse_period_window_complete_and_single_dropped_bank() -> None:
     dropped_outcome = _build_outcome(
         source,
         historical_csv=dropped_csv,
+        concept_csv=_synthetic_concept_catalog_csv(),
         institution_csv=catalog_csv,
     )
     assert dropped_outcome.release is not None
@@ -218,7 +222,7 @@ def test_parse_period_window_complete_and_single_dropped_bank() -> None:
             for concept, saldo in product(WINDOW_CONCEPTS, REQUIRED_SALDO_CODES)
         )
     )
-    assert len(expected_missing) == 6
+    assert len(expected_missing) == 14
     assert dropped_window.slices[0].missing == expected_missing
     assert dropped_window.slices[1].missing == ()
 
@@ -236,6 +240,7 @@ def test_parse_period_window_flags_blank_value_on_unexpected_citi_row() -> None:
             periods,
             extra_rows=('40,40100185,"040124","202207",130,""',),
         ),
+        concept_csv=_synthetic_concept_catalog_csv(),
         institution_csv=catalog_csv,
     )
     assert outcome.release is not None
@@ -258,6 +263,7 @@ def test_parse_period_window_reports_only_active_unknown_six_digit_banks() -> No
                 '40,40100185,"59","202307",130,5000.25',
             ),
         ),
+        concept_csv=_synthetic_concept_catalog_csv(),
         institution_csv=catalog_csv,
     )
     assert active_outcome.release is not None
@@ -271,6 +277,7 @@ def test_parse_period_window_reports_only_active_unknown_six_digit_banks() -> No
             ("202306",),
             extra_rows=('40,40100185,"040999","202306",130,""',),
         ),
+        concept_csv=_synthetic_concept_catalog_csv(),
         institution_csv=catalog_csv,
     )
     assert blank_outcome.release is not None
@@ -282,8 +289,9 @@ def test_parse_period_window_reports_only_active_unknown_six_digit_banks() -> No
         source,
         historical_csv=_historical_csv(
             ("202306",),
-            extra_rows=('40,40100001,"040999","202306",130,5000.25',),
+            extra_rows=('40,40200001,"040999","202306",130,5000.25',),
         ),
+        concept_csv=_synthetic_concept_catalog_csv(),
         institution_csv=catalog_csv,
     )
     assert distractor_outcome.release is not None
@@ -302,6 +310,7 @@ def test_backfill_full_bundle_loads_expected_facts_and_reports_ready(
     outcome = _build_outcome(
         source,
         historical_csv=_historical_csv(periods),
+        concept_csv=_synthetic_concept_catalog_csv(),
         institution_csv=_institution_catalog_csv(bundle),
     )
     store = LocalArtifactStore(tmp_path)
@@ -359,6 +368,7 @@ def test_backfill_quarantines_month_with_bank_after_registration_ended(
             periods,
             extra_rows=('40,40100185,"040103","202307",130,5000.25',),
         ),
+        concept_csv=_synthetic_concept_catalog_csv(),
         institution_csv=_institution_catalog_csv(bundle),
     )
     store = LocalArtifactStore(tmp_path)
@@ -403,6 +413,7 @@ def test_backfill_records_unregistered_bank_note_and_preserves_on_resume(
             periods,
             extra_rows=('40,40100185,"040999","202307",130,5000.25',),
         ),
+        concept_csv=_synthetic_concept_catalog_csv(),
         institution_csv=_institution_catalog_csv(bundle, extra_codes=("040999",)),
     )
     store = LocalArtifactStore(tmp_path)
@@ -455,6 +466,7 @@ def test_quarantined_month_still_shows_its_unregistered_bank(
             drop=lambda _period, entidad, _concept, _saldo: entidad == "040012",
             extra_rows=('40,40100185,"040999","202306",130,5000.25',),
         ),
+        concept_csv=_synthetic_concept_catalog_csv(),
         institution_csv=_institution_catalog_csv(bundle, extra_codes=("040999",)),
     )
 
@@ -488,6 +500,7 @@ def test_every_bank_loads_over_a_month_that_held_only_the_first_banks(
     outcome = _build_outcome(
         source,
         historical_csv=_historical_csv((period,)),
+        concept_csv=_synthetic_concept_catalog_csv(),
         institution_csv=_institution_catalog_csv(bundle),
     )
     store = LocalArtifactStore(tmp_path)
