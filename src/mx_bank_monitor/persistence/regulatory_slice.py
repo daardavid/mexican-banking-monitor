@@ -740,7 +740,7 @@ def _resolve_concepts(
     source_id: UUID,
     concept_catalog_rows: Sequence[ConceptCatalogRow],
 ) -> dict[str, _ResolvedConcept]:
-    codes = list(THREE_PERIOD_SELECTION.concepts)
+    codes = [row.idconcepto for row in concept_catalog_rows]
     rows = connection.execute(
         """
         select distinct on (rc.external_code)

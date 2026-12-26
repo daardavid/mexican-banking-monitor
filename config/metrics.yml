@@ -116,3 +116,107 @@ metrics:
       mode: ROUND_HALF_EVEN
       calculation_decimal_places: 18
     methodology_description: Percentage change in traditional deposits in nominal pesos, not adjusted for inflation, comparing the same bank and individual legal entity scope with the same month one year earlier.
+  - code: delinquency_ratio
+    definition_version: 1
+    label: Delinquency ratio
+    lifecycle: active
+    implementation_key: delinquency_ratio
+    inputs:
+      - role: stage_3
+        canonical_concept_code: loans_stage_3
+        reporting_scope_code: individual_legal_entity
+      - role: stages_1_2
+        canonical_concept_code: loans_stages_1_2
+        reporting_scope_code: individual_legal_entity
+    reporting_scope_rule: exact
+    output:
+      unit_code: ratio
+      display_format: percent
+      display_decimal_places: 2
+    frequency: monthly
+    rounding:
+      mode: ROUND_HALF_EVEN
+      calculation_decimal_places: 18
+    methodology_description: Divide stage 3 loans by the sum of stage 1 and 2 loans and stage 3 loans for the same entity, period, scope, currency, and compatible units; loans measured at fair value are excluded, as in CNBV's IMOR since January 2022.
+  - code: return_on_assets
+    definition_version: 1
+    label: Return on assets
+    lifecycle: active
+    implementation_key: return_on_average_balance
+    inputs:
+      - {role: income_m00, canonical_concept_code: net_income_ytd, reporting_scope_code: individual_legal_entity}
+      - {role: income_m01, canonical_concept_code: net_income_ytd, reporting_scope_code: individual_legal_entity, period_offset_months: 1}
+      - {role: income_m02, canonical_concept_code: net_income_ytd, reporting_scope_code: individual_legal_entity, period_offset_months: 2}
+      - {role: income_m03, canonical_concept_code: net_income_ytd, reporting_scope_code: individual_legal_entity, period_offset_months: 3}
+      - {role: income_m04, canonical_concept_code: net_income_ytd, reporting_scope_code: individual_legal_entity, period_offset_months: 4}
+      - {role: income_m05, canonical_concept_code: net_income_ytd, reporting_scope_code: individual_legal_entity, period_offset_months: 5}
+      - {role: income_m06, canonical_concept_code: net_income_ytd, reporting_scope_code: individual_legal_entity, period_offset_months: 6}
+      - {role: income_m07, canonical_concept_code: net_income_ytd, reporting_scope_code: individual_legal_entity, period_offset_months: 7}
+      - {role: income_m08, canonical_concept_code: net_income_ytd, reporting_scope_code: individual_legal_entity, period_offset_months: 8}
+      - {role: income_m09, canonical_concept_code: net_income_ytd, reporting_scope_code: individual_legal_entity, period_offset_months: 9}
+      - {role: income_m10, canonical_concept_code: net_income_ytd, reporting_scope_code: individual_legal_entity, period_offset_months: 10}
+      - {role: income_m11, canonical_concept_code: net_income_ytd, reporting_scope_code: individual_legal_entity, period_offset_months: 11}
+      - {role: income_m12, canonical_concept_code: net_income_ytd, reporting_scope_code: individual_legal_entity, period_offset_months: 12}
+      - {role: balance_m00, canonical_concept_code: total_assets, reporting_scope_code: individual_legal_entity}
+      - {role: balance_m01, canonical_concept_code: total_assets, reporting_scope_code: individual_legal_entity, period_offset_months: 1}
+      - {role: balance_m02, canonical_concept_code: total_assets, reporting_scope_code: individual_legal_entity, period_offset_months: 2}
+      - {role: balance_m03, canonical_concept_code: total_assets, reporting_scope_code: individual_legal_entity, period_offset_months: 3}
+      - {role: balance_m04, canonical_concept_code: total_assets, reporting_scope_code: individual_legal_entity, period_offset_months: 4}
+      - {role: balance_m05, canonical_concept_code: total_assets, reporting_scope_code: individual_legal_entity, period_offset_months: 5}
+      - {role: balance_m06, canonical_concept_code: total_assets, reporting_scope_code: individual_legal_entity, period_offset_months: 6}
+      - {role: balance_m07, canonical_concept_code: total_assets, reporting_scope_code: individual_legal_entity, period_offset_months: 7}
+      - {role: balance_m08, canonical_concept_code: total_assets, reporting_scope_code: individual_legal_entity, period_offset_months: 8}
+      - {role: balance_m09, canonical_concept_code: total_assets, reporting_scope_code: individual_legal_entity, period_offset_months: 9}
+      - {role: balance_m10, canonical_concept_code: total_assets, reporting_scope_code: individual_legal_entity, period_offset_months: 10}
+      - {role: balance_m11, canonical_concept_code: total_assets, reporting_scope_code: individual_legal_entity, period_offset_months: 11}
+    reporting_scope_rule: exact
+    output:
+      unit_code: ratio
+      display_format: percent
+      display_decimal_places: 2
+    frequency: monthly
+    rounding:
+      mode: ROUND_HALF_EVEN
+      calculation_decimal_places: 18
+    methodology_description: Divide the net income of the last twelve months by the average total assets of the same twelve month ends, for the same bank and individual legal entity scope. Each monthly net income is the change of the year-to-date figure. The formula equals the ROA that CNBV publishes.
+  - code: return_on_equity
+    definition_version: 1
+    label: Return on equity
+    lifecycle: active
+    implementation_key: return_on_average_balance
+    inputs:
+      - {role: income_m00, canonical_concept_code: net_income_ytd, reporting_scope_code: individual_legal_entity}
+      - {role: income_m01, canonical_concept_code: net_income_ytd, reporting_scope_code: individual_legal_entity, period_offset_months: 1}
+      - {role: income_m02, canonical_concept_code: net_income_ytd, reporting_scope_code: individual_legal_entity, period_offset_months: 2}
+      - {role: income_m03, canonical_concept_code: net_income_ytd, reporting_scope_code: individual_legal_entity, period_offset_months: 3}
+      - {role: income_m04, canonical_concept_code: net_income_ytd, reporting_scope_code: individual_legal_entity, period_offset_months: 4}
+      - {role: income_m05, canonical_concept_code: net_income_ytd, reporting_scope_code: individual_legal_entity, period_offset_months: 5}
+      - {role: income_m06, canonical_concept_code: net_income_ytd, reporting_scope_code: individual_legal_entity, period_offset_months: 6}
+      - {role: income_m07, canonical_concept_code: net_income_ytd, reporting_scope_code: individual_legal_entity, period_offset_months: 7}
+      - {role: income_m08, canonical_concept_code: net_income_ytd, reporting_scope_code: individual_legal_entity, period_offset_months: 8}
+      - {role: income_m09, canonical_concept_code: net_income_ytd, reporting_scope_code: individual_legal_entity, period_offset_months: 9}
+      - {role: income_m10, canonical_concept_code: net_income_ytd, reporting_scope_code: individual_legal_entity, period_offset_months: 10}
+      - {role: income_m11, canonical_concept_code: net_income_ytd, reporting_scope_code: individual_legal_entity, period_offset_months: 11}
+      - {role: income_m12, canonical_concept_code: net_income_ytd, reporting_scope_code: individual_legal_entity, period_offset_months: 12}
+      - {role: balance_m00, canonical_concept_code: shareholders_equity, reporting_scope_code: individual_legal_entity}
+      - {role: balance_m01, canonical_concept_code: shareholders_equity, reporting_scope_code: individual_legal_entity, period_offset_months: 1}
+      - {role: balance_m02, canonical_concept_code: shareholders_equity, reporting_scope_code: individual_legal_entity, period_offset_months: 2}
+      - {role: balance_m03, canonical_concept_code: shareholders_equity, reporting_scope_code: individual_legal_entity, period_offset_months: 3}
+      - {role: balance_m04, canonical_concept_code: shareholders_equity, reporting_scope_code: individual_legal_entity, period_offset_months: 4}
+      - {role: balance_m05, canonical_concept_code: shareholders_equity, reporting_scope_code: individual_legal_entity, period_offset_months: 5}
+      - {role: balance_m06, canonical_concept_code: shareholders_equity, reporting_scope_code: individual_legal_entity, period_offset_months: 6}
+      - {role: balance_m07, canonical_concept_code: shareholders_equity, reporting_scope_code: individual_legal_entity, period_offset_months: 7}
+      - {role: balance_m08, canonical_concept_code: shareholders_equity, reporting_scope_code: individual_legal_entity, period_offset_months: 8}
+      - {role: balance_m09, canonical_concept_code: shareholders_equity, reporting_scope_code: individual_legal_entity, period_offset_months: 9}
+      - {role: balance_m10, canonical_concept_code: shareholders_equity, reporting_scope_code: individual_legal_entity, period_offset_months: 10}
+      - {role: balance_m11, canonical_concept_code: shareholders_equity, reporting_scope_code: individual_legal_entity, period_offset_months: 11}
+    reporting_scope_rule: exact
+    output:
+      unit_code: ratio
+      display_format: percent
+      display_decimal_places: 2
+    frequency: monthly
+    rounding:
+      mode: ROUND_HALF_EVEN
+      calculation_decimal_places: 18
+    methodology_description: Divide the net income of the last twelve months by the average shareholders' equity of the same twelve month ends, for the same bank and individual legal entity scope. Each monthly net income is the change of the year-to-date figure. The formula equals the ROE that CNBV publishes.

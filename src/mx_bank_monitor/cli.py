@@ -1,12 +1,16 @@
 from __future__ import annotations
 
+import csv
+import io
 import platform
 import re
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from enum import StrEnum
+from hashlib import sha256
 from pathlib import Path
 from typing import Annotated, NoReturn
 
+import httpx
 import psycopg
 import typer
 from psycopg.conninfo import conninfo_to_dict
@@ -19,6 +23,16 @@ from mx_bank_monitor.ingestion.artifacts import (
     ArtifactStore,
     LocalArtifactStore,
     SupabaseArtifactStore,
+)
+from mx_bank_monitor.ingestion.banxico_sie import (
+    ANNUAL_INFLATION_CODE,
+    SIE_TIMEOUT_SECONDS,
+    SieError,
+    SieResponse,
+    annual_inflation,
+    fetch_sie,
+    parse_sie_response,
+    sie_url,
 )
 from mx_bank_monitor.ingestion.cnbv_period_window import period_window
 from mx_bank_monitor.ingestion.cnbv_portfolio import CnbvPortfolioAdapter, cnbv_ssl_context
@@ -537,6 +551,160 @@ def resolve_issue_command(
     except (DatabasePreflightError, QualityIssueError) as error:
         _fail("resolve issue failed", error)
     typer.echo(f"quality issue resolved: {quality_issue_id}")
+
+
+def _parse_banxico_month(raw: str, option: str) -> date:
+    if _CLI_MONTH_RE.fullmatch(raw) is None:
+        raise typer.BadParameter(f"{option} must use YYYY-MM format")
+    year_text, month_text = raw.split("-")
+    try:
+        return date(int(year_text), int(month_text), 1)
+    except ValueError:
+        raise typer.BadParameter(f"{option} must use YYYY-MM format") from None
+
+
+def _month_end(month_start: date) -> date:
+    if month_start.month == 12:
+        return date(month_start.year, 12, 31)
+    return date(month_start.year, month_start.month + 1, 1) - timedelta(days=1)
+
+
+def _banxico_range(from_period: str, to_period: str) -> tuple[date, date]:
+    start = _parse_banxico_month(from_period, "--from")
+    end = _month_end(_parse_banxico_month(to_period, "--to"))
+    if start > end:
+        raise typer.BadParameter("--from must not follow --to")
+    return start, end
+
+
+def _render_banxico_csv(
+    response: SieResponse,
+    *,
+    source_url: str,
+    response_sha256: str,
+) -> tuple[str, int]:
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, lineterminator="\n")
+    writer.writerow(
+        [
+            "series_code",
+            "series_id",
+            "title",
+            "date",
+            "value",
+            "status",
+            "source_url",
+            "response_sha256",
+        ]
+    )
+    row_count = 0
+    for series in response.series:
+        for observation in series.observations:
+            value = "" if observation.value is None else format(observation.value, "f")
+            writer.writerow(
+                [
+                    series.code,
+                    series.series_id,
+                    series.title,
+                    observation.date.isoformat(),
+                    value,
+                    observation.status,
+                    source_url,
+                    response_sha256,
+                ]
+            )
+            row_count += 1
+
+    inpc = response.by_code("inpc")
+    for item in annual_inflation(inpc):
+        writer.writerow(
+            [
+                ANNUAL_INFLATION_CODE,
+                inpc.series_id,
+                inpc.title,
+                item.date.isoformat(),
+                format(item.value, "f"),
+                "calculated",
+                source_url,
+                response_sha256,
+            ]
+        )
+        row_count += 1
+    return buffer.getvalue(), row_count
+
+
+@app.command("read-banxico")
+def read_banxico_command(
+    from_period: Annotated[str, typer.Option("--from", help="First month in YYYY-MM format.")],
+    to_period: Annotated[str, typer.Option("--to", help="Last month in YYYY-MM format.")],
+    output: Annotated[Path, typer.Option("--output", help="CSV file to write.")],
+    response_path: Annotated[
+        Path | None,
+        typer.Option("--response", help="Saved Banxico SIE JSON response; needs no token."),
+    ] = None,
+    force: Annotated[bool, typer.Option("--force", help="Overwrite an existing CSV file.")] = False,
+) -> None:
+    """Read the Banxico SIE series and write a CSV with annual inflation."""
+    start, end = _banxico_range(from_period, to_period)
+    if response_path is not None and output.resolve() == response_path.resolve():
+        raise typer.BadParameter("--output must not be the saved response")
+    if output.exists() and not force:
+        _fail(
+            "banxico read failed",
+            SieError(f"output already exists: {output} (use --force to overwrite)"),
+        )
+
+    if response_path is not None:
+        try:
+            content = response_path.read_bytes()
+        except OSError:
+            _fail("banxico read failed", SieError("the saved response file could not be read"))
+    else:
+        settings = get_settings()
+        token = settings.banxico_token
+        if token is None or not token.get_secret_value():
+            _fail(
+                "banxico read failed",
+                SieError("MBM_BANXICO_TOKEN is not configured"),
+            )
+        try:
+            with httpx.Client(
+                timeout=SIE_TIMEOUT_SECONDS, follow_redirects=False
+            ) as client:
+                content = fetch_sie(client, token, start, end)
+        except SieError as error:
+            _fail("banxico read failed", error)
+
+    try:
+        parsed = parse_sie_response(content)
+        if any(
+            not start <= item.date <= end
+            for series in parsed.series
+            for item in series.observations
+        ):
+            raise SieError("the response has dates outside the requested months")
+        for series in parsed.series:
+            if not series.observations:
+                raise SieError(f"series {series.series_id} has no data in the requested months")
+        # A saved file does not say which address it came from.
+        source_url = sie_url(start, end) if response_path is None else ""
+        csv_text, row_count = _render_banxico_csv(
+            parsed,
+            source_url=source_url,
+            response_sha256=sha256(content).hexdigest(),
+        )
+    except (SieError, ValueError) as error:
+        _fail("banxico read failed", error)
+
+    try:
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_bytes(csv_text.encode("utf-8"))
+    except OSError:
+        _fail("banxico read failed", SieError("the CSV output could not be written"))
+    inflation_count = len(annual_inflation(parsed.by_code("inpc")))
+    typer.echo(
+        f"banxico csv written: rows={row_count} inflation_rows={inflation_count} output={output}"
+    )
 
 
 if __name__ == "__main__":

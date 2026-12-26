@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 
 import pytest
 from pydantic import SecretStr
+from test_backfill import _synthetic_concept_catalog_csv
 from test_regulatory_slice import _build_outcome, _bundle_and_source
 from typer.testing import CliRunner
 
@@ -206,7 +207,11 @@ def _run_closed_months(
     extra_args: tuple[str, ...] = (),
 ):
     _, source = _bundle_and_source()
-    outcome = _build_outcome(source, historical_csv=_closed_months_csv(periods))
+    outcome = _build_outcome(
+        source,
+        historical_csv=_closed_months_csv(periods),
+        concept_csv=_synthetic_concept_catalog_csv(),
+    )
 
     def must_not_run(*_: object, **__: object) -> object:
         raise AssertionError("closed-months must be read-only and need no database")
