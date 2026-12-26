@@ -19,6 +19,7 @@ import psycopg
 import pytest
 from conftest import FIRST_REVIEWED_INSTITUTIONS
 from test_regulatory_slice import (
+    FIXTURE_DIR,
     GIT_SHA,
     OBSERVED_AT,
     _build_outcome,
@@ -65,6 +66,16 @@ pytestmark = pytest.mark.usefixtures("first_reviewed_banks")
 runner = CliRunner()
 FOUR_PERIODS = period_window("202603", "202606")
 SALDOS = ("130", "133")
+
+
+def _synthetic_concept_catalog_csv() -> bytes:
+    base = (FIXTURE_DIR / "cat_conceptos_40.fixture.csv").read_bytes()
+    extra = (
+        '40,1,40100224,"Cartera de crédito con riesgo de crédito etapa 1 + 2",3,0,19\r\n'
+        '40,1,40100341,"Cartera de crédito con riesgo de crédito etapa 3",3,0,20\r\n'
+        '40,1,40100002,"Capital contable",1,0,300\r\n'
+    ).encode()
+    return base + extra
 
 
 def _synthetic_historical_csv(
@@ -146,7 +157,11 @@ def test_full_backfill_creates_audited_window_and_monthly_runs(
     tmp_path: Path,
 ) -> None:
     bundle, source = _bundle_and_source()
-    outcome = _build_outcome(source, historical_csv=_synthetic_historical_csv(FOUR_PERIODS))
+    outcome = _build_outcome(
+        source,
+        historical_csv=_synthetic_historical_csv(FOUR_PERIODS),
+        concept_csv=_synthetic_concept_catalog_csv(),
+    )
     assert outcome.release is not None
     store = LocalArtifactStore(tmp_path)
 
@@ -166,7 +181,7 @@ def test_full_backfill_creates_audited_window_and_monthly_runs(
     assert len(report.periods) == 4
     assert [item.period for item in report.periods] == list(FOUR_PERIODS)
     assert all(item.status == "succeeded" for item in report.periods)
-    assert all(item.row_count == 30 for item in report.periods)
+    assert all(item.row_count == 70 for item in report.periods)
     assert all(item.missing_count == 0 and item.error_code is None for item in report.periods)
     assert report.succeeded_count == 4
     assert report.no_change_count == 0
@@ -177,10 +192,10 @@ def test_full_backfill_creates_audited_window_and_monthly_runs(
         report.facts_accepted,
         report.facts_pending,
         report.facts_unchanged,
-    ) == (120, 120, 0, 0)
+    ) == (280, 280, 0, 0)
 
-    assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 120
-    assert _scalar(migrated_database_url, "select count(*) from audit.review_decisions") == 120
+    assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 280
+    assert _scalar(migrated_database_url, "select count(*) from audit.review_decisions") == 280
     assert _scalar(migrated_database_url, "select count(*) from audit.quality_issues") == 0
     assert _rows(
         migrated_database_url,
@@ -253,7 +268,7 @@ def test_full_backfill_creates_audited_window_and_monthly_runs(
                     "kind": "backfill_period",
                     "window_ingestion_run_id": str(report.window_ingestion_run_id),
                     "period": item.period,
-                    "row_count": 30,
+                    "row_count": 70,
                     "rows_sha256": item.rows_sha256,
                     "values_sha256": ANY,
                 },
@@ -269,7 +284,11 @@ def test_rerun_without_resume_adds_no_fact_decision_or_issue(
     tmp_path: Path,
 ) -> None:
     bundle, source = _bundle_and_source()
-    outcome = _build_outcome(source, historical_csv=_synthetic_historical_csv(FOUR_PERIODS))
+    outcome = _build_outcome(
+        source,
+        historical_csv=_synthetic_historical_csv(FOUR_PERIODS),
+        concept_csv=_synthetic_concept_catalog_csv(),
+    )
     store = LocalArtifactStore(tmp_path)
     stable_tables = (
         "evidence.source_releases",
@@ -304,7 +323,7 @@ def test_rerun_without_resume_adds_no_fact_decision_or_issue(
         second.facts_accepted,
         second.facts_pending,
         second.facts_unchanged,
-    ) == (0, 0, 0, 120)
+    ) == (0, 0, 0, 280)
     assert second.window_ingestion_run_id != first.window_ingestion_run_id
     assert _scalar(
         migrated_database_url,
@@ -319,7 +338,11 @@ def test_resume_skips_every_finished_month(
     tmp_path: Path,
 ) -> None:
     bundle, source = _bundle_and_source()
-    outcome = _build_outcome(source, historical_csv=_synthetic_historical_csv(FOUR_PERIODS))
+    outcome = _build_outcome(
+        source,
+        historical_csv=_synthetic_historical_csv(FOUR_PERIODS),
+        concept_csv=_synthetic_concept_catalog_csv(),
+    )
     store = LocalArtifactStore(tmp_path)
 
     with psycopg.connect(migrated_database_url) as connection:
@@ -352,7 +375,7 @@ def test_resume_skips_every_finished_month(
     ) == (0, 0, 0, 0)
     # 5 runs from the first backfill + 1 window run from the resumed backfill (no new month runs).
     assert _scalar(migrated_database_url, "select count(*) from audit.ingestion_runs") == 6
-    assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 120
+    assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 280
 
 
 def test_interrupted_at_third_month_resumes_with_identical_facts(
@@ -361,7 +384,11 @@ def test_interrupted_at_third_month_resumes_with_identical_facts(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     bundle, source = _bundle_and_source()
-    outcome = _build_outcome(source, historical_csv=_synthetic_historical_csv(FOUR_PERIODS))
+    outcome = _build_outcome(
+        source,
+        historical_csv=_synthetic_historical_csv(FOUR_PERIODS),
+        concept_csv=_synthetic_concept_catalog_csv(),
+    )
     store = LocalArtifactStore(tmp_path)
 
     original_persist = regulatory_slice._persist_facts_and_finalize
@@ -384,7 +411,7 @@ def test_interrupted_at_third_month_resumes_with_identical_facts(
 
         assert raised.value.code == "internal_error"
         assert "202605" in str(raised.value)
-        assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 60
+        assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 140
 
         failed_third = _rows(
             migrated_database_url,
@@ -417,8 +444,8 @@ def test_interrupted_at_third_month_resumes_with_identical_facts(
         "succeeded",
         "succeeded",
     ]
-    assert resumed.facts_inserted == 60
-    assert resumed.facts_accepted == 60
+    assert resumed.facts_inserted == 140
+    assert resumed.facts_accepted == 140
     assert _scalar(
         migrated_database_url,
         "select restart_of_ingestion_run_id from audit.ingestion_runs where ingestion_run_id = %s",
@@ -472,7 +499,11 @@ def test_missing_bank_quarantines_only_that_month_and_restarts_when_fixed(
         _publish(connection, bundle)
         first = run_backfill(
             connection,
-            _build_outcome(source, historical_csv=broken_csv),
+            _build_outcome(
+                source,
+                historical_csv=broken_csv,
+                concept_csv=_synthetic_concept_catalog_csv(),
+            ),
             store,
             source=source,
             git_sha=GIT_SHA,
@@ -487,10 +518,10 @@ def test_missing_bank_quarantines_only_that_month_and_restarts_when_fixed(
         ]
         quarantined = first.periods[1]
         assert first.quarantined_periods == (quarantined,)
-        assert quarantined.missing_count == 6
+        assert quarantined.missing_count == 14
         assert quarantined.error_code == "source_slice_incomplete"
         assert quarantined.facts_inserted == 0
-        assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 90
+        assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 210
         assert (
             _scalar(
                 migrated_database_url,
@@ -517,6 +548,7 @@ def test_missing_bank_quarantines_only_that_month_and_restarts_when_fixed(
             _build_outcome(
                 source,
                 historical_csv=fixed_csv,
+                concept_csv=_synthetic_concept_catalog_csv(),
                 observed_at=OBSERVED_AT + timedelta(days=1),
             ),
             store,
@@ -533,8 +565,8 @@ def test_missing_bank_quarantines_only_that_month_and_restarts_when_fixed(
         "no_change",
     ]
     assert second.quarantined_periods == ()
-    assert second.periods[1].facts_inserted == 30
-    assert second.periods[1].facts_accepted == 30
+    assert second.periods[1].facts_inserted == 70
+    assert second.periods[1].facts_accepted == 70
     assert _scalar(
         migrated_database_url,
         "select restart_of_ingestion_run_id from audit.ingestion_runs where ingestion_run_id = %s",
@@ -545,7 +577,7 @@ def test_missing_bank_quarantines_only_that_month_and_restarts_when_fixed(
         "select restart_of_ingestion_run_id from audit.ingestion_runs where ingestion_run_id = %s",
         (second.periods[0].ingestion_run_id,),
     ) is None
-    assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 120
+    assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 280
 
 
 def test_blank_value_quarantines_only_that_month_and_restarts_when_fixed(
@@ -563,7 +595,11 @@ def test_blank_value_quarantines_only_that_month_and_restarts_when_fixed(
         _publish(connection, bundle)
         first = run_backfill(
             connection,
-            _build_outcome(source, historical_csv=blank_csv),
+            _build_outcome(
+                source,
+                historical_csv=blank_csv,
+                concept_csv=_synthetic_concept_catalog_csv(),
+            ),
             store,
             source=source,
             git_sha=GIT_SHA,
@@ -597,6 +633,7 @@ def test_blank_value_quarantines_only_that_month_and_restarts_when_fixed(
             _build_outcome(
                 source,
                 historical_csv=fixed_csv,
+                concept_csv=_synthetic_concept_catalog_csv(),
                 observed_at=OBSERVED_AT + timedelta(days=1),
             ),
             store,
@@ -617,7 +654,7 @@ def test_blank_value_quarantines_only_that_month_and_restarts_when_fixed(
         "select restart_of_ingestion_run_id from audit.ingestion_runs where ingestion_run_id = %s",
         (second.periods[2].ingestion_run_id,),
     ) == quarantined.ingestion_run_id
-    assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 120
+    assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 280
 
 
 def test_backfill_loads_system_total_and_quarantines_month_missing_total(
@@ -632,7 +669,11 @@ def test_backfill_loads_system_total_and_quarantines_month_missing_total(
         _publish(connection, bundle)
         report = run_backfill(
             connection,
-            _build_outcome(source, historical_csv=missing_total_csv),
+            _build_outcome(
+                source,
+                historical_csv=missing_total_csv,
+                concept_csv=_synthetic_concept_catalog_csv(),
+            ),
             store,
             source=source,
             git_sha=GIT_SHA,
@@ -646,7 +687,7 @@ def test_backfill_loads_system_total_and_quarantines_month_missing_total(
         "succeeded",
         "succeeded",
     ]
-    assert report.periods[1].missing_count == 6
+    assert report.periods[1].missing_count == 14
     assert report.periods[1].error_code == "source_slice_incomplete"
     assert len(issues) == 1
     assert issues[0].details["missing_combinations"] == [
@@ -659,7 +700,7 @@ def test_backfill_loads_system_total_and_quarantines_month_missing_total(
         "join registry.regulatory_registrations r using (regulatory_registration_id) "
         "where r.registration_type = 'cnbv_aggregate_code' and r.registration_code = '5'",
     )
-    assert total_facts == 18
+    assert total_facts == 42
 
 
 def test_revised_value_in_new_zip_adds_only_that_pending_fact(
@@ -678,7 +719,11 @@ def test_revised_value_in_new_zip_adds_only_that_pending_fact(
         _publish(connection, bundle)
         run_backfill(
             connection,
-            _build_outcome(source, historical_csv=first_csv),
+            _build_outcome(
+                source,
+                historical_csv=first_csv,
+                concept_csv=_synthetic_concept_catalog_csv(),
+            ),
             store,
             source=source,
             git_sha=GIT_SHA,
@@ -689,6 +734,7 @@ def test_revised_value_in_new_zip_adds_only_that_pending_fact(
             _build_outcome(
                 source,
                 historical_csv=revised_csv,
+                concept_csv=_synthetic_concept_catalog_csv(),
                 observed_at=OBSERVED_AT + timedelta(days=1),
             ),
             store,
@@ -710,9 +756,9 @@ def test_revised_value_in_new_zip_adds_only_that_pending_fact(
         second.facts_accepted,
         second.facts_pending,
         second.facts_unchanged,
-    ) == (1, 0, 1, 119)
-    assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 121
-    assert _scalar(migrated_database_url, "select count(*) from audit.review_decisions") == 120
+    ) == (1, 0, 1, 279)
+    assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 281
+    assert _scalar(migrated_database_url, "select count(*) from audit.review_decisions") == 280
     assert [(item.severity, item.code) for item in open_issues] == [("REVIEW", "source_revision")]
     assert _rows(
         migrated_database_url,
@@ -737,7 +783,11 @@ def test_newest_month_without_later_month_stays_pending(
         _publish(connection, bundle)
         report = run_backfill(
             connection,
-            _build_outcome(source, historical_csv=no_later_csv),
+            _build_outcome(
+                source,
+                historical_csv=no_later_csv,
+                concept_csv=_synthetic_concept_catalog_csv(),
+            ),
             store,
             source=source,
             git_sha=GIT_SHA,
@@ -745,15 +795,15 @@ def test_newest_month_without_later_month_stays_pending(
         )
         issues = list_open_issues(connection)
 
-    assert [item.facts_accepted for item in report.periods] == [30, 30, 30, 0]
-    assert [item.facts_pending for item in report.periods] == [0, 0, 0, 30]
-    assert len(issues) == 30
+    assert [item.facts_accepted for item in report.periods] == [70, 70, 70, 0]
+    assert [item.facts_pending for item in report.periods] == [0, 0, 0, 70]
+    assert len(issues) == 70
     assert all(
         item.severity == "REVIEW" and item.code == "package_not_eligible" for item in issues
     )
     assert (
         _scalar(migrated_database_url, "select count(*) from serving.current_publishable_facts")
-        == 90
+        == 210
     )
 
 
@@ -763,7 +813,11 @@ def test_slice_first_and_backfill_second_add_no_duplicate(
 ) -> None:
     bundle, source = _bundle_and_source()
     slice_periods = period_window("202604", "202606")
-    outcome = _build_outcome(source, historical_csv=_synthetic_historical_csv(slice_periods))
+    outcome = _build_outcome(
+        source,
+        historical_csv=_synthetic_historical_csv(slice_periods),
+        concept_csv=_synthetic_concept_catalog_csv(),
+    )
     store = LocalArtifactStore(tmp_path)
 
     with psycopg.connect(migrated_database_url) as connection:
@@ -793,9 +847,9 @@ def test_slice_first_and_backfill_second_add_no_duplicate(
         backfill_report.facts_accepted,
         backfill_report.facts_pending,
         backfill_report.facts_unchanged,
-    ) == (18, 18, 0, 72)
-    assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 90
-    assert _scalar(migrated_database_url, "select count(*) from audit.review_decisions") == 90
+    ) == (138, 138, 0, 72)
+    assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 210
+    assert _scalar(migrated_database_url, "select count(*) from audit.review_decisions") == 210
     assert _scalar(migrated_database_url, "select count(*) from audit.quality_issues") == 0
 
 
@@ -807,11 +861,16 @@ def test_changed_rows_sha256_parser_version_or_artifact_is_not_skipped(
     bundle, source = _bundle_and_source()
     store = LocalArtifactStore(tmp_path)
     base_csv = _synthetic_historical_csv(FOUR_PERIODS)
-    base_outcome = _build_outcome(source, historical_csv=base_csv)
+    base_outcome = _build_outcome(
+        source,
+        historical_csv=base_csv,
+        concept_csv=_synthetic_concept_catalog_csv(),
+    )
     new_artifact_csv = _synthetic_historical_csv(FOUR_PERIODS, distractor_value="404155539382.0")
     new_artifact_outcome = _build_outcome(
         source,
         historical_csv=new_artifact_csv,
+        concept_csv=_synthetic_concept_catalog_csv(),
         observed_at=OBSERVED_AT + timedelta(days=1),
     )
 
@@ -876,7 +935,7 @@ def test_changed_rows_sha256_parser_version_or_artifact_is_not_skipped(
         )
         assert [item.status for item in artifact_report.periods] == ["no_change"] * 4
 
-    assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 120
+    assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 280
 
 
 def test_month_local_determinism_error_quarantines_only_that_month(
@@ -885,7 +944,11 @@ def test_month_local_determinism_error_quarantines_only_that_month(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     bundle, source = _bundle_and_source()
-    outcome = _build_outcome(source, historical_csv=_synthetic_historical_csv(FOUR_PERIODS))
+    outcome = _build_outcome(
+        source,
+        historical_csv=_synthetic_historical_csv(FOUR_PERIODS),
+        concept_csv=_synthetic_concept_catalog_csv(),
+    )
     store = LocalArtifactStore(tmp_path)
 
     def mutate_april(release: ObservedRelease, periods: Sequence[str]) -> PeriodWindow:
@@ -929,7 +992,7 @@ def test_month_local_determinism_error_quarantines_only_that_month(
     assert [(item.severity, item.code) for item in issues] == [
         ("BLOCKER", "determinism_violation")
     ]
-    assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 120
+    assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 280
 
 
 def test_database_failure_stops_backfill_and_keeps_committed_months(
@@ -937,7 +1000,11 @@ def test_database_failure_stops_backfill_and_keeps_committed_months(
     tmp_path: Path,
 ) -> None:
     bundle, source = _bundle_and_source()
-    outcome = _build_outcome(source, historical_csv=_synthetic_historical_csv(FOUR_PERIODS))
+    outcome = _build_outcome(
+        source,
+        historical_csv=_synthetic_historical_csv(FOUR_PERIODS),
+        concept_csv=_synthetic_concept_catalog_csv(),
+    )
     store = LocalArtifactStore(tmp_path)
 
     with psycopg.connect(migrated_database_url, autocommit=True) as admin:
@@ -973,7 +1040,7 @@ def test_database_failure_stops_backfill_and_keeps_committed_months(
 
     assert raised.value.code == "database_failed"
     assert "202605" in str(raised.value)
-    assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 60
+    assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 140
     period_runs = _rows(
         migrated_database_url,
         """
@@ -994,7 +1061,10 @@ def test_database_failure_stops_backfill_and_keeps_committed_months(
 def _snapshot(csv: bytes, days: int) -> ObservationOutcome:
     """Build each snapshot once: a ZIP built again can differ in its timestamp."""
     return _build_outcome(
-        _bundle_and_source()[1], historical_csv=csv, observed_at=OBSERVED_AT + timedelta(days=days)
+        _bundle_and_source()[1],
+        historical_csv=csv,
+        concept_csv=_synthetic_concept_catalog_csv(),
+        observed_at=OBSERVED_AT + timedelta(days=days),
     )
 
 
@@ -1089,7 +1159,7 @@ def test_newer_snapshot_cataloged_midway_stops_the_load(
     assert raised.value.code == "release_superseded"
     assert "202604" in str(raised.value)
     assert _scalar(migrated_database_url, issues) == before
-    assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 120
+    assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 280
 
 
 def test_definitions_changed_midway_stop_the_load(
@@ -1109,7 +1179,7 @@ def test_definitions_changed_midway_stop_the_load(
             on_period=rename,
         )
     assert raised.value.code == "definitions_changed"
-    assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 30
+    assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 70
 
 
 @pytest.mark.parametrize("code", ["concept_unresolved", "scope_unresolved", "label_mismatch"])
@@ -1166,7 +1236,7 @@ def test_interrupt_inside_a_month_rolls_it_back_and_resumes(
         _scalar(migrated_database_url, restart, (resumed.periods[1].ingestion_run_id,))
         == interrupted[0][0]
     )
-    assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 120
+    assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 280
 
     # The failure is already repaired, so a later run of that month is not a restart.
     later = _run(migrated_database_url, tmp_path, csv, resume=False)
@@ -1209,10 +1279,10 @@ def test_concurrent_backfills_create_each_fact_once(
         futures = [pool.submit(_run, migrated_database_url, tmp_path, csv) for _ in range(3)]
         reports = [future.result(timeout=60) for future in futures]
 
-    assert sum(report.facts_inserted for report in reports) == 120
+    assert sum(report.facts_inserted for report in reports) == 280
     assert all(report.quarantined_count == 0 for report in reports)
-    assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 120
-    assert _scalar(migrated_database_url, "select count(*) from audit.review_decisions") == 120
+    assert _scalar(migrated_database_url, "select count(*) from reported.reported_facts") == 280
+    assert _scalar(migrated_database_url, "select count(*) from audit.review_decisions") == 280
 
 
 def test_window_after_the_source_ends_is_an_operator_error(
@@ -1237,7 +1307,11 @@ def test_closed_months_only_refuses_the_newest_month_before_any_month_is_written
         with psycopg.connect(migrated_database_url) as connection:
             return run_backfill(
                 connection,
-                _build_outcome(source, historical_csv=csv),
+                _build_outcome(
+                    source,
+                    historical_csv=csv,
+                    concept_csv=_synthetic_concept_catalog_csv(),
+                ),
                 LocalArtifactStore(tmp_path),
                 source=source,
                 git_sha=GIT_SHA,

@@ -27,6 +27,7 @@ from mx_bank_monitor.config.models import (
 from mx_bank_monitor.dashboard.data import (
     ALERTS_NEUTRALITY_NOTE_ES,
     DEFAULT_ANALYTICS_PATH,
+    LOW_AMOUNT_TEXT_ES,
     PUBLIC_METRIC_COLUMNS,
     RANKING_ROUNDED_DISPLAY_NOTE_ES,
     RANKING_SCOPE_NOTE_ES,
@@ -52,6 +53,7 @@ from mx_bank_monitor.dashboard.data import (
     format_exact_amount,
     format_metric_value,
     format_mexico_city_time,
+    format_minimum_amount_note_es,
     format_month_es,
     format_no_alerts_es,
     format_percentile_definition_es,
@@ -80,9 +82,11 @@ from mx_bank_monitor.dashboard.data import (
     require_publishable_key,
     rows_for_metric,
     rows_for_month,
+    split_low_amounts,
     validate_supabase_url,
     with_unique_labels,
 )
+from mx_bank_monitor.domain.alerts import MissingValueFacts
 from mx_bank_monitor.domain.metric_engine import round_half_even
 
 BASE_URL = "https://project.supabase.test"
@@ -767,6 +771,7 @@ def test_formatting_and_csv_helpers() -> None:
         display_metric_label("deposits_yoy_growth", "Fallback")
         == "Crecimiento anual de captación"
     )
+    assert display_metric_label("delinquency_ratio", "Fallback") == "Índice de morosidad (IMOR)"
     assert display_metric_label("unknown_code", "Fallback") == "Fallback"
     assert display_institution_label("banca_multiple_total") == "Total Banca Múltiple"
     assert display_institution_label("other_code") == "other_code"
@@ -1402,6 +1407,329 @@ def test_an_approximate_value_never_raises_an_alert() -> None:
     assert _alert_texts(rows) == {}
 
 
+def _row_with_base_inputs(
+    *,
+    metric_code: str = "loans_to_deposits",
+    institution_code: str = "bank_alpha",
+    period_end: str = "2026-06-30",
+    observation_id: int = 1,
+    metric_value: str = "0.9",
+    inputs: list[tuple[str, str, str]] | None = None,
+) -> PublishedMetric:
+    raw = _raw_row(
+        metric_code=metric_code,
+        institution_code=institution_code,
+        period_end=period_end,
+        observation_id=observation_id,
+        metric_value=metric_value,
+    )
+    raw["inputs"] = [
+        {
+            **_raw_input(role=role, value=value),
+            "unit_code": unit_code,
+            "reported_fact_id": observation_id * 10 + index,
+        }
+        for index, (role, value, unit_code) in enumerate(
+            inputs
+            or [
+                ("denominator", "1000000000", "MXN"),
+                ("numerator", "900000000", "MXN"),
+            ]
+        )
+    ]
+    return PublishedMetric.model_validate(raw)
+
+
+def test_split_low_amounts_uses_exact_sum_and_checks_inputs() -> None:
+    document = load_analytics_config(DEFAULT_ANALYTICS_PATH).document
+    assert document is not None
+
+    below = _row_with_base_inputs(
+        observation_id=1,
+        inputs=[
+            ("denominator", "249999999.99", "MXN"),
+            ("numerator", "200000000", "MXN"),
+        ],
+    )
+    equal = _row_with_base_inputs(
+        observation_id=2,
+        inputs=[
+            ("denominator", "250000000.00", "MXN"),
+            ("numerator", "200000000", "MXN"),
+        ],
+    )
+    above = _row_with_base_inputs(
+        observation_id=3,
+        inputs=[
+            ("denominator", "250000000.01", "MXN"),
+            ("numerator", "200000000", "MXN"),
+        ],
+    )
+    visible, hidden = split_low_amounts((below, equal, above), document)
+    assert [row.metric_observation_id for row in visible] == [2, 3]
+    assert [row.metric_observation_id for row in hidden] == [1]
+
+    # A metric without the rule is always visible, including market shares.
+    market_share = _row_with_base_inputs(
+        metric_code="loans_market_share",
+        observation_id=4,
+        inputs=[
+            ("denominator", "1", "MXN"),
+            ("numerator", "1", "MXN"),
+        ],
+    )
+    other_metric = _row_with_base_inputs(
+        metric_code="other_metric",
+        observation_id=5,
+        inputs=[("denominator", "1", "MXN")],
+    )
+    visible, hidden = split_low_amounts((market_share, other_metric), document)
+    assert visible == (market_share, other_metric)
+    assert hidden == ()
+
+    # Delinquency uses the exact sum of both base roles.
+    delinquency_below = _row_with_base_inputs(
+        metric_code="delinquency_ratio",
+        observation_id=6,
+        inputs=[
+            ("stage_3", "100000000", "MXN"),
+            ("stages_1_2", "149999999.99", "MXN"),
+        ],
+    )
+    delinquency_equal = _row_with_base_inputs(
+        metric_code="delinquency_ratio",
+        observation_id=7,
+        inputs=[
+            ("stage_3", "100000000", "MXN"),
+            ("stages_1_2", "150000000", "MXN"),
+        ],
+    )
+    visible, hidden = split_low_amounts((delinquency_below, delinquency_equal), document)
+    assert visible == (delinquency_equal,)
+    assert hidden == (delinquency_below,)
+
+    # Growth uses only the base role.
+    growth_hidden = _row_with_base_inputs(
+        metric_code="loans_yoy_growth",
+        observation_id=8,
+        inputs=[
+            ("current", "900000000", "MXN"),
+            ("base", "249999999.99", "MXN"),
+        ],
+    )
+    visible, hidden = split_low_amounts((growth_hidden,), document)
+    assert visible == ()
+    assert hidden == (growth_hidden,)
+
+    # Missing or duplicated base roles and a wrong unit fail closed.
+    missing_role = _row_with_base_inputs(
+        metric_code="delinquency_ratio",
+        observation_id=9,
+        inputs=[
+            ("stage_3", "300000000", "MXN"),
+        ],
+    )
+    with pytest.raises(DashboardDataError, match="Missing base role stages_1_2"):
+        split_low_amounts((missing_role,), document)
+
+    duplicate_role = _row_with_base_inputs(
+        observation_id=10,
+        inputs=[
+            ("denominator", "250000000", "MXN"),
+            ("denominator", "250000000", "MXN"),
+        ],
+    )
+    with pytest.raises(DashboardDataError, match="Duplicate base role denominator"):
+        split_low_amounts((duplicate_role,), document)
+
+    wrong_unit = _row_with_base_inputs(
+        observation_id=11,
+        inputs=[
+            ("denominator", "300000000", "USD"),
+            ("numerator", "200000000", "MXN"),
+        ],
+    )
+    with pytest.raises(DashboardDataError, match="must use MXN"):
+        split_low_amounts((wrong_unit,), document)
+
+
+def test_minimum_amount_note_is_built_from_the_configured_amount() -> None:
+    document = load_analytics_config(DEFAULT_ANALYTICS_PATH).document
+    assert document is not None
+    digest = analytics_definition_hash(document.minimum_amounts[0])[:12]
+    assert format_minimum_amount_note_es(document, "loans_to_deposits") == (
+        "No se muestra el indicador de un banco cuando el monto entre el que se divide es "
+        f"menor a 250 millones de pesos. Regla `minimum_ratio_base` v1 ({digest})."
+    )
+    assert format_minimum_amount_note_es(document, "delinquency_ratio") is not None
+    assert format_minimum_amount_note_es(document, "loans_market_share") is None
+    assert format_minimum_amount_note_es(document, "unknown_metric") is None
+
+    changed = document.minimum_amounts[0].model_copy(
+        update={"minimum_amount": Decimal("500000000")}
+    )
+    custom_document = document.model_copy(update={"minimum_amounts": (changed,)})
+    assert "500 millones de pesos" in (
+        format_minimum_amount_note_es(custom_document, "loans_to_deposits") or ""
+    )
+    other_amount = document.minimum_amounts[0].model_copy(
+        update={"minimum_amount": Decimal("250500000")}
+    )
+    other_document = document.model_copy(update={"minimum_amounts": (other_amount,)})
+    assert "250,500,000 pesos" in (
+        format_minimum_amount_note_es(other_document, "loans_to_deposits") or ""
+    )
+
+
+def test_month_alerts_moves_hidden_low_amount_checks_to_not_evaluated() -> None:
+    document = load_analytics_config(DEFAULT_ANALYTICS_PATH).document
+    assert document is not None
+    target = date(2026, 6, 30)
+    visible = (
+        _row_with_base_inputs(
+            institution_code="bank_a",
+            period_end="2026-05-31",
+            observation_id=1,
+            metric_value="0.8",
+        ),
+        _row_with_base_inputs(
+            institution_code="bank_a",
+            period_end="2026-06-30",
+            observation_id=2,
+            metric_value="0.9",
+        ),
+        _row_with_base_inputs(
+            institution_code="bank_b",
+            period_end="2026-05-31",
+            observation_id=3,
+            metric_value="0.8",
+        ),
+    )
+    hidden = (
+        _row_with_base_inputs(
+            institution_code="bank_b",
+            period_end="2026-06-30",
+            observation_id=4,
+            metric_value="0.7",
+            inputs=[
+                ("denominator", "100000000", "MXN"),
+                ("numerator", "70000000", "MXN"),
+            ],
+        ),
+        _row_with_base_inputs(
+            institution_code="bank_c",
+            period_end="2026-06-30",
+            observation_id=5,
+            metric_value="0.6",
+            inputs=[
+                ("denominator", "100000000", "MXN"),
+                ("numerator", "60000000", "MXN"),
+            ],
+        ),
+    )
+
+    result = month_alerts(visible, target, document, hidden=hidden)
+    assert not any(isinstance(alert.facts, MissingValueFacts) for alert in result.alerts)
+    low_amount = [
+        (item.alert_code, item.metric_code, item.institution_code, item.reason)
+        for item in result.not_evaluated
+        if item.reason == "low_amount"
+    ]
+    assert low_amount == [
+        ("historical_extreme", "loans_to_deposits", "bank_b", "low_amount"),
+        ("historical_extreme", "loans_to_deposits", "bank_c", "low_amount"),
+        ("largest_monthly_change", "loans_to_deposits", "bank_b", "low_amount"),
+        ("largest_monthly_change", "loans_to_deposits", "bank_c", "low_amount"),
+        ("missing_value", "loans_to_deposits", "bank_b", "low_amount"),
+        ("missing_value", "loans_to_deposits", "bank_c", "low_amount"),
+    ]
+    # bank_c is covered only through its hidden row and is still checked.
+    bank_c_reasons = [
+        (item.alert_code, item.reason)
+        for item in result.not_evaluated
+        if item.institution_code == "bank_c"
+    ]
+    assert ("missing_value", "low_amount") in bank_c_reasons
+    assert result.total_checks == result.evaluated_checks + len(result.not_evaluated)
+    keys = [
+        (item.alert_code, item.metric_code, item.institution_code)
+        for item in result.not_evaluated
+    ]
+    assert keys == sorted(keys)
+
+    reasons_md = format_alerts_not_evaluated_es(
+        result,
+        bank_labels={"bank_a": "Banco A", "bank_b": "Banco B", "bank_c": "Banco C"},
+        metric_fallbacks={"loans_to_deposits": "Loans to deposits"},
+    )
+    assert "Monto muy bajo para calcular" in reasons_md
+
+
+def test_percentile_texts_name_hidden_months_as_low_amount_not_missing() -> None:
+    document = load_analytics_config(DEFAULT_ANALYTICS_PATH).document
+    assert document is not None
+    definition = percentile_definition_for_metric(document, "loans_yoy_growth")
+    assert definition is not None
+    months = [
+        "2025-05-31",
+        "2025-06-30",
+        "2025-07-31",
+        "2025-09-30",
+        "2025-10-31",
+        "2025-11-30",
+        "2025-12-31",
+        "2026-01-31",
+        "2026-02-28",
+        "2026-03-31",
+        "2026-04-30",
+        "2026-05-31",
+        "2026-06-30",
+    ]
+    rows = tuple(
+        _model(
+            metric_code="loans_yoy_growth",
+            institution_code="bank_a",
+            period_end=month,
+            observation_id=index + 1,
+            metric_value=f"0.{index + 1:02d}",
+        )
+        for index, month in enumerate(months)
+    )
+    computed = bank_historical_percentile(rows, "bank_a", date(2026, 6, 30), definition)
+    hidden_month = date(2025, 8, 31)
+    assert format_percentile_missing_months_es(
+        computed, low_amount_months=(hidden_month,)
+    ) == (
+        "Meses con monto muy bajo para calcular dentro de la ventana histórica: "
+        "agosto 2025."
+    )
+    detail = format_percentile_definition_es(
+        definition, computed, low_amount_months=(hidden_month,)
+    )
+    assert "Meses con monto muy bajo para calcular en la ventana:** agosto 2025" in detail
+    assert "Meses sin dato en la ventana" not in detail
+
+    target_hidden = bank_historical_percentile(
+        rows[:-1], "bank_a", date(2026, 6, 30), definition
+    )
+    summary = format_percentile_summary_es(
+        target_hidden,
+        definition,
+        low_amount_months=(date(2026, 6, 30),),
+    )
+    assert LOW_AMOUNT_TEXT_ES in summary
+    assert "no hay dato publicado" not in summary
+    missing_text = format_percentile_missing_months_es(
+        target_hidden, low_amount_months=(date(2026, 6, 30),)
+    )
+    assert missing_text is not None
+    assert "Meses sin dato dentro de la ventana histórica: agosto 2025." in missing_text
+    assert (
+        "Meses con monto muy bajo para calcular dentro de la ventana histórica: "
+        "junio 2026." in missing_text
+    )
+
+
 def test_a_gap_in_the_previous_month_is_said_in_place_of_the_drivers() -> None:
     steady = [(900 + n, 1000) for n in range(13)]
     rows = _ratio_rows("loans_to_deposits", [*steady, (920, 1150)])
@@ -1409,3 +1737,46 @@ def test_a_gap_in_the_previous_month_is_said_in_place_of_the_drivers() -> None:
     assert _alert_texts(rows)["historical_extreme"].endswith(
         "El cambio del mes no se puede descomponer: falta el dato del mes anterior."
     )
+
+@pytest.mark.parametrize("current", ["visible", "hidden", "absent"])
+def test_month_alerts_name_a_previous_month_hidden_by_its_amount(current: str) -> None:
+    document = load_analytics_config(DEFAULT_ANALYTICS_PATH).document
+    assert document is not None
+    low = [("denominator", "100000000", "MXN"), ("numerator", "70000000", "MXN")]
+    before = _row_with_base_inputs(
+        institution_code="bank_b",
+        period_end="2026-05-31",
+        observation_id=1,
+        metric_value="0.7",
+        inputs=low,
+    )
+    now = _row_with_base_inputs(
+        institution_code="bank_b",
+        period_end="2026-06-30",
+        observation_id=2,
+        metric_value="0.7",
+    )
+    visible = (now,) if current == "visible" else ()
+    hidden = (before, now) if current == "hidden" else (before,)
+
+    result = month_alerts(visible, date(2026, 6, 30), document, hidden=hidden)
+
+    reasons = {
+        item.alert_code: item.reason
+        for item in result.not_evaluated
+        if item.metric_code == "loans_to_deposits"
+    }
+    expected = "low_amount" if current == "hidden" else "low_amount_previous_month"
+    rule = "missing_value" if current == "absent" else "largest_monthly_change"
+    assert reasons[rule] == expected
+    assert "missing_previous_month" not in reasons.values()
+    assert not result.alerts
+
+
+def test_month_csv_keeps_a_hidden_bank_without_its_value() -> None:
+    row = _row_with_base_inputs(
+        institution_code="bank_b", period_end="2026-06-30", observation_id=1, metric_value="0.7"
+    )
+    lines = list(csv.DictReader(io.StringIO(build_month_csv((), (row,)))))
+    assert [(line["institution_code"], line["metric_value"]) for line in lines] == [("bank_b", "")]
+    assert lines[0]["display_value"] == "monto muy bajo para calcular"

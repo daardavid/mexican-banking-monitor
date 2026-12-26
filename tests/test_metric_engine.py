@@ -14,7 +14,7 @@ from uuid import UUID
 
 import psycopg
 import pytest
-from test_backfill import _synthetic_historical_csv
+from test_backfill import _synthetic_concept_catalog_csv, _synthetic_historical_csv
 from test_regulatory_slice import (
     FIXTURE_DIR,
     GIT_SHA,
@@ -29,6 +29,7 @@ from typer.testing import CliRunner
 
 from mx_bank_monitor import cli
 from mx_bank_monitor.config.models import ConfigBundle, MetricDefinition
+from mx_bank_monitor.domain import metric_engine
 from mx_bank_monitor.domain.metric_engine import (
     METRIC_IMPLEMENTATIONS,
     MetricImplementation,
@@ -51,6 +52,7 @@ from mx_bank_monitor.settings import Settings
 pytestmark = pytest.mark.usefixtures("first_reviewed_banks")
 
 _MARKET_SHARE_HASH = "766daaa0b9b20426d4aa6d5094dfd6a37fd0955bcb1810a7e54b48259271f259"
+_RETURN_HASH = "1363bf60c789f94e8296cf941e45b0e465d7e7538a4e6a02362e227e21b0afd0"
 _GROWTH_HASH = "36524e337fe342e3068d299bede86ad165dfe4a171ace5bebd0d64a142b1db7a"
 
 # A changed implementation must come with a new metric definition version. Update both together.
@@ -60,6 +62,9 @@ REVIEWED_IMPLEMENTATIONS = {
     ("deposits_market_share", 1): _MARKET_SHARE_HASH,
     ("loans_yoy_growth", 1): _GROWTH_HASH,
     ("deposits_yoy_growth", 1): _GROWTH_HASH,
+    ("delinquency_ratio", 1): "ba3b6366aa7dd9fa6c0b1a283904d1491bb6426ca9e76596db10c391896bea4f",
+    ("return_on_assets", 1): _RETURN_HASH,
+    ("return_on_equity", 1): _RETURN_HASH,
 }
 SUMMARY = (
     "select count(*), count(distinct input_set_hash), count(predecessor_metric_observation_id) "
@@ -137,6 +142,13 @@ def test_implementation_changes_need_a_new_definition_version() -> None:
         if item.lifecycle.value == "active"
     }
     assert current == REVIEWED_IMPLEMENTATIONS
+    # These also decide the result.
+    shared = sha256(inspect.getsource(MetricImplementation.value).encode()).hexdigest()
+    assert shared == "30c3c758159572f2be198cd49c5b7b26e5b9339bddf74e29aa6c335e65b57751"
+    assert metric_engine._YEAR == 12
+    assert {key for key, item in METRIC_IMPLEMENTATIONS.items() if item.uses_month} == {
+        "return_on_average_balance"
+    }
 
 
 @pytest.fixture
@@ -525,7 +537,11 @@ def _backfill_two_months(
         _publish(connection, bundle)
         run_backfill(
             connection,
-            _build_outcome(source, historical_csv=csv),
+            _build_outcome(
+                source,
+                historical_csv=csv,
+                concept_csv=_synthetic_concept_catalog_csv(),
+            ),
             store,
             source=source,
             git_sha=GIT_SHA,
@@ -650,7 +666,11 @@ def test_total_alone_in_a_month_creates_no_candidate_or_gap(
         _publish(connection, bundle)
         run_backfill(
             connection,
-            _build_outcome(source, historical_csv=csv),
+            _build_outcome(
+                source,
+                historical_csv=csv,
+                concept_csv=_synthetic_concept_catalog_csv(),
+            ),
             store,
             source=source,
             git_sha=GIT_SHA,
@@ -690,7 +710,11 @@ def _backfill_periods(
         _publish(connection, bundle)
         run_backfill(
             connection,
-            _build_outcome(source, historical_csv=csv),
+            _build_outcome(
+                source,
+                historical_csv=csv,
+                concept_csv=_synthetic_concept_catalog_csv(),
+            ),
             store,
             source=source,
             git_sha=GIT_SHA,

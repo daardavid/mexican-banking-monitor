@@ -1,14 +1,17 @@
 from __future__ import annotations
 
+import csv
+import io
 import platform
 import re
 from collections import Counter
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from enum import StrEnum
 from hashlib import sha256
 from pathlib import Path
 from typing import Annotated, NoReturn
 
+import httpx
 import psycopg
 import typer
 from psycopg.conninfo import conninfo_to_dict
@@ -22,6 +25,24 @@ from mx_bank_monitor.ingestion.artifacts import (
     LocalArtifactStore,
     SupabaseArtifactStore,
 )
+from mx_bank_monitor.ingestion.banxico_sie import (
+    ANNUAL_INFLATION_CODE,
+    SIE_TIMEOUT_SECONDS,
+    SieError,
+    SieResponse,
+    annual_inflation,
+    fetch_sie,
+    parse_sie_response,
+    sie_url,
+)
+from mx_bank_monitor.ingestion.cnbv_capital import (
+    CapitalMonth,
+    CapitalTable,
+    CapitalTableError,
+    parse_capital_bulletin,
+    parse_capital_pdf,
+    reconcile_capital,
+)
 from mx_bank_monitor.ingestion.cnbv_period_window import period_window
 from mx_bank_monitor.ingestion.cnbv_portfolio import CnbvPortfolioAdapter, cnbv_ssl_context
 from mx_bank_monitor.ingestion.cnbv_sofipo import (
@@ -34,8 +55,13 @@ from mx_bank_monitor.ingestion.cnbv_sofipo import (
     write_capital_csv,
     write_series_csv,
 )
+from mx_bank_monitor.ingestion.discovery import DiscoveryError
 from mx_bank_monitor.ingestion.http import HttpArtifactClient
-from mx_bank_monitor.persistence.backfill import BackfillPeriodReport, run_backfill
+from mx_bank_monitor.persistence.backfill import (
+    BackfillPeriodReport,
+    newest_source_period,
+    run_backfill,
+)
 from mx_bank_monitor.persistence.backfill_report import (
     BackfillReportError,
     build_backfill_report,
@@ -254,6 +280,119 @@ def _print_backfill_period(item: BackfillPeriodReport) -> None:
     )
 
 
+_CAPITAL_CSV_HEADER = (
+    "period",
+    "institution_code",
+    "bank_label",
+    "ccf",
+    "ccb",
+    "icap",
+    "category",
+    "status",
+    "files",
+    "sha256",
+    "locators",
+)
+
+
+def _capital_input_files(directory: Path) -> list[Path]:
+    selected = [
+        path
+        for path in directory.iterdir()
+        if path.is_file()
+        and (
+            (path.name.startswith("ICAP_BM_") and path.name.endswith(".pdf"))
+            or (path.name.startswith("BE_BM_") and path.name.endswith(".xlsx"))
+        )
+    ]
+    return sorted(selected, key=lambda path: path.name)
+
+
+def _write_capital_csv(path: Path, months: tuple[CapitalMonth, ...]) -> None:
+    with path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(_CAPITAL_CSV_HEADER)
+        for month in months:
+            if month.status == "conflict":
+                continue
+            for row in month.rows:
+                writer.writerow(
+                    [
+                        month.period,
+                        row.bank_code,
+                        row.bank_label,
+                        str(row.ccf),
+                        str(row.ccb),
+                        str(row.icap),
+                        row.category or "",
+                        month.status,
+                        ";".join(row.files),
+                        ";".join(row.sha256s),
+                        ";".join(row.locators),
+                    ]
+                )
+
+
+@app.command("read-cnbv-capital")
+def read_cnbv_capital(
+    files: Annotated[
+        Path,
+        typer.Option("--files", help="Folder with ICAP_BM_*.pdf and BE_BM_*.xlsx files."),
+    ],
+    output: Annotated[
+        Path,
+        typer.Option("--output", help="UTF-8 CSV output file."),
+    ],
+    force: Annotated[
+        bool,
+        typer.Option("--force", help="Overwrite an existing CSV output file."),
+    ] = False,
+) -> None:
+    """Read CNBV capital PDFs and bulletins and write verified rows to CSV."""
+    if not files.is_dir():
+        typer.echo(f"capital folder not found: {files}", err=True)
+        raise typer.Exit(code=1)
+    if output.exists() and not force:
+        typer.echo(f"output file exists (use --force to overwrite): {output}", err=True)
+        raise typer.Exit(code=1)
+    tables: list[CapitalTable] = []
+    fatal = False
+    for path in _capital_input_files(files):
+        content = path.read_bytes()
+        try:
+            if path.name.endswith(".pdf"):
+                table = parse_capital_pdf(content, path.name)
+            else:
+                table = parse_capital_bulletin(content, path.name)
+        except CapitalTableError as error:
+            if error.code == "table_not_readable":
+                typer.echo(f"unreadable {path.name}: {error.code} - {error.message}")
+            else:
+                typer.echo(
+                    f"error {path.name}: {error.code} - {error.message}", err=True
+                )
+                fatal = True
+            continue
+        except Exception as error:
+            typer.echo(f"error {path.name}: unexpected - {error}", err=True)
+            fatal = True
+            continue
+        tables.append(table)
+    months = reconcile_capital(tables)
+    for month in months:
+        typer.echo(f"period {month.period} {month.status} banks={len(month.rows)}")
+        for difference in month.differences:
+            typer.echo(f"  difference: {difference}")
+    try:
+        _write_capital_csv(output, months)
+    except OSError as error:
+        typer.echo(f"could not write output CSV: {error}", err=True)
+        raise typer.Exit(code=1) from None
+    conflict = any(month.status == "conflict" for month in months)
+    if fatal or conflict:
+        raise typer.Exit(code=1)
+
+
 @app.command("backfill")
 def backfill_command(
     source: Annotated[str, typer.Option("--source", help="Source code to backfill.")],
@@ -316,6 +455,64 @@ def backfill_command(
     )
     if report.quarantined_periods:
         raise typer.Exit(code=1)
+
+
+def _shift_month(year: int, month: int, delta: int) -> tuple[int, int]:
+    index = year * 12 + (month - 1) + delta
+    return index // 12, index % 12 + 1
+
+
+@app.command("closed-months")
+def closed_months_command(
+    source: Annotated[str, typer.Option("--source", help="Source code to inspect.")],
+    count: Annotated[
+        int,
+        typer.Option("--count", help="Number of months in the window."),
+    ] = 13,
+    config_dir: Path = Path("config"),
+) -> None:
+    """Print the newest closed month window for a source."""
+    if source != "cnbv_portfolio":
+        _fail("closed months failed", ValueError("only cnbv_portfolio is supported"))
+    if count < 1 or count > 60:
+        raise typer.BadParameter("--count must be between 1 and 60")
+    try:
+        bundle = load_config_bundle(config_dir)
+    except ConfigValidationError as error:
+        _fail("closed months failed", error)
+    source_def = next((item for item in bundle.sources.sources if item.code == source), None)
+    if source_def is None:
+        _fail("closed months failed", ValueError(f"source {source} is not configured"))
+    try:
+        with HttpArtifactClient(verify=cnbv_ssl_context()) as client:
+            outcome = CnbvPortfolioAdapter(source_def, clock=lambda: datetime.now(UTC)).observe(
+                client
+            )
+    except DiscoveryError as error:
+        _fail("closed months failed", error)
+    if outcome.failure is not None:
+        _fail("closed months failed", RuntimeError(outcome.failure.error_summary))
+    if outcome.release is None:
+        _fail(
+            "closed months failed",
+            RuntimeError("the source observation returned no release"),
+        )
+    try:
+        newest = newest_source_period(outcome.release)
+    except (DiscoveryError, ValueError) as error:
+        _fail("closed months failed", error)
+
+    closed_year, closed_month = _shift_month(newest.year, newest.month, -1)
+    if (closed_year, closed_month) < (2022, 1):
+        _fail(
+            "closed months failed",
+            ValueError("the newest source month has no closed month since 2022-01"),
+        )
+    start_year, start_month = _shift_month(closed_year, closed_month, -(count - 1))
+    if (start_year, start_month) < (2022, 1):
+        start_year, start_month = 2022, 1
+    typer.echo(f"from_month={start_year:04d}-{start_month:02d}")
+    typer.echo(f"to_month={closed_year:04d}-{closed_month:02d}")
 
 
 @app.command("backfill-report")
@@ -486,6 +683,160 @@ def resolve_issue_command(
     except (DatabasePreflightError, QualityIssueError) as error:
         _fail("resolve issue failed", error)
     typer.echo(f"quality issue resolved: {quality_issue_id}")
+
+
+def _parse_banxico_month(raw: str, option: str) -> date:
+    if _CLI_MONTH_RE.fullmatch(raw) is None:
+        raise typer.BadParameter(f"{option} must use YYYY-MM format")
+    year_text, month_text = raw.split("-")
+    try:
+        return date(int(year_text), int(month_text), 1)
+    except ValueError:
+        raise typer.BadParameter(f"{option} must use YYYY-MM format") from None
+
+
+def _month_end(month_start: date) -> date:
+    if month_start.month == 12:
+        return date(month_start.year, 12, 31)
+    return date(month_start.year, month_start.month + 1, 1) - timedelta(days=1)
+
+
+def _banxico_range(from_period: str, to_period: str) -> tuple[date, date]:
+    start = _parse_banxico_month(from_period, "--from")
+    end = _month_end(_parse_banxico_month(to_period, "--to"))
+    if start > end:
+        raise typer.BadParameter("--from must not follow --to")
+    return start, end
+
+
+def _render_banxico_csv(
+    response: SieResponse,
+    *,
+    source_url: str,
+    response_sha256: str,
+) -> tuple[str, int]:
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, lineterminator="\n")
+    writer.writerow(
+        [
+            "series_code",
+            "series_id",
+            "title",
+            "date",
+            "value",
+            "status",
+            "source_url",
+            "response_sha256",
+        ]
+    )
+    row_count = 0
+    for series in response.series:
+        for observation in series.observations:
+            value = "" if observation.value is None else format(observation.value, "f")
+            writer.writerow(
+                [
+                    series.code,
+                    series.series_id,
+                    series.title,
+                    observation.date.isoformat(),
+                    value,
+                    observation.status,
+                    source_url,
+                    response_sha256,
+                ]
+            )
+            row_count += 1
+
+    inpc = response.by_code("inpc")
+    for item in annual_inflation(inpc):
+        writer.writerow(
+            [
+                ANNUAL_INFLATION_CODE,
+                inpc.series_id,
+                inpc.title,
+                item.date.isoformat(),
+                format(item.value, "f"),
+                "calculated",
+                source_url,
+                response_sha256,
+            ]
+        )
+        row_count += 1
+    return buffer.getvalue(), row_count
+
+
+@app.command("read-banxico")
+def read_banxico_command(
+    from_period: Annotated[str, typer.Option("--from", help="First month in YYYY-MM format.")],
+    to_period: Annotated[str, typer.Option("--to", help="Last month in YYYY-MM format.")],
+    output: Annotated[Path, typer.Option("--output", help="CSV file to write.")],
+    response_path: Annotated[
+        Path | None,
+        typer.Option("--response", help="Saved Banxico SIE JSON response; needs no token."),
+    ] = None,
+    force: Annotated[bool, typer.Option("--force", help="Overwrite an existing CSV file.")] = False,
+) -> None:
+    """Read the Banxico SIE series and write a CSV with annual inflation."""
+    start, end = _banxico_range(from_period, to_period)
+    if response_path is not None and output.resolve() == response_path.resolve():
+        raise typer.BadParameter("--output must not be the saved response")
+    if output.exists() and not force:
+        _fail(
+            "banxico read failed",
+            SieError(f"output already exists: {output} (use --force to overwrite)"),
+        )
+
+    if response_path is not None:
+        try:
+            content = response_path.read_bytes()
+        except OSError:
+            _fail("banxico read failed", SieError("the saved response file could not be read"))
+    else:
+        settings = get_settings()
+        token = settings.banxico_token
+        if token is None or not token.get_secret_value():
+            _fail(
+                "banxico read failed",
+                SieError("MBM_BANXICO_TOKEN is not configured"),
+            )
+        try:
+            with httpx.Client(
+                timeout=SIE_TIMEOUT_SECONDS, follow_redirects=False
+            ) as client:
+                content = fetch_sie(client, token, start, end)
+        except SieError as error:
+            _fail("banxico read failed", error)
+
+    try:
+        parsed = parse_sie_response(content)
+        if any(
+            not start <= item.date <= end
+            for series in parsed.series
+            for item in series.observations
+        ):
+            raise SieError("the response has dates outside the requested months")
+        for series in parsed.series:
+            if not series.observations:
+                raise SieError(f"series {series.series_id} has no data in the requested months")
+        # A saved file does not say which address it came from.
+        source_url = sie_url(start, end) if response_path is None else ""
+        csv_text, row_count = _render_banxico_csv(
+            parsed,
+            source_url=source_url,
+            response_sha256=sha256(content).hexdigest(),
+        )
+    except (SieError, ValueError) as error:
+        _fail("banxico read failed", error)
+
+    try:
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_bytes(csv_text.encode("utf-8"))
+    except OSError:
+        _fail("banxico read failed", SieError("the CSV output could not be written"))
+    inflation_count = len(annual_inflation(parsed.by_code("inpc")))
+    typer.echo(
+        f"banxico csv written: rows={row_count} inflation_rows={inflation_count} output={output}"
+    )
 
 
 @app.command("read-cnbv-sofipo")

@@ -19,6 +19,7 @@ class Settings(BaseSettings):
     supabase_url: str | None = None
     supabase_publishable_key: str | None = None
     supabase_secret_key: str | None = Field(default=None, repr=False)
+    banxico_token: SecretStr | None = Field(default=None, repr=False)
 
     @property
     def database_configured(self) -> bool:

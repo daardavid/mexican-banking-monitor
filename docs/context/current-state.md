@@ -309,6 +309,20 @@ not a changelog and does not make the roadmap executable.
   the other banks need one new run of `Load CNBV history` over the whole window (January 2022 to the last closed
   month), which the owner has not authorized yet. Until that run, `mbm backfill-report` shows the loaded months as
   incomplete. Before it, the owner must decide how to treat ratios with a divisor close to zero (same evidence).
+- `feat/bank-delinquency` adds stage 1 and 2 loans, stage 3 loans, and the metric `delinquency_ratio`, which equals
+  CNBV's own IMOR (evidence in `docs/qa/cnbv-delinquency.md`). `mbm backfill` loads five concepts per bank instead of
+  three. It has no migration and is not loaded in production; the same new run of `Load CNBV history` covers it.
+- `feat/minimum-amount` hides a ratio in the dashboard when the amount it divides by is below 250 million pesos
+  (ADR 0023, `minimum_amounts` in `config/analytics.yml`). Stored and published values do not change.
+- `feat/bank-profitability` adds total assets, equity, and the metrics `return_on_assets` and `return_on_equity`, which
+  equal CNBV's own ROA and ROE from January 2024 on (evidence in `docs/qa/cnbv-profitability.md`). `mbm backfill` loads
+  seven concepts per bank. It has no migration and is not loaded in production; the same new run covers it.
+- `feat/banxico-reader` reads CETES 28 days, INPC, and UDI from Banxico to a CSV file
+  (`docs/operations/banxico-reader.md`). It was tested with synthetic responses only; nothing is stored or published.
+- `feat/monthly-update` prepares a manual workflow that finds the last 13 closed CNBV months and loads them
+  (`docs/operations/monthly-update.md`). It has no schedule: the owner has not activated a monthly update.
+- `feat/bank-capital-reader` reads the monthly ICAP table of the banks from CNBV PDFs and bulletins and checks one
+  against the other (`docs/qa/cnbv-bank-capital.md`). Nothing is stored or published.
 - `feat/sofipo-readers` reads the SOFIPO history and the monthly NICAP from CNBV files and checks every company and
   month (`docs/qa/cnbv-sofipo.md`). Nothing is stored or published.
 - Production has real facts, calculated metrics, and the public v1 dataset. See "Production data".
