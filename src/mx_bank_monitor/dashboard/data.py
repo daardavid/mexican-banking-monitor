@@ -1,0 +1,659 @@
+"""Public metrics client and pure helpers for the Streamlit dashboard."""
+
+from __future__ import annotations
+
+import base64
+import calendar
+import csv
+import io
+import json
+import re
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import date, datetime
+from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation
+from typing import Annotated, Any, Literal
+from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo
+
+import httpx
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    StrictInt,
+    StrictStr,
+    ValidationError,
+)
+
+PUBLIC_TABLE = "regulatory_bank_metrics_v1"
+PUBLIC_METRIC_COLUMNS: tuple[str, ...] = (
+    "metric_code",
+    "institution_code",
+    "period_end",
+    "metric_observation_id",
+    "metric_definition_version",
+    "metric_label",
+    "methodology_description",
+    "institution_label",
+    "reporting_scope_code",
+    "reporting_scope_label",
+    "metric_value",
+    "output_unit_code",
+    "display_format",
+    "display_decimal_places",
+    "comparability",
+    "inputs",
+    "calculated_at",
+    "published_at",
+)
+REQUEST_TIMEOUT_SECONDS = 10.0
+DEFAULT_PAGE_SIZE = 1000
+MAX_LOAD_ATTEMPTS = 3
+MEXICO_CITY_TZ = ZoneInfo("America/Mexico_City")
+
+_LOCAL_HTTP_HOSTS = frozenset({"localhost", "127.0.0.1"})
+_PUBLISHABLE_PREFIX = "sb_publishable_"
+_SECRET_PREFIX = "sb_secret_"
+_BASE64URL_RE = re.compile(r"^[A-Za-z0-9_-]+={0,2}$")
+_CONTENT_RANGE_RE = re.compile(r"^(?:items\s+)?(?:(\d+)-(\d+)|(\*))/(\d+)$")
+
+_SPANISH_MONTHS: tuple[str, ...] = (
+    "enero",
+    "febrero",
+    "marzo",
+    "abril",
+    "mayo",
+    "junio",
+    "julio",
+    "agosto",
+    "septiembre",
+    "octubre",
+    "noviembre",
+    "diciembre",
+)
+_METRIC_LABELS_ES: Mapping[str, str] = {
+    "loans_to_deposits": "Créditos / depósitos",
+}
+_SCOPE_LABELS_ES: Mapping[str, str] = {
+    "individual_legal_entity": "Banco individual",
+}
+_CONCEPT_LABELS_ES: Mapping[str, str] = {
+    "gross_loans": "Cartera de crédito bruta",
+    "traditional_deposits": "Captación tradicional",
+}
+_COMPARABILITY_LABELS_ES: Mapping[str, str] = {
+    "EXACT": "Exacta",
+    "HARMONIZED": "Armonizada",
+    "PROXY": "Aproximada",
+}
+_ACCEPTED_BY_LABELS_ES: Mapping[str, str] = {
+    "HUMAN": "Persona",
+    "SYSTEM_POLICY": "Regla automática",
+}
+
+
+class DashboardDataError(RuntimeError):
+    """Safe error raised when published metrics cannot be loaded or validated."""
+
+
+def _parse_exact_decimal(value: object) -> Decimal:
+    if isinstance(value, (bool, float)):
+        raise ValueError("financial values must be exact decimals, not floats or booleans")
+    if isinstance(value, Decimal):
+        result = value
+    elif isinstance(value, (int, str)):
+        try:
+            result = Decimal(value)
+        except InvalidOperation as error:
+            raise ValueError("invalid decimal value") from error
+    else:
+        raise ValueError("invalid decimal value")
+    if not result.is_finite():
+        raise ValueError("financial values must be finite")
+    return result
+
+
+def _parse_strict_date(value: object) -> date:
+    if isinstance(value, datetime):
+        raise ValueError("expected a calendar date, not a datetime")
+    if isinstance(value, date):
+        return value
+    if isinstance(value, str):
+        return date.fromisoformat(value)
+    raise ValueError("invalid date value")
+
+
+ExactDecimal = Annotated[Decimal, BeforeValidator(_parse_exact_decimal)]
+StrictDate = Annotated[date, BeforeValidator(_parse_strict_date)]
+NonEmptyStr = Annotated[StrictStr, Field(min_length=1)]
+PositiveInt = Annotated[StrictInt, Field(ge=1)]
+DecimalPlaces = Annotated[StrictInt, Field(ge=0, le=18)]
+ComparabilityKind = Literal["EXACT", "HARMONIZED", "PROXY"]
+AcceptedByKind = Literal["HUMAN", "SYSTEM_POLICY"]
+
+
+class MetricInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    role: NonEmptyStr
+    concept_code: NonEmptyStr
+    value: ExactDecimal
+    unit_code: NonEmptyStr
+    comparability: ComparabilityKind
+    mapping_version: PositiveInt
+    reported_fact_id: PositiveInt
+    accepted_by: AcceptedByKind
+    accepted_at: AwareDatetime
+    registration_code: NonEmptyStr
+    source_concept_code: NonEmptyStr
+    source_code: NonEmptyStr
+    source_url: NonEmptyStr
+    source_sha256: NonEmptyStr
+    source_first_observed_at: AwareDatetime
+    source_locator: dict[str, Any]
+
+
+class PublishedMetric(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    metric_code: NonEmptyStr
+    institution_code: NonEmptyStr
+    period_end: StrictDate
+    metric_observation_id: PositiveInt
+    metric_definition_version: PositiveInt
+    metric_label: NonEmptyStr
+    methodology_description: NonEmptyStr
+    institution_label: NonEmptyStr
+    reporting_scope_code: NonEmptyStr
+    reporting_scope_label: NonEmptyStr
+    metric_value: ExactDecimal
+    output_unit_code: NonEmptyStr
+    display_format: NonEmptyStr
+    display_decimal_places: DecimalPlaces
+    comparability: ComparabilityKind
+    inputs: tuple[MetricInput, ...]
+    calculated_at: AwareDatetime
+    published_at: AwareDatetime
+
+
+@dataclass(frozen=True, slots=True)
+class InstitutionSummary:
+    institution_code: str
+    institution_label: str
+
+
+@dataclass(frozen=True, slots=True)
+class SeriesPoint:
+    period_end: date
+    value: Decimal | None
+    metric: PublishedMetric | None
+
+
+@dataclass(frozen=True, slots=True)
+class _ContentRange:
+    start: int | None
+    end: int | None
+    total: int
+
+
+def _has_unsafe_chars(value: str) -> bool:
+    return any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in value)
+
+
+def _decode_jwt_role(token: str) -> str | None:
+    parts = token.split(".")
+    if len(parts) != 3 or not all(parts) or not _BASE64URL_RE.fullmatch(parts[1]):
+        return None
+    padded = parts[1] + "=" * (-len(parts[1]) % 4)
+    try:
+        payload_bytes = base64.urlsafe_b64decode(padded.encode("ascii"))
+        payload = json.loads(payload_bytes.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    role = payload.get("role")
+    return role if isinstance(role, str) else None
+
+
+def require_publishable_key(key: str) -> str:
+    """Allow only a Supabase publishable key or a legacy anon JWT."""
+    if not key or _has_unsafe_chars(key):
+        raise DashboardDataError("Supabase publishable key is missing or malformed.")
+    if key.startswith(_SECRET_PREFIX):
+        raise DashboardDataError("Supabase secret keys are not allowed in the dashboard.")
+    if key.startswith(_PUBLISHABLE_PREFIX):
+        if len(key) == len(_PUBLISHABLE_PREFIX):
+            raise DashboardDataError("Supabase publishable key is malformed.")
+        return key
+    role = _decode_jwt_role(key)
+    if role == "service_role":
+        raise DashboardDataError("Supabase service_role keys are not allowed in the dashboard.")
+    if role == "anon":
+        return key
+    raise DashboardDataError("Only a Supabase publishable or anon key is allowed.")
+
+
+def validate_supabase_url(base_url: str) -> str:
+    """Require https, or http only on localhost or 127.0.0.1."""
+    cleaned = base_url.strip()
+    if not cleaned or _has_unsafe_chars(cleaned):
+        raise DashboardDataError("Supabase URL is missing or malformed.")
+    parsed = urlsplit(cleaned)
+    if parsed.username is not None or parsed.password is not None:
+        raise DashboardDataError("Supabase URL must not contain credentials.")
+    if parsed.query or parsed.fragment:
+        raise DashboardDataError("Supabase URL must not contain query or fragment components.")
+    try:
+        _ = parsed.port
+    except ValueError:
+        raise DashboardDataError("Supabase URL has an invalid port.") from None
+    scheme = parsed.scheme.lower()
+    hostname = (parsed.hostname or "").lower()
+    if not hostname:
+        raise DashboardDataError("Supabase URL is missing a hostname.")
+    if scheme == "https" or (scheme == "http" and hostname in _LOCAL_HTTP_HOSTS):
+        return cleaned.rstrip("/")
+    raise DashboardDataError("Supabase URL must use https, or http on localhost/127.0.0.1.")
+
+
+def _reject_json_constant(token: str) -> Any:
+    raise ValueError(f"non-finite JSON constant not allowed: {token}")
+
+
+def _parse_content_range(header: str | None) -> _ContentRange:
+    if not header:
+        raise DashboardDataError("Published metrics response is missing Content-Range.")
+    match = _CONTENT_RANGE_RE.fullmatch(header.strip())
+    if match is None:
+        raise DashboardDataError("Published metrics response has invalid Content-Range.")
+    start_str = match.group(1)
+    end_str = match.group(2)
+    star = match.group(3)
+    total_str = match.group(4)
+    if total_str is None:
+        raise DashboardDataError("Published metrics response has invalid Content-Range.")
+    total = int(total_str)
+    if star is not None:
+        return _ContentRange(start=None, end=None, total=total)
+    if start_str is None or end_str is None:
+        raise DashboardDataError("Published metrics response has invalid Content-Range.")
+    start = int(start_str)
+    end = int(end_str)
+    if start > end or end >= total:
+        raise DashboardDataError("Published metrics response has inconsistent Content-Range.")
+    return _ContentRange(start=start, end=end, total=total)
+
+
+def _fetch_page(
+    client: httpx.Client,
+    endpoint: str,
+    publishable_key: str,
+    *,
+    limit: int,
+    offset: int,
+) -> tuple[list[PublishedMetric], _ContentRange]:
+    params = {
+        "select": ",".join(PUBLIC_METRIC_COLUMNS),
+        "order": "metric_code,institution_code,period_end",
+        "limit": str(limit),
+        "offset": str(offset),
+    }
+    headers = {
+        "apikey": publishable_key,
+        "Prefer": "count=exact",
+        "Accept": "application/json",
+    }
+    try:
+        response = client.get(
+            endpoint,
+            params=params,
+            headers=headers,
+            follow_redirects=False,
+            timeout=REQUEST_TIMEOUT_SECONDS,
+        )
+    except httpx.HTTPError:
+        raise DashboardDataError("Network error while loading published metrics.") from None
+
+    if 300 <= response.status_code < 400:
+        raise DashboardDataError("Unexpected redirect while loading published metrics.")
+    if response.status_code not in (200, 206):
+        raise DashboardDataError(
+            f"Published metrics request failed with HTTP {response.status_code}."
+        )
+
+    content_range = _parse_content_range(response.headers.get("content-range"))
+    try:
+        payload = json.loads(
+            response.text,
+            parse_float=Decimal,
+            parse_constant=_reject_json_constant,
+        )
+    except (ValueError, TypeError):
+        raise DashboardDataError("Published metrics response contained invalid JSON.") from None
+
+    if not isinstance(payload, list):
+        raise DashboardDataError("Published metrics response must be a JSON array.")
+
+    rows: list[PublishedMetric] = []
+    for item in payload:
+        if not isinstance(item, dict):
+            raise DashboardDataError("Published metrics response contained a malformed row.")
+        try:
+            rows.append(PublishedMetric.model_validate(item))
+        except (ValidationError, ValueError, TypeError):
+            raise DashboardDataError("Published metrics row failed validation.") from None
+
+    return rows, content_range
+
+
+def _load_snapshot_once(
+    client: httpx.Client,
+    endpoint: str,
+    publishable_key: str,
+    *,
+    page_size: int,
+) -> tuple[PublishedMetric, ...] | None:
+    """Read all pages for one consistent total; return None if the total changes mid-read."""
+    collected: list[PublishedMetric] = []
+    seen_keys: set[tuple[str, str, date]] = set()
+    expected_total: int | None = None
+    offset = 0
+
+    while True:
+        page_rows, content_range = _fetch_page(
+            client,
+            endpoint,
+            publishable_key,
+            limit=page_size,
+            offset=offset,
+        )
+        if expected_total is None:
+            expected_total = content_range.total
+        elif content_range.total != expected_total:
+            return None
+
+        if content_range.start is None:
+            if page_rows:
+                raise DashboardDataError("Published metrics range disagreed with row count.")
+            if expected_total == 0 and offset == 0:
+                return ()
+            raise DashboardDataError("Published metrics paging ended before reaching total.")
+
+        assert content_range.end is not None
+        expected_page_len = content_range.end - content_range.start + 1
+        if content_range.start != offset or len(page_rows) != expected_page_len:
+            raise DashboardDataError("Published metrics range disagreed with returned rows.")
+
+        for row in page_rows:
+            key = (row.metric_code, row.institution_code, row.period_end)
+            if key in seen_keys:
+                return None
+            seen_keys.add(key)
+            collected.append(row)
+
+        if len(collected) > expected_total:
+            raise DashboardDataError("Published metrics returned more rows than Content-Range.")
+        if len(collected) == expected_total:
+            return tuple(collected)
+
+        offset += len(page_rows)
+
+
+def load_published_metrics(
+    client: httpx.Client,
+    base_url: str,
+    publishable_key: str,
+    *,
+    page_size: int = DEFAULT_PAGE_SIZE,
+) -> tuple[PublishedMetric, ...]:
+    """Load every row from public.regulatory_bank_metrics_v1 through Supabase REST."""
+    if type(page_size) is not int or page_size < 1:
+        raise DashboardDataError("Page size must be a positive integer.")
+    validated_url = validate_supabase_url(base_url)
+    validated_key = require_publishable_key(publishable_key)
+    endpoint = f"{validated_url}/rest/v1/{PUBLIC_TABLE}"
+
+    for _ in range(MAX_LOAD_ATTEMPTS):
+        snapshot = _load_snapshot_once(
+            client,
+            endpoint,
+            validated_key,
+            page_size=page_size,
+        )
+        if snapshot is not None:
+            return snapshot
+
+    raise DashboardDataError("Published metrics changed repeatedly during loading.")
+
+
+def metric_codes(rows: Sequence[PublishedMetric]) -> tuple[str, ...]:
+    return tuple(sorted({row.metric_code for row in rows}))
+
+
+def rows_for_metric(
+    rows: Sequence[PublishedMetric],
+    metric_code: str,
+) -> tuple[PublishedMetric, ...]:
+    return tuple(row for row in rows if row.metric_code == metric_code)
+
+
+def available_months(rows: Sequence[PublishedMetric]) -> tuple[date, ...]:
+    return tuple(sorted({row.period_end for row in rows}, reverse=True))
+
+
+def latest_month(rows: Sequence[PublishedMetric]) -> date | None:
+    return max((row.period_end for row in rows), default=None)
+
+
+def rows_for_month(
+    rows: Sequence[PublishedMetric],
+    period_end: date,
+) -> tuple[PublishedMetric, ...]:
+    matched = [row for row in rows if row.period_end == period_end]
+    matched.sort(
+        key=lambda row: (-row.metric_value, row.institution_label.casefold(), row.institution_code)
+    )
+    return tuple(matched)
+
+
+def _filter_metric(
+    rows: Sequence[PublishedMetric],
+    metric_code: str | None,
+) -> tuple[PublishedMetric, ...]:
+    return rows_for_metric(rows, metric_code) if metric_code is not None else tuple(rows)
+
+
+def institutions_for_metric(
+    rows: Sequence[PublishedMetric],
+    *,
+    metric_code: str | None = None,
+) -> tuple[InstitutionSummary, ...]:
+    scoped = _filter_metric(rows, metric_code)
+    latest_by_code: dict[str, PublishedMetric] = {}
+    for row in scoped:
+        prior = latest_by_code.get(row.institution_code)
+        if prior is None or row.period_end >= prior.period_end:
+            latest_by_code[row.institution_code] = row
+    summaries = [
+        InstitutionSummary(
+            institution_code=code,
+            institution_label=item.institution_label,
+        )
+        for code, item in latest_by_code.items()
+    ]
+    summaries.sort(key=lambda item: (item.institution_label.casefold(), item.institution_code))
+    return tuple(summaries)
+
+
+def missing_institutions_for_month(
+    rows: Sequence[PublishedMetric],
+    period_end: date,
+    *,
+    metric_code: str | None = None,
+) -> tuple[InstitutionSummary, ...]:
+    scoped = _filter_metric(rows, metric_code)
+    present = {row.institution_code for row in scoped if row.period_end == period_end}
+    return tuple(
+        bank for bank in institutions_for_metric(scoped) if bank.institution_code not in present
+    )
+
+
+def _month_end(year: int, month: int) -> date:
+    return date(year, month, calendar.monthrange(year, month)[1])
+
+
+def _iter_month_ends(first_month: date, last_month: date) -> tuple[date, ...]:
+    months: list[date] = []
+    year, month = first_month.year, first_month.month
+    while (year, month) <= (last_month.year, last_month.month):
+        months.append(_month_end(year, month))
+        if month == 12:
+            year += 1
+            month = 1
+        else:
+            month += 1
+    return tuple(months)
+
+
+def institution_series(
+    rows: Sequence[PublishedMetric],
+    institution_code: str,
+    *,
+    metric_code: str | None = None,
+) -> tuple[SeriesPoint, ...]:
+    """Build monthly series with None gaps from the bank's first month to the metric's latest."""
+    scoped = _filter_metric(rows, metric_code)
+    metric_latest = latest_month(scoped)
+    if metric_latest is None:
+        return ()
+    by_year_month: dict[tuple[int, int], PublishedMetric] = {
+        (row.period_end.year, row.period_end.month): row
+        for row in scoped
+        if row.institution_code == institution_code
+    }
+    if not by_year_month:
+        return ()
+    first_date = min(row.period_end for row in by_year_month.values())
+    points: list[SeriesPoint] = []
+    for month_end in _iter_month_ends(first_date, metric_latest):
+        found = by_year_month.get((month_end.year, month_end.month))
+        if found is None:
+            points.append(SeriesPoint(period_end=month_end, value=None, metric=None))
+        else:
+            points.append(
+                SeriesPoint(
+                    period_end=found.period_end,
+                    value=found.metric_value,
+                    metric=found,
+                )
+            )
+    return tuple(points)
+
+
+def format_month_es(period_end: date) -> str:
+    return f"{_SPANISH_MONTHS[period_end.month - 1]} {period_end.year}"
+
+
+def display_metric_label(metric_code: str, fallback_label: str) -> str:
+    return _METRIC_LABELS_ES.get(metric_code, fallback_label)
+
+
+def display_scope_label(scope_code: str, fallback_label: str) -> str:
+    return _SCOPE_LABELS_ES.get(scope_code, fallback_label)
+
+
+def display_concept_label(concept_code: str) -> str:
+    return _CONCEPT_LABELS_ES.get(concept_code, concept_code)
+
+
+def display_comparability_label(comparability: str) -> str:
+    return _COMPARABILITY_LABELS_ES.get(comparability, comparability)
+
+
+def display_accepted_by_label(accepted_by: str) -> str:
+    return _ACCEPTED_BY_LABELS_ES.get(accepted_by, accepted_by)
+
+
+def metric_display_decimal(
+    value: Decimal,
+    display_format: str,
+    decimal_places: int,
+) -> Decimal:
+    scaled = value * Decimal("100") if display_format == "percent" else value
+    quantizer = Decimal(1).scaleb(-decimal_places)
+    return scaled.quantize(quantizer, rounding=ROUND_HALF_EVEN)
+
+
+def format_metric_value(row: PublishedMetric) -> str:
+    rounded = metric_display_decimal(
+        row.metric_value,
+        row.display_format,
+        row.display_decimal_places,
+    )
+    rendered = f"{rounded:,.{row.display_decimal_places}f}"
+    return f"{rendered}%" if row.display_format == "percent" else rendered
+
+
+def format_exact_amount(value: Decimal, unit_code: str) -> str:
+    return f"{format(value, ',f')} {unit_code}"
+
+
+def format_mexico_city_time(timestamp: datetime) -> str:
+    local = timestamp.astimezone(MEXICO_CITY_TZ)
+    return f"{local:%Y-%m-%d %H:%M:%S} (Ciudad de México)"
+
+
+def format_source_locator(locator: Mapping[str, Any]) -> str:
+    parts: list[str] = []
+    for key in sorted(locator):
+        value = locator[key]
+        if isinstance(value, Mapping):
+            inner = ", ".join(f"{subkey}={value[subkey]}" for subkey in sorted(value))
+            parts.append(f"{key}: {{{inner}}}")
+        else:
+            parts.append(f"{key}: {value}")
+    return "; ".join(parts)
+
+
+def build_month_csv(rows: Sequence[PublishedMetric]) -> str:
+    """Serialize a month's rows to CSV, keeping every exact Decimal value as text."""
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, lineterminator="\n")
+    writer.writerow(
+        [
+            "metric_code",
+            "institution_code",
+            "institution_label",
+            "period_end",
+            "metric_value",
+            "output_unit_code",
+            "display_value",
+            "reporting_scope_code",
+            "comparability",
+            "metric_definition_version",
+            "calculated_at",
+            "published_at",
+        ]
+    )
+    for row in rows:
+        writer.writerow(
+            [
+                row.metric_code,
+                row.institution_code,
+                row.institution_label,
+                row.period_end.isoformat(),
+                format(row.metric_value, "f"),
+                row.output_unit_code,
+                format_metric_value(row),
+                row.reporting_scope_code,
+                row.comparability,
+                str(row.metric_definition_version),
+                row.calculated_at.isoformat(),
+                row.published_at.isoformat(),
+            ]
+        )
+    return buffer.getvalue()

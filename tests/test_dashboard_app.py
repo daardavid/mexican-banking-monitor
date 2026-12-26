@@ -1,0 +1,483 @@
+"""Streamlit AppTest tests for the Spanish public banking dashboard."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+import streamlit as st
+from streamlit.testing.v1 import AppTest
+
+from mx_bank_monitor.settings import get_settings
+
+APP_PATH = (
+    Path(__file__).resolve().parents[1]
+    / "src"
+    / "mx_bank_monitor"
+    / "dashboard"
+    / "app.py"
+)
+BASE_URL = "https://project.supabase.test"
+PUBLISHABLE_KEY = "sb_publishable_dashboard_test_key"
+SECRET_KEY_SENTINEL = "sb_secret_MUST_NEVER_APPEAR_ON_PAGE"
+DATABASE_URL_SENTINEL = "postgresql://user:SUPER_SECRET_DB_PASS@db.invalid:5432/postgres"
+BACKEND_BODY_SENTINEL = "PRIVATE_BACKEND_ERROR_BODY_999"
+SAMPLE_SHA = "b" * 64
+
+
+@pytest.fixture(autouse=True)
+def _isolated_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
+    """Run in an empty directory so .env is never read, and reset settings/Streamlit caches."""
+    monkeypatch.chdir(tmp_path)
+    for name in (
+        "MBM_SUPABASE_URL",
+        "MBM_SUPABASE_PUBLISHABLE_KEY",
+        "MBM_SUPABASE_SECRET_KEY",
+        "MBM_DATABASE_URL",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    get_settings.cache_clear()
+    st.cache_data.clear()
+    try:
+        yield
+    finally:
+        get_settings.cache_clear()
+        st.cache_data.clear()
+
+
+def _install_mock_http(
+    monkeypatch: pytest.MonkeyPatch,
+    handler: Callable[[httpx.Request], httpx.Response],
+) -> list[httpx.Request]:
+    requests: list[httpx.Request] = []
+    real_client = httpx.Client
+
+    def wrapped_handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return handler(request)
+
+    transport = httpx.MockTransport(wrapped_handler)
+
+    def make_client(*args: Any, **kwargs: Any) -> httpx.Client:
+        kwargs["transport"] = transport
+        return real_client(*args, **kwargs)
+
+    monkeypatch.setattr(httpx, "Client", make_client)
+    return requests
+
+
+def _row(
+    *,
+    metric_code: str = "loans_to_deposits",
+    metric_label: str = "Loans to deposits",
+    institution_code: str,
+    institution_label: str,
+    period_end: str,
+    observation_id: int,
+    metric_value: str,
+    comparability: str = "EXACT",
+    reporting_scope_code: str = "individual_legal_entity",
+    reporting_scope_label: str = "Individual legal entity",
+) -> dict[str, Any]:
+    return {
+        "metric_code": metric_code,
+        "institution_code": institution_code,
+        "period_end": period_end,
+        "metric_observation_id": observation_id,
+        "metric_definition_version": 1,
+        "metric_label": metric_label,
+        "methodology_description": "Divide gross loans by traditional deposits.",
+        "institution_label": institution_label,
+        "reporting_scope_code": reporting_scope_code,
+        "reporting_scope_label": reporting_scope_label,
+        "metric_value": metric_value,
+        "output_unit_code": "ratio",
+        "display_format": "percent",
+        "display_decimal_places": 2,
+        "comparability": comparability,
+        "inputs": [
+            {
+                "role": "denominator",
+                "concept_code": "traditional_deposits",
+                "value": "2227046642402.02",
+                "unit_code": "MXN",
+                "comparability": comparability,
+                "mapping_version": 1,
+                "reported_fact_id": observation_id * 10 + 1,
+                "accepted_by": "SYSTEM_POLICY",
+                "accepted_at": "2026-06-30T15:00:00+00:00",
+                "registration_code": "040001",
+                "source_concept_code": "40100001",
+                "source_code": "cnbv_portfolio",
+                "source_url": "https://portafolioinfdoctos.cnbv.gob.mx/datos.zip",
+                "source_sha256": SAMPLE_SHA,
+                "source_first_observed_at": "2026-06-30T14:00:00+00:00",
+                "source_locator": {"member": "sh_datos_40.csv", "line": 10},
+            },
+            {
+                "role": "numerator",
+                "concept_code": "gross_loans",
+                "value": "2196534521928.73",
+                "unit_code": "MXN",
+                "comparability": comparability,
+                "mapping_version": 1,
+                "reported_fact_id": observation_id * 10 + 2,
+                "accepted_by": "HUMAN",
+                "accepted_at": "2026-06-30T16:00:00+00:00",
+                "registration_code": "040001",
+                "source_concept_code": "40100002",
+                "source_code": "cnbv_portfolio",
+                "source_url": "https://portafolioinfdoctos.cnbv.gob.mx/datos.zip",
+                "source_sha256": SAMPLE_SHA,
+                "source_first_observed_at": "2026-06-30T14:00:00+00:00",
+                "source_locator": {"member": "sh_datos_40.csv", "line": 11},
+            },
+        ],
+        "calculated_at": "2026-06-30T18:00:00+00:00",
+        "published_at": "2026-06-30T18:30:00+00:00",
+    }
+
+
+def _json_response(request: httpx.Request, rows: list[dict[str, Any]]) -> httpx.Response:
+    if not rows:
+        return httpx.Response(
+            200,
+            content=b"[]",
+            headers={"Content-Range": "*/0"},
+            request=request,
+        )
+    items: list[str] = []
+    for row in rows:
+        placeholder = "__EXACT_NUM__"
+        raw_num = str(row["metric_value"])
+        encoded = json.dumps({**row, "metric_value": placeholder}).replace(
+            f'"{placeholder}"', raw_num
+        )
+        items.append(encoded)
+    body = ("[" + ",".join(items) + "]").encode("utf-8")
+    return httpx.Response(
+        200,
+        content=body,
+        headers={"Content-Range": f"0-{len(rows) - 1}/{len(rows)}"},
+        request=request,
+    )
+
+
+def _collect_page_text(at: AppTest) -> str:
+    parts: list[str] = []
+
+    def walk(node: Any) -> None:
+        proto = getattr(node, "proto", None)
+        if proto is not None:
+            parts.append(str(proto))
+        children = getattr(node, "children", None)
+        if isinstance(children, dict):
+            for child in children.values():
+                walk(child)
+
+    walk(at.main)
+    for table in at.dataframe:
+        parts.append(table.value.to_string())
+    return "\n".join(parts)
+
+
+def _plotly_specs(at: AppTest) -> list[dict[str, Any]]:
+    specs: list[dict[str, Any]] = []
+    for element in at.get("plotly_chart"):
+        proto = element.proto
+        raw_spec = getattr(proto, "spec", None)
+        if not raw_spec and hasattr(proto, "plotly_chart"):
+            raw_spec = proto.plotly_chart.spec
+        assert isinstance(raw_spec, str) and raw_spec
+        specs.append(json.loads(raw_spec))
+    return specs
+
+
+def _assert_no_secrets(at: AppTest) -> None:
+    page_text = _collect_page_text(at)
+    for forbidden in (
+        SECRET_KEY_SENTINEL,
+        DATABASE_URL_SENTINEL,
+        "SUPER_SECRET_DB_PASS",
+        BACKEND_BODY_SENTINEL,
+    ):
+        assert forbidden not in page_text
+
+
+def test_app_not_configured_state(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("MBM_SUPABASE_SECRET_KEY", SECRET_KEY_SENTINEL)
+    monkeypatch.setenv("MBM_DATABASE_URL", DATABASE_URL_SENTINEL)
+
+    at = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
+
+    assert not at.exception
+    assert [el.value for el in at.title] == ["Monitor Bancario"]
+    assert [el.value for el in at.caption] == [
+        "Indicadores calculados con datos públicos de la CNBV. "
+        "No es una publicación oficial de la CNBV."
+    ]
+    assert len(at.info) == 1
+    assert "configurado" in at.info[0].value.lower()
+    assert not at.metric
+    assert not at.get("plotly_chart")
+    _assert_no_secrets(at)
+
+
+def test_app_load_failed_state(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("MBM_SUPABASE_URL", BASE_URL)
+    monkeypatch.setenv("MBM_SUPABASE_PUBLISHABLE_KEY", PUBLISHABLE_KEY)
+    monkeypatch.setenv("MBM_SUPABASE_SECRET_KEY", SECRET_KEY_SENTINEL)
+    monkeypatch.setenv("MBM_DATABASE_URL", DATABASE_URL_SENTINEL)
+    _install_mock_http(
+        monkeypatch,
+        lambda req: httpx.Response(503, content=BACKEND_BODY_SENTINEL.encode(), request=req),
+    )
+
+    at = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
+
+    assert not at.exception
+    assert len(at.error) == 1
+    assert "no fue posible cargar" in at.error[0].value.lower()
+    assert not at.metric
+    _assert_no_secrets(at)
+
+
+def test_app_refuses_secret_key_without_network_call(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("MBM_SUPABASE_URL", BASE_URL)
+    monkeypatch.setenv("MBM_SUPABASE_PUBLISHABLE_KEY", SECRET_KEY_SENTINEL)
+    monkeypatch.setenv("MBM_DATABASE_URL", DATABASE_URL_SENTINEL)
+    requests = _install_mock_http(
+        monkeypatch,
+        lambda req: _json_response(req, []),
+    )
+
+    at = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
+
+    assert not at.exception
+    assert requests == []
+    assert len(at.error) == 1
+    _assert_no_secrets(at)
+
+
+def test_app_empty_published_data_state(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("MBM_SUPABASE_URL", BASE_URL)
+    monkeypatch.setenv("MBM_SUPABASE_PUBLISHABLE_KEY", PUBLISHABLE_KEY)
+    monkeypatch.setenv("MBM_SUPABASE_SECRET_KEY", SECRET_KEY_SENTINEL)
+    monkeypatch.setenv("MBM_DATABASE_URL", DATABASE_URL_SENTINEL)
+    _install_mock_http(monkeypatch, lambda req: _json_response(req, []))
+
+    at = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
+
+    assert not at.exception
+    assert len(at.info) == 1
+    assert "no hay datos publicados" in at.info[0].value.lower()
+    assert not at.metric
+    assert not at.get("plotly_chart")
+    _assert_no_secrets(at)
+
+
+def test_app_normal_data_with_missing_bank_proxy_and_gap(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("MBM_SUPABASE_URL", BASE_URL)
+    monkeypatch.setenv("MBM_SUPABASE_PUBLISHABLE_KEY", PUBLISHABLE_KEY)
+    monkeypatch.setenv("MBM_SUPABASE_SECRET_KEY", SECRET_KEY_SENTINEL)
+    monkeypatch.setenv("MBM_DATABASE_URL", DATABASE_URL_SENTINEL)
+
+    dataset = [
+        # Banco Alfa: Apr + gap in May + Jun (EXACT)
+        _row(
+            institution_code="bank_alpha",
+            institution_label="Banco Alfa",
+            period_end="2026-04-30",
+            observation_id=1,
+            metric_value="0.910000000000000000",
+        ),
+        _row(
+            institution_code="bank_alpha",
+            institution_label="Banco Alfa",
+            period_end="2026-06-30",
+            observation_id=2,
+            metric_value="0.986299289879092689",
+        ),
+        # Banco Beta: Apr + May + Jun (PROXY)
+        _row(
+            institution_code="bank_beta",
+            institution_label="Banco Beta",
+            period_end="2026-04-30",
+            observation_id=3,
+            metric_value="0.800000000000000000",
+        ),
+        _row(
+            institution_code="bank_beta",
+            institution_label="Banco Beta",
+            period_end="2026-05-31",
+            observation_id=4,
+            metric_value="0.810000000000000000",
+        ),
+        _row(
+            institution_code="bank_beta",
+            institution_label="Banco Beta",
+            period_end="2026-06-30",
+            observation_id=5,
+            metric_value="0.812340000000000000",
+            comparability="PROXY",
+        ),
+        # Banco Delta: single month only (Jun, HARMONIZED)
+        _row(
+            institution_code="bank_delta",
+            institution_label="Banco Delta",
+            period_end="2026-06-30",
+            observation_id=6,
+            metric_value="0.750000000000000000",
+            comparability="HARMONIZED",
+        ),
+        # Banco Gamma: Apr + May only (missing in Jun)
+        _row(
+            institution_code="bank_gamma",
+            institution_label="Banco Gamma",
+            period_end="2026-04-30",
+            observation_id=7,
+            metric_value="0.650000000000000000",
+        ),
+        _row(
+            institution_code="bank_gamma",
+            institution_label="Banco Gamma",
+            period_end="2026-05-31",
+            observation_id=8,
+            metric_value="0.660000000000000000",
+        ),
+    ]
+    requests = _install_mock_http(monkeypatch, lambda req: _json_response(req, dataset))
+
+    at = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
+
+    assert not at.exception
+    assert len(requests) == 1
+    assert requests[0].headers["apikey"] == PUBLISHABLE_KEY
+    assert "authorization" not in requests[0].headers
+
+    assert [el.value for el in at.title] == ["Monitor Bancario"]
+    assert [el.value for el in at.caption] == [
+        "Indicadores calculados con datos públicos de la CNBV. "
+        "No es una publicación oficial de la CNBV."
+    ]
+    assert [el.label for el in at.selectbox] == ["Mes", "Banco"]
+    assert at.selectbox[0].options == ["junio 2026", "mayo 2026", "abril 2026"]
+    assert at.selectbox[0].value == "junio 2026"
+    assert "Créditos / depósitos" in [el.value for el in at.subheader]
+
+    assert [(m.label, m.value) for m in at.metric] == [
+        ("Mes", "junio 2026"),
+        ("Bancos con dato publicado", "3 de 4"),
+        ("Alcance", "Banco individual"),
+    ]
+
+    specs = _plotly_specs(at)
+    assert len(specs) == 2
+
+    bar_spec = specs[0]
+    bar_trace = bar_spec["data"][0]
+    assert bar_trace["type"] == "bar"
+    assert bar_trace["orientation"] == "h"
+    assert bar_trace["marker"]["color"] == "#2a78d6"
+    assert bar_trace["y"] == ["Banco Delta", "Banco Alfa"]
+    assert bar_trace["text"] == ["75.00%", "98.63%"]
+    assert bar_spec["layout"]["showlegend"] is False
+
+    line_spec = specs[1]
+    line_trace = line_spec["data"][0]
+    assert line_trace["mode"] == "lines+markers"
+    assert line_trace["connectgaps"] is False
+    assert line_trace["x"] == ["abril 2026", "mayo 2026", "junio 2026"]
+    assert line_trace["y"][1] is None
+    assert line_spec["layout"]["yaxis"]["ticksuffix"] == "%"
+
+    markdown_text = "\n".join(el.value for el in at.markdown)
+    assert "Banco Beta: 81.23% (aproximado)" in markdown_text
+    assert "Sin dato publicado para este mes: Banco Gamma." in markdown_text
+
+    assert [exp.label for exp in at.expander] == ["De dónde sale este dato"]
+    expander_md = "\n".join(el.value for el in at.expander[0].markdown)
+    assert "Banco individual" in expander_md
+    assert "Exacta" in expander_md
+    assert "Divide gross loans by traditional deposits." in expander_md
+    assert "2026-06-30 12:00:00 (Ciudad de México)" in expander_md
+    assert "2026-06-30 12:30:00 (Ciudad de México)" in expander_md
+
+    inputs_df = at.expander[0].dataframe[0].value
+    assert list(inputs_df["Concepto"]) == [
+        "Captación tradicional",
+        "Cartera de crédito bruta",
+    ]
+    assert list(inputs_df["Valor"]) == [
+        "2,227,046,642,402.02 MXN",
+        "2,196,534,521,928.73 MXN",
+    ]
+    assert list(inputs_df["Aceptado por"]) == ["Regla automática", "Persona"]
+    assert list(inputs_df["SHA-256"]) == [SAMPLE_SHA, SAMPLE_SHA]
+
+    month_df = at.dataframe[-1].value
+    assert "0.986299289879092689" in list(month_df["Valor exacto"])
+    assert len(at.get("download_button")) == 1
+    _assert_no_secrets(at)
+
+    # Single-month bank: show the value and no line chart.
+    at.selectbox[1].select("Banco Delta").run()
+    assert not at.exception
+    assert len(_plotly_specs(at)) == 1
+    assert "75.00%" in "\n".join(el.value for el in at.markdown)
+    assert "Armonizada" in "\n".join(el.value for el in at.expander[0].markdown)
+    _assert_no_secrets(at)
+
+    # PROXY bank in the selected month shows "Aproximada" in the expander.
+    at.selectbox[1].select("Banco Beta").run()
+    assert not at.exception
+    assert "Aproximada" in "\n".join(el.value for el in at.expander[0].markdown)
+    _assert_no_secrets(at)
+
+    # Missing bank in the selected month shows an honest notice inside the expander.
+    at.selectbox[1].select("Banco Gamma").run()
+    assert not at.exception
+    assert any("Sin dato publicado" in el.value for el in at.expander[0].info)
+    _assert_no_secrets(at)
+
+
+def test_app_multiple_indicators_and_unknown_fallbacks(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("MBM_SUPABASE_URL", BASE_URL)
+    monkeypatch.setenv("MBM_SUPABASE_PUBLISHABLE_KEY", PUBLISHABLE_KEY)
+    dataset = [
+        _row(
+            metric_code="loans_to_deposits",
+            institution_code="bank_alpha",
+            institution_label="Banco Alfa",
+            period_end="2026-06-30",
+            observation_id=1,
+            metric_value="0.95",
+        ),
+        _row(
+            metric_code="custom_ratio",
+            metric_label="Custom Ratio",
+            institution_code="bank_alpha",
+            institution_label="Banco Alfa",
+            period_end="2026-06-30",
+            observation_id=2,
+            metric_value="0.42",
+            reporting_scope_code="custom_scope",
+            reporting_scope_label="Custom Scope",
+        ),
+    ]
+    _install_mock_http(monkeypatch, lambda req: _json_response(req, dataset))
+
+    at = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
+
+    assert not at.exception
+    assert [el.label for el in at.selectbox] == ["Indicador", "Mes", "Banco"]
+    assert at.selectbox[0].options == ["Custom Ratio", "Créditos / depósitos"]
+    assert ("Alcance", "Custom Scope") in [(m.label, m.value) for m in at.metric]
+
+    at.selectbox[0].select("Créditos / depósitos").run()
+    assert not at.exception
+    assert ("Alcance", "Banco individual") in [(m.label, m.value) for m in at.metric]
