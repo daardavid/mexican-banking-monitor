@@ -767,6 +767,7 @@ def test_formatting_and_csv_helpers() -> None:
         display_metric_label("deposits_yoy_growth", "Fallback")
         == "Crecimiento anual de captación"
     )
+    assert display_metric_label("delinquency_ratio", "Fallback") == "Índice de morosidad (IMOR)"
     assert display_metric_label("unknown_code", "Fallback") == "Fallback"
     assert display_institution_label("banca_multiple_total") == "Total Banca Múltiple"
     assert display_institution_label("other_code") == "other_code"

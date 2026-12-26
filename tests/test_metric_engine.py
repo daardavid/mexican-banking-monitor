@@ -14,7 +14,7 @@ from uuid import UUID
 
 import psycopg
 import pytest
-from test_backfill import _synthetic_historical_csv
+from test_backfill import _synthetic_concept_catalog_csv, _synthetic_historical_csv
 from test_regulatory_slice import (
     FIXTURE_DIR,
     GIT_SHA,
@@ -60,6 +60,7 @@ REVIEWED_IMPLEMENTATIONS = {
     ("deposits_market_share", 1): _MARKET_SHARE_HASH,
     ("loans_yoy_growth", 1): _GROWTH_HASH,
     ("deposits_yoy_growth", 1): _GROWTH_HASH,
+    ("delinquency_ratio", 1): "ba3b6366aa7dd9fa6c0b1a283904d1491bb6426ca9e76596db10c391896bea4f",
 }
 SUMMARY = (
     "select count(*), count(distinct input_set_hash), count(predecessor_metric_observation_id) "
@@ -525,7 +526,11 @@ def _backfill_two_months(
         _publish(connection, bundle)
         run_backfill(
             connection,
-            _build_outcome(source, historical_csv=csv),
+            _build_outcome(
+                source,
+                historical_csv=csv,
+                concept_csv=_synthetic_concept_catalog_csv(),
+            ),
             store,
             source=source,
             git_sha=GIT_SHA,
@@ -650,7 +655,11 @@ def test_total_alone_in_a_month_creates_no_candidate_or_gap(
         _publish(connection, bundle)
         run_backfill(
             connection,
-            _build_outcome(source, historical_csv=csv),
+            _build_outcome(
+                source,
+                historical_csv=csv,
+                concept_csv=_synthetic_concept_catalog_csv(),
+            ),
             store,
             source=source,
             git_sha=GIT_SHA,
@@ -690,7 +699,11 @@ def _backfill_periods(
         _publish(connection, bundle)
         run_backfill(
             connection,
-            _build_outcome(source, historical_csv=csv),
+            _build_outcome(
+                source,
+                historical_csv=csv,
+                concept_csv=_synthetic_concept_catalog_csv(),
+            ),
             store,
             source=source,
             git_sha=GIT_SHA,

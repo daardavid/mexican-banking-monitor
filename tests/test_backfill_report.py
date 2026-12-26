@@ -17,6 +17,7 @@ from test_backfill import (
     FOUR_PERIODS,
     SALDOS,
     _publish_definitions,
+    _synthetic_concept_catalog_csv,
     _synthetic_historical_csv,
     _table_counts,
 )
@@ -92,6 +93,7 @@ def _run_window_backfill(
     outcome = _build_outcome(
         source,
         historical_csv=csv,
+        concept_csv=_synthetic_concept_catalog_csv(),
         observed_at=OBSERVED_AT + timedelta(days=days),
     )
     with psycopg.connect(database_url) as connection:
@@ -148,7 +150,11 @@ def test_clean_load_is_all_ready_and_matches_derived_expected_count(
 
 def test_canonical_rows_sha256_matches_period_window_hash() -> None:
     _, source = _bundle_and_source()
-    outcome = _build_outcome(source, historical_csv=_synthetic_historical_csv(FOUR_PERIODS[:1]))
+    outcome = _build_outcome(
+        source,
+        historical_csv=_synthetic_historical_csv(FOUR_PERIODS[:1]),
+        concept_csv=_synthetic_concept_catalog_csv(),
+    )
     assert outcome.release is not None
     parsed = parse_period_window(outcome.release, FOUR_PERIODS[:1])
     period_slice = parsed.slices[0]
@@ -252,7 +258,7 @@ def test_quarantined_month_reports_failed_run_open_blocker_and_missing_combinati
     assert quarantined.latest_run is not None
     assert quarantined.latest_run.status == "failed"
     assert quarantined.latest_run.error_code == "source_slice_incomplete"
-    assert quarantined.latest_run.row_count == EXPECTED_PER_MONTH - 6
+    assert quarantined.latest_run.row_count == EXPECTED_PER_MONTH - 10
     assert quarantined.latest_completed_run is None
     assert quarantined.observed_count == 0
     assert quarantined.publishable_count == 0

@@ -230,6 +230,9 @@ def _unique_label_map(items: Sequence[tuple[str, str]]) -> dict[str, str]:
     }
 
 
+_FIRST_METRIC = "deposits_market_share"
+
+
 def _select_controls(
     metrics: Sequence[PublishedMetric],
 ) -> tuple[str, tuple[PublishedMetric, ...], date]:
@@ -240,7 +243,12 @@ def _select_controls(
             [(code, display_metric_label(code, fallback_by_code[code])) for code in codes]
         )
         col_metric, col_month = st.columns(2)
-        selected_metric_label = col_metric.selectbox("Indicador", options=tuple(code_by_label))
+        # A new metric must not change the page that opens first.
+        selected_metric_label = col_metric.selectbox(
+            "Indicador",
+            options=tuple(code_by_label),
+            index=codes.index(_FIRST_METRIC) if _FIRST_METRIC in codes else 0,
+        )
         selected_code = code_by_label[selected_metric_label]
         metric_rows = rows_for_metric(metrics, selected_code)
         month_by_label = {
