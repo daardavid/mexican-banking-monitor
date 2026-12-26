@@ -198,14 +198,14 @@ def test_pr7_operational_amendment_and_roadmap_state_are_current() -> None:
         "COMPLETE /\n  VERIFIED."
         in current_state
     )
-    assert "The repository contains exactly twelve migrations." in current_state
-    assert "Production has exactly eleven migrations." in current_state
+    assert "The repository contains exactly thirteen migrations." in current_state
+    assert "Production has exactly twelve migrations." in current_state
     assert "Production has exactly nine migrations." not in current_state
     assert "Production has exactly eight migrations." not in current_state
     assert "Production has exactly seven migrations." not in current_state
     assert "Exactly one repository migration is pending relative" not in current_state
     assert "Pending production migrations: exactly 1." not in current_state
-    assert "The pending migration belongs to PR24." in current_state
+    assert "The pending migration belongs to PR26." in current_state
     assert "Production has exactly six migrations." not in current_state
     assert "PR13 production database deployment workflow run `35168042980`" in current_state
     assert "`audit.ingestion_runs` and `audit.ingestion_run_artifacts`; both tables are empty." in (
@@ -317,14 +317,14 @@ def test_pr15a_is_recorded_as_merged_and_production_verified() -> None:
         "current/as-of query surfaces,"
         in current_state
     )
-    assert "Production has exactly eleven migrations." in current_state
-    assert "The repository contains exactly twelve migrations." in current_state
+    assert "Production has exactly twelve migrations." in current_state
+    assert "The repository contains exactly thirteen migrations." in current_state
     assert "Production has exactly nine migrations." not in current_state
     assert "Production has exactly eight migrations." not in current_state
     assert "Production has exactly seven migrations." not in current_state
     assert "Exactly one repository migration is pending relative" not in current_state
     assert "Pending production migrations: exactly 1." not in current_state
-    assert "The pending migration belongs to PR24." in current_state
+    assert "The pending migration belongs to PR26." in current_state
     assert "history is aligned at seven, pending migrations are none" in current_state
     assert "the final production dry-run\n  was a no-op." in current_state
     assert "PR15a review-decision schema is merged, deployed, and independently verified" in (
@@ -409,12 +409,12 @@ def test_pr16_is_recorded_as_merged_and_production_verified() -> None:
         REPOSITORY_ROOT / "docs" / "context" / "current-state.md"
     ).read_text(encoding="utf-8")
 
-    assert "The repository contains exactly twelve migrations." in current_state
-    assert "Production has exactly eleven migrations." in current_state
+    assert "The repository contains exactly thirteen migrations." in current_state
+    assert "Production has exactly twelve migrations." in current_state
     assert "Production has exactly nine migrations." not in current_state
     assert "Production has exactly eight migrations." not in current_state
     assert "Pending production migrations: exactly 1." not in current_state
-    assert "The pending migration belongs to PR24." in current_state
+    assert "The pending migration belongs to PR26." in current_state
     assert "pending migrations are none" in current_state
     assert (
         "PR16\n  `feat/fact-current-as-of-queries` is MERGED / COMPLETE; production deployment "
@@ -554,12 +554,12 @@ def test_pr17_is_recorded_as_merged_and_production_verified() -> None:
     assert "the final production dry-run was a no-op." in current_state
     assert "Independent read-only production verification is complete" in current_state
     assert "`PR17_PRODUCTION_VERIFICATION_PASS`" in current_state
-    assert "The repository contains exactly twelve migrations." in current_state
-    assert "Production has exactly eleven migrations." in current_state
+    assert "The repository contains exactly thirteen migrations." in current_state
+    assert "Production has exactly twelve migrations." in current_state
     assert "Production has exactly nine migrations." not in current_state
     assert "Pending production migrations: exactly 1." not in current_state
     assert "`20261002140000_canonical_observation_view.sql`" in current_state
-    assert "The pending migration belongs to PR24." in current_state
+    assert "The pending migration belongs to PR26." in current_state
     assert "`20260926093000 / semantic_mapping_schema`" in current_state
     assert "`20260926093000_semantic_mapping_schema.sql`" in current_state
     assert "ADR 0008 is Accepted" in current_state
@@ -657,12 +657,12 @@ def test_pr18_is_recorded_as_merged_and_production_verified() -> None:
         "COMPLETE /\n  VERIFIED."
         in current_state
     )
-    assert "The repository contains exactly twelve migrations." in current_state
-    assert "Repository migrations: 12." in current_state
-    assert "Production has exactly eleven migrations." in current_state
-    assert "Production migrations: 11." in current_state
+    assert "The repository contains exactly thirteen migrations." in current_state
+    assert "Repository migrations: 13." in current_state
+    assert "Production has exactly twelve migrations." in current_state
+    assert "Production migrations: 12." in current_state
     assert "Pending production migrations: 1." in current_state
-    assert "The pending migration belongs to PR24." in current_state
+    assert "The pending migration belongs to PR26." in current_state
     assert (
         "GitHub PR #30 merged PR18 at `e8515dc89e994dc2766504bfebe18ef0487eb939`."
         in current_state
@@ -818,8 +818,8 @@ def test_pr19_is_recorded_as_merged_and_complete() -> None:
     assert "ZipInfo.file_size" in current_state
     assert 'roadmap phrase "June 2026 release"' in current_state
     assert "first observed cumulative snapshot containing Apr\u2013Jun 2026" in current_state
-    assert "Repository migrations: 12." in current_state
-    assert "Production migrations: 11." in current_state
+    assert "Repository migrations: 13." in current_state
+    assert "Production migrations: 12." in current_state
     assert "Pending production migrations: 1." in current_state
     assert (
         "zero real CNBV artifacts, zero evidence rows, zero reported facts,"
@@ -868,7 +868,7 @@ def test_pr22_state_and_adr_0013_are_recorded() -> None:
     for statement in (
         "`PR22 feat/versioned-metric-engine-schema` — MERGED / DEPLOYED.",
         "`PR23 feat/metric-loans-to-deposits` — MERGED / NOT RUN IN PRODUCTION.",
-        "`PR24 feat/quality-review-workflow` — MERGED / NOT DEPLOYED.",
+        "`PR24 feat/quality-review-workflow` — MERGED / DEPLOYED.",
         "ADR 0014 is Accepted.",
         "`20261225210000_versioned_metric_engine_schema.sql`",
         "The next schema PR waits until this one is deployed and verified.",

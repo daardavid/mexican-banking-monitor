@@ -25,8 +25,9 @@ not a changelog and does not make the roadmap executable.
   `feat/cnbv-three-period-parser` is MERGED / COMPLETE. PR21 `feat/cnbv-regulatory-slice` is
   MERGED / NOT RUN IN PRODUCTION. PR22 `feat/versioned-metric-engine-schema` is MERGED /
   DEPLOYED. PR23 `feat/metric-loans-to-deposits` is MERGED / NOT RUN IN PRODUCTION. PR24
-  `feat/quality-review-workflow` is MERGED / NOT DEPLOYED. PR25
-  `test/revisions-idempotency-point-in-time` is IMPLEMENTED; it needs no deployment.
+  `feat/quality-review-workflow` is MERGED / DEPLOYED. PR25
+  `test/revisions-idempotency-point-in-time` is MERGED / COMPLETE. PR26
+  `feat/serving-query-layer` is IMPLEMENTED / NOT DEPLOYED.
 
 ## Implemented now
 
@@ -109,7 +110,7 @@ not a changelog and does not make the roadmap executable.
   is no accepted-common-ancestor fallback while competing accepted frontier branches remain.
   At most one publishable frontier member is returned per revision lineage. `service_role` has
   query-only access (`SELECT` on the three views and `EXECUTE` on both functions) and no
-  mutation authority. `anon`, `authenticated`, and `PUBLIC` have no access. `audit.quality_issues` remains absent from production. Production has zero reported facts,
+  mutation authority. `anon`, `authenticated`, and `PUBLIC` have no access. PR24 deployed `audit.quality_issues` empty. Production has zero reported facts,
   zero review decisions, zero current observed rows, zero current publishable rows, and zero
   as-of query results.
 - The deployed PR17 semantic mapping schema is MERGED / COMPLETE; production deployment is
@@ -136,8 +137,8 @@ not a changelog and does not make the roadmap executable.
   Semantic effectiveness rules remain those frozen in ADR 0008. The
   definitions publisher that this gate required is implemented by PR21.
 - The deployed PR18 canonical observation view is MERGED / COMPLETE; production deployment
-  is COMPLETE / VERIFIED. Repository migrations: 12. Production migrations: 11.
-  Pending production migrations: 1. The pending migration belongs to PR24. ADR 0009 is Accepted.
+  is COMPLETE / VERIFIED. Repository migrations: 13. Production migrations: 12.
+  Pending production migrations: 1. The pending migration belongs to PR26. ADR 0009 is Accepted.
   Production contains one private ordinary
   `security_invoker` view, `semantic.canonical_observations_v1`, with exactly 21 columns.
   The sole fact input is `serving.current_publishable_facts`. `institution_id` comes from
@@ -241,6 +242,14 @@ not a changelog and does not make the roadmap executable.
 - PR25 `test/revisions-idempotency-point-in-time` completes the Phase 7 scenarios in
   `tests/test_phase7_scenarios.py` without changing product code. The database CI job now runs the
   whole suite and fails below 80% coverage.
+- PR26 `feat/serving-query-layer` implements ADR 0015 with one migration,
+  `20261226003000_serving_query_layer.sql`:
+  - `mbm publish-metrics` makes `public.regulatory_bank_metrics_v1` equal to the current publishable
+    metric values in one transaction. Anonymous readers can only read that table.
+  - A revocation, a displacing acceptance, or a serious issue removes the affected public rows in its
+    own transaction.
+  - `serving.current_publishable_facts_v2` and `semantic.canonical_observations_v2` return the same
+    rows as v1 without comparing every pair of facts. New readers use v2.
 - The repository still has no real production facts, production metric calculation, backfill, or public v1
   dataset.
 
@@ -259,7 +268,8 @@ PR19 NO PRODUCTION DEPLOYMENT REQUIRED; PR19 NO DATABASE MIGRATION;
 PR20 MERGED / COMPLETE; PR20 NO DATABASE MIGRATION;
 PR21 MERGED / NOT RUN IN PRODUCTION; PR22 MERGED / DEPLOYED;
 PR23 MERGED / NOT RUN IN PRODUCTION; PR23 NO DATABASE MIGRATION;
-PR24 MERGED / NOT DEPLOYED; PR25 IMPLEMENTED / NO DATABASE MIGRATION`
+PR24 MERGED / DEPLOYED; PR25 MERGED / NO DATABASE MIGRATION;
+PR26 IMPLEMENTED / NOT DEPLOYED`
 
 Architecture ADRs 0003–0007 are accepted and frozen on `main`. They establish separate institution
 and registration identity, temporal/review and supersession semantics, controlled reporting scope,
@@ -317,13 +327,13 @@ parsing contract. This summary does not replace it.
 - Schemas `core`, `ops`, and `analytics` are legacy and frozen for the v1 transition.
 - `public.bank_metrics` is an existing legacy derived surface.
 - The legacy initial migration remains immutable.
-- The repository contains exactly twelve migrations. They define the seven v1 responsibility
+- The repository contains exactly thirteen migrations. They define the seven v1 responsibility
   schemas, the three deployed PR10 registry primitives, the five deployed PR11 evidence catalog
   relations, the deployed PR13 audit ingestion lifecycle, the deployed PR14 institution
   identity/taxonomy schema, the deployed PR15 reported-fact schema, the deployed PR15a
   review-decision schema, and the deployed PR16 fact current/as-of query surfaces,
   and the deployed PR17 semantic mapping schema, and the deployed PR18 canonical observation
-  view, the deployed PR22 metric engine schema, and the pending PR24 quality schema. Production has exactly eleven migrations. The pending migration belongs to PR24.
+  view, the deployed PR22 metric engine schema, the deployed PR24 quality schema, and the pending PR26 serving layer. Production has exactly twelve migrations. The pending migration belongs to PR26.
   Production contains `semantic.canonical_observations_v1`. Production contains the five empty
   PR17 semantic tables. No v1 public contract exists, and there is no dual-write.
 - `public.regulatory_bank_metrics_v1` remains absent.
@@ -347,9 +357,10 @@ parsing contract. This summary does not replace it.
   - `20260926093000 / semantic_mapping_schema`
   - `20261002140000 / canonical_observation_view`
   - `20261225210000 / versioned_metric_engine_schema`
-- This repository snapshot contains exactly twelve migrations and production has exactly eleven
+  - `20261225233000 / quality_review_workflow`
+- This repository snapshot contains exactly thirteen migrations and production has exactly twelve
   migrations. Pending production migrations: 1. The pending migration is
-  `20261225233000_quality_review_workflow.sql`.
+  `20261226003000_serving_query_layer.sql`.
   Production contains `semantic.canonical_observations_v1`. Production data remains
   unchanged from PR18: zero real CNBV artifacts, zero evidence rows, zero reported facts,
   zero review decisions, and zero canonical observations. PR19 required no database
@@ -470,7 +481,7 @@ parsing contract. This summary does not replace it.
   remain present.
 - GitHub PR #32 merged PR19 at `e5d828abc3ad7204f6c5198aa4b6f258795ed4ca`. Post-merge main
   CI run `37190054915` passed. PR19 required no database migration and no production
-  deployment. Repository migrations: 12. Production migrations: 11.
+  deployment. Repository migrations: 13. Production migrations: 12.
   Pending production migrations: 1. Production data remains unchanged from PR18.
 - GitHub PR #36 merged PR22 at `4fe5b181f5fff4fd710ed546d9fc43e6611d0456`. The production project was
   paused by the free plan, so deployment runs `51857601467` and `51860828803` failed before any
@@ -541,10 +552,13 @@ parsing contract. This summary does not replace it.
 - `PR22 feat/versioned-metric-engine-schema` — MERGED / DEPLOYED. ONE DATABASE MIGRATION.
 - `PR23 feat/metric-loans-to-deposits` — MERGED / NOT RUN IN PRODUCTION. NO DATABASE
   MIGRATION. GitHub PR #37 merged it at `cdaa52506c841270476e66512f3631c42f40cd4f`.
-- `PR24 feat/quality-review-workflow` — MERGED / NOT DEPLOYED. ONE DATABASE MIGRATION. GitHub
-  PR #38 merged it at `1671c5cc1e3ad6f4e0401c291c67d61c434baa57`. The next schema PR waits until this
-  one is deployed and verified.
-- `PR25 test/revisions-idempotency-point-in-time` — IMPLEMENTED. NO DATABASE MIGRATION.
+- `PR24 feat/quality-review-workflow` — MERGED / DEPLOYED. ONE DATABASE MIGRATION. GitHub
+  PR #38 merged it at `1671c5cc1e3ad6f4e0401c291c67d61c434baa57`; deployment run `51868674199`
+  verified an aligned history and a no-op dry-run.
+- `PR25 test/revisions-idempotency-point-in-time` — MERGED / COMPLETE. NO DATABASE MIGRATION. GitHub
+  PR #39 merged it at `43e26648671b32ec9fc3324c141cbebd4a49a8c8`.
+- `PR26 feat/serving-query-layer` — IMPLEMENTED / NOT DEPLOYED. ONE DATABASE MIGRATION. The next
+  schema PR waits until this one is deployed and verified.
 - Regulatory Data Core v1 schema work — STARTED / PR10 AND PR11 DEPLOYED / VERIFIED; PR12 MERGED /
   COMPLETE with production Storage PROVISIONED / VERIFIED; PR13 MERGED / COMPLETE with production
   deployment COMPLETE / VERIFIED; PR14 MERGED / COMPLETE with production deployment COMPLETE /

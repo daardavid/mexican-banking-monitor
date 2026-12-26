@@ -306,14 +306,15 @@ with expected_relations (schema_name, relation_name, expected_kind) as (
     select
         (
             select
-                count(*) = 6
+                count(*) = 7
                 and bool_and((semantic_relation.relname, semantic_relation.relkind::text) in (
                     ('canonical_concepts', 'r'),
                     ('canonical_concept_versions', 'r'),
                     ('canonical_concept_version_scopes', 'r'),
                     ('concept_mappings', 'r'),
                     ('concept_mapping_versions', 'r'),
-                    ('canonical_observations_v1', 'v')
+                    ('canonical_observations_v1', 'v'),
+                    ('canonical_observations_v2', 'v')
                 ))
             from pg_catalog.pg_class semantic_relation
             join pg_catalog.pg_namespace semantic_namespace
@@ -350,11 +351,14 @@ with expected_relations (schema_name, relation_name, expected_kind) as (
         and pg_catalog.to_regclass('semantic.canonical_observations_v1') is not null
         and (
             select
-                count(*) = 3
+                count(*) = 6
                 and bool_and((relation.relname, relation.relkind::text) in (
                     ('reported_fact_revision_ancestry', 'v'),
                     ('current_observed_facts', 'v'),
-                    ('current_publishable_facts', 'v')
+                    ('current_publishable_facts', 'v'),
+                    ('current_publishable_facts_v2', 'v'),
+                    ('current_metric_observations', 'v'),
+                    ('publishable_bank_metrics_v1', 'v')
                 ))
             from pg_catalog.pg_class relation
             join pg_catalog.pg_namespace namespace
@@ -416,7 +420,7 @@ with expected_relations (schema_name, relation_name, expected_kind) as (
                   'regulatory_concept_scopes'
               )
         )
-        and pg_catalog.to_regclass('public.regulatory_bank_metrics_v1') is null as valid
+        and pg_catalog.to_regclass('public.regulatory_bank_metrics_v1') is not null as valid
 ), rls_gate as (
     select relation.relrowsecurity as valid
     from pg_catalog.pg_class relation
@@ -785,14 +789,15 @@ with evidence_columns_gate as (
         ))
         and (
             select
-                count(*) = 6
+                count(*) = 7
                 and bool_and((semantic_relation.relname, semantic_relation.relkind::text) in (
                     ('canonical_concepts', 'r'),
                     ('canonical_concept_versions', 'r'),
                     ('canonical_concept_version_scopes', 'r'),
                     ('concept_mappings', 'r'),
                     ('concept_mapping_versions', 'r'),
-                    ('canonical_observations_v1', 'v')
+                    ('canonical_observations_v1', 'v'),
+                    ('canonical_observations_v2', 'v')
                 ))
             from pg_catalog.pg_class semantic_relation
             join pg_catalog.pg_namespace semantic_namespace
@@ -829,11 +834,14 @@ with evidence_columns_gate as (
         and pg_catalog.to_regclass('semantic.canonical_observations_v1') is not null
         and (
             select
-                count(*) = 3
+                count(*) = 6
                 and bool_and((serving_relation.relname, serving_relation.relkind::text) in (
                     ('reported_fact_revision_ancestry', 'v'),
                     ('current_observed_facts', 'v'),
-                    ('current_publishable_facts', 'v')
+                    ('current_publishable_facts', 'v'),
+                    ('current_publishable_facts_v2', 'v'),
+                    ('current_metric_observations', 'v'),
+                    ('publishable_bank_metrics_v1', 'v')
                 ))
             from pg_catalog.pg_class serving_relation
             join pg_catalog.pg_namespace serving_namespace
@@ -875,7 +883,7 @@ with evidence_columns_gate as (
             where audit_namespace.nspname = 'audit'
               and audit_relation.relkind in ('r', 'p', 'v', 'm', 'S', 'f')
         )
-        and pg_catalog.to_regclass('public.regulatory_bank_metrics_v1') is null as valid
+        and pg_catalog.to_regclass('public.regulatory_bank_metrics_v1') is not null as valid
     from pg_catalog.pg_class relation
     join pg_catalog.pg_namespace namespace on namespace.oid = relation.relnamespace
     where namespace.nspname = 'evidence'
@@ -1525,7 +1533,7 @@ with audit_columns_gate as (
         and pg_catalog.to_regclass('audit.quality_issues') is not null
         and pg_catalog.to_regclass('audit.review_decisions') is not null
         and pg_catalog.to_regclass('registry.institutions') is not null
-        and pg_catalog.to_regclass('public.regulatory_bank_metrics_v1') is null as valid
+        and pg_catalog.to_regclass('public.regulatory_bank_metrics_v1') is not null as valid
     from pg_catalog.pg_class relation
     join pg_catalog.pg_namespace namespace on namespace.oid = relation.relnamespace
     where namespace.nspname = 'audit'
@@ -2848,7 +2856,7 @@ with pr14_extension_gate as (
         and pg_catalog.to_regclass('serving.current_publishable_facts') is not null
         and pg_catalog.to_regclass('audit.quality_issues') is not null
         and pg_catalog.to_regclass('audit.review_decisions') is not null
-        and pg_catalog.to_regclass('public.regulatory_bank_metrics_v1') is null as valid
+        and pg_catalog.to_regclass('public.regulatory_bank_metrics_v1') is not null as valid
 )
 select
     pr14_extension_gate.valid as pr14_extension_gate,
@@ -3890,7 +3898,7 @@ with pr15_columns_gate as (
         and pg_catalog.to_regclass('semantic.concept_mapping_versions') is not null
         and pg_catalog.to_regclass('semantic.canonical_observations_v1') is not null
         and pg_catalog.to_regclass('metrics.metric_definitions') is not null
-        and pg_catalog.to_regclass('public.regulatory_bank_metrics_v1') is null as valid
+        and pg_catalog.to_regclass('public.regulatory_bank_metrics_v1') is not null as valid
 )
 select
     pr15_columns_gate.valid as pr15_columns_gate,
@@ -4337,7 +4345,7 @@ with pr15a_columns_gate as (
         and pg_catalog.to_regclass('semantic.concept_mapping_versions') is not null
         and pg_catalog.to_regclass('semantic.canonical_observations_v1') is not null
         and pg_catalog.to_regclass('metrics.metric_definitions') is not null
-        and pg_catalog.to_regclass('public.regulatory_bank_metrics_v1') is null
+        and pg_catalog.to_regclass('public.regulatory_bank_metrics_v1') is not null
         and not exists (
             select 1
             from pg_catalog.pg_proc function
@@ -6782,12 +6790,15 @@ $$;
 
 with pr16_relation_gate as (
     select
-        count(*) = 3
+        count(*) = 6
         and bool_and(relation.relkind = 'v')
         and bool_and(relation.relname in (
             'reported_fact_revision_ancestry',
             'current_observed_facts',
-            'current_publishable_facts'
+            'current_publishable_facts',
+            'current_publishable_facts_v2',
+            'current_metric_observations',
+            'publishable_bank_metrics_v1'
         ))
         and not exists (
             select 1
@@ -6813,21 +6824,38 @@ with pr16_relation_gate as (
       and relation.relkind in ('r', 'p', 'v', 'm', 'S', 'f')
 ), pr16_function_gate as (
     select
-        count(*) = 2
+        count(*) = 5
         and bool_and(function.proname in (
             'observed_facts_as_of',
-            'publishable_facts_as_of'
+            'publishable_facts_as_of',
+            'lock_public_metrics_for_withdrawal',
+            'withdraw_metrics_after_review_decision',
+            'withdraw_metric_after_quality_issue'
         ))
         and bool_and(not function.prosecdef)
-        and bool_and(not function.proisstrict)
-        and bool_and(function.provolatile = 's')
-        and bool_and(function.pronargs = 1)
-        and bool_and(function.proargtypes[0] = 'timestamptz'::regtype)
-        and bool_and(function.prolang = (
-            select language.oid
-            from pg_catalog.pg_language language
-            where language.lanname = 'sql'
-        )) as valid
+        and count(*) filter (
+            where function.proname in (
+                'observed_facts_as_of',
+                'publishable_facts_as_of'
+            )
+        ) = 2
+        and bool_and(
+            function.proname not in (
+                'observed_facts_as_of',
+                'publishable_facts_as_of'
+            )
+            or (
+                not function.proisstrict
+                and function.provolatile = 's'
+                and function.pronargs = 1
+                and function.proargtypes[0] = 'timestamptz'::regtype
+                and function.prolang = (
+                    select language.oid
+                    from pg_catalog.pg_language language
+                    where language.lanname = 'sql'
+                )
+            )
+        ) as valid
     from pg_catalog.pg_proc function
     join pg_catalog.pg_namespace namespace
       on namespace.oid = function.pronamespace
@@ -7742,14 +7770,15 @@ with pr16_relation_gate as (
     select
         (
             select
-                count(*) = 6
+                count(*) = 7
                 and bool_and((semantic_relation.relname, semantic_relation.relkind::text) in (
                     ('canonical_concepts', 'r'),
                     ('canonical_concept_versions', 'r'),
                     ('canonical_concept_version_scopes', 'r'),
                     ('concept_mappings', 'r'),
                     ('concept_mapping_versions', 'r'),
-                    ('canonical_observations_v1', 'v')
+                    ('canonical_observations_v1', 'v'),
+                    ('canonical_observations_v2', 'v')
                 ))
             from pg_catalog.pg_class semantic_relation
             join pg_catalog.pg_namespace semantic_namespace
@@ -7792,7 +7821,7 @@ with pr16_relation_gate as (
         and pg_catalog.to_regclass('semantic.canonical_observations_v1') is not null
         and pg_catalog.to_regclass('metrics.metric_definitions') is not null
         and pg_catalog.to_regclass('metrics.metric_observations') is not null
-        and pg_catalog.to_regclass('public.regulatory_bank_metrics_v1') is null
+        and pg_catalog.to_regclass('public.regulatory_bank_metrics_v1') is not null
         and not exists (
             select 1
             from pg_catalog.pg_policies
@@ -8905,7 +8934,7 @@ reset role;
 
 with pr17_inventory_gate as (
     select
-        count(*) = 6
+        count(*) = 7
         and (
             select
                 count(*) = 5
@@ -8925,8 +8954,10 @@ with pr17_inventory_gate as (
         )
         and (
             select
-                count(*) = 1
-                and bool_and(view_relation.relname = 'canonical_observations_v1')
+                count(*) = 2
+                and bool_and(view_relation.relname in (
+                    'canonical_observations_v1', 'canonical_observations_v2'
+                ))
             from pg_catalog.pg_class view_relation
             join pg_catalog.pg_namespace view_namespace
               on view_namespace.oid = view_relation.relnamespace
@@ -9320,7 +9351,7 @@ with pr17_inventory_gate as (
         ) is not null
         and pg_catalog.to_regclass('audit.quality_issues') is not null
         and pg_catalog.to_regclass('semantic.canonical_observations_v1') is not null
-        and pg_catalog.to_regclass('public.regulatory_bank_metrics_v1') is null
+        and pg_catalog.to_regclass('public.regulatory_bank_metrics_v1') is not null
         and (
             select
                 count(*) = 7
@@ -11905,8 +11936,8 @@ begin
           on namespace.oid = relation.relnamespace
         where namespace.nspname = 'semantic'
           and relation.relkind in ('r', 'p', 'v', 'm', 'S', 'f')
-    ) <> 6 then
-        raise exception 'PR18 semantic relation count was not 6';
+    ) <> 7 then
+        raise exception 'PR18 semantic relation count was not 7';
     end if;
     if not exists (
         select 1
@@ -13384,6 +13415,360 @@ select
 do $$
 begin
     raise exception 'PR18 rollback cleanliness gate failed.';
+end
+$$;
+\endif
+
+with pr26_columns_gate as (
+    select
+        count(*) = 18
+        and (
+            select count(*) = 18
+            from information_schema.columns
+            where table_schema = 'public'
+              and table_name = 'regulatory_bank_metrics_v1'
+        )
+        and (
+            select column_default in ('clock_timestamp()', 'pg_catalog.clock_timestamp()')
+            from information_schema.columns
+            where table_schema = 'public'
+              and table_name = 'regulatory_bank_metrics_v1'
+              and column_name = 'published_at'
+        )
+        and (
+            select attribute.atttypmod = -1
+            from pg_catalog.pg_attribute attribute
+            where attribute.attrelid = 'public.regulatory_bank_metrics_v1'::regclass
+              and attribute.attname = 'metric_value'
+        )
+        and (
+            select count(*) = 10
+            from information_schema.columns
+            where table_schema = 'serving'
+              and table_name = 'current_metric_observations'
+        )
+        and (
+            select count(*) = 17
+            from information_schema.columns
+            where table_schema = 'serving'
+              and table_name = 'publishable_bank_metrics_v1'
+        ) as valid
+    from (values
+        (1, 'metric_code', 'text', 'NO'),
+        (2, 'institution_code', 'text', 'NO'),
+        (3, 'period_end', 'date', 'NO'),
+        (4, 'metric_observation_id', 'bigint', 'NO'),
+        (5, 'metric_definition_version', 'integer', 'NO'),
+        (6, 'metric_label', 'text', 'NO'),
+        (7, 'methodology_description', 'text', 'NO'),
+        (8, 'institution_label', 'text', 'NO'),
+        (9, 'reporting_scope_code', 'text', 'NO'),
+        (10, 'reporting_scope_label', 'text', 'NO'),
+        (11, 'metric_value', 'numeric', 'NO'),
+        (12, 'output_unit_code', 'text', 'NO'),
+        (13, 'display_format', 'text', 'NO'),
+        (14, 'display_decimal_places', 'integer', 'NO'),
+        (15, 'comparability', 'text', 'NO'),
+        (16, 'inputs', 'jsonb', 'NO'),
+        (17, 'calculated_at', 'timestamp with time zone', 'NO'),
+        (18, 'published_at', 'timestamp with time zone', 'NO')
+    ) as expected(ordinal_position, column_name, data_type, is_nullable)
+    join information_schema.columns actual
+      on actual.table_schema = 'public'
+     and actual.table_name = 'regulatory_bank_metrics_v1'
+     and actual.ordinal_position = expected.ordinal_position
+     and actual.column_name = expected.column_name
+     and actual.data_type = expected.data_type
+     and actual.is_nullable = expected.is_nullable
+), pr26_constraints_gate as (
+    select
+        count(*) = 5
+        and (
+            select count(*) = 5
+            from pg_catalog.pg_constraint
+            where conrelid = 'public.regulatory_bank_metrics_v1'::regclass
+        )
+        and (
+            select
+                count(*) = 1
+                and bool_and(index_relation.relname = 'regulatory_bank_metrics_v1_period_idx')
+            from pg_catalog.pg_index index_definition
+            join pg_catalog.pg_class index_relation
+              on index_relation.oid = index_definition.indexrelid
+            where index_definition.indrelid = 'public.regulatory_bank_metrics_v1'::regclass
+              and not exists (
+                  select 1
+                  from pg_catalog.pg_constraint backing_constraint
+                  where backing_constraint.conindid = index_definition.indexrelid
+              )
+        ) as valid
+    from (values
+        ('regulatory_bank_metrics_v1_pkey', 'p',
+            'PRIMARY KEY (metric_code, institution_code, period_end)'),
+        ('regulatory_bank_metrics_v1_observation_key', 'u',
+            'UNIQUE (metric_observation_id)'),
+        ('regulatory_bank_metrics_v1_observation_fkey', 'f',
+            'FOREIGN KEY (metric_observation_id) REFERENCES metrics.metric_observations(metric_observation_id)'),
+        ('regulatory_bank_metrics_v1_comparability_valid', 'c', null),
+        ('regulatory_bank_metrics_v1_inputs_array', 'c', null)
+    ) as expected(constraint_name, constraint_kind, constraint_definition)
+    join pg_catalog.pg_constraint actual
+      on actual.conrelid = 'public.regulatory_bank_metrics_v1'::regclass
+     and actual.conname = expected.constraint_name
+     and actual.contype = expected.constraint_kind::"char"
+     and (
+         expected.constraint_definition is null
+         or pg_catalog.pg_get_constraintdef(actual.oid) = expected.constraint_definition
+     )
+), pr26_rls_policy_gate as (
+    select
+        relation.relrowsecurity
+        and (
+            select
+                count(*) = 1
+                and bool_and(
+                    policy.policyname = 'regulatory_bank_metrics_v1_public_read'
+                    and policy.cmd = 'SELECT'
+                    and policy.roles @> array['anon', 'authenticated']::name[]
+                    and policy.roles <@ array['anon', 'authenticated']::name[]
+                    and policy.qual = 'true'
+                )
+            from pg_catalog.pg_policies policy
+            where policy.schemaname = 'public'
+              and policy.tablename = 'regulatory_bank_metrics_v1'
+        ) as valid
+    from pg_catalog.pg_class relation
+    where relation.oid = 'public.regulatory_bank_metrics_v1'::regclass
+), pr26_access_gate as (
+    select
+        (
+            select bool_and(
+                pg_catalog.has_table_privilege(
+                    role_name, 'public.regulatory_bank_metrics_v1', 'SELECT'
+                )
+                and not pg_catalog.has_table_privilege(
+                    role_name,
+                    'public.regulatory_bank_metrics_v1',
+                    'INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER'
+                )
+                and not pg_catalog.has_table_privilege(
+                    role_name,
+                    'serving.current_metric_observations',
+                    'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER'
+                )
+                and not pg_catalog.has_table_privilege(
+                    role_name,
+                    'serving.publishable_bank_metrics_v1',
+                    'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER'
+                )
+                and not pg_catalog.has_table_privilege(
+                    role_name,
+                    'serving.current_publishable_facts_v2',
+                    'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER'
+                )
+                and not pg_catalog.has_table_privilege(
+                    role_name,
+                    'semantic.canonical_observations_v2',
+                    'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER'
+                )
+                and not pg_catalog.has_function_privilege(
+                    role_name, 'serving.lock_public_metrics_for_withdrawal()', 'EXECUTE'
+                )
+                and not pg_catalog.has_function_privilege(
+                    role_name, 'serving.withdraw_metrics_after_review_decision()', 'EXECUTE'
+                )
+                and not pg_catalog.has_function_privilege(
+                    role_name, 'serving.withdraw_metric_after_quality_issue()', 'EXECUTE'
+                )
+            )
+            from unnest(array['anon', 'authenticated']) as role_name
+        )
+        and pg_catalog.has_table_privilege(
+            'service_role', 'public.regulatory_bank_metrics_v1', 'SELECT'
+        )
+        and pg_catalog.has_table_privilege(
+            'service_role', 'public.regulatory_bank_metrics_v1', 'INSERT'
+        )
+        and pg_catalog.has_table_privilege(
+            'service_role', 'public.regulatory_bank_metrics_v1', 'DELETE'
+        )
+        and not pg_catalog.has_table_privilege(
+            'service_role',
+            'public.regulatory_bank_metrics_v1',
+            'UPDATE, TRUNCATE, REFERENCES, TRIGGER'
+        )
+        and pg_catalog.has_table_privilege(
+            'service_role', 'serving.current_metric_observations', 'SELECT'
+        )
+        and pg_catalog.has_table_privilege(
+            'service_role', 'serving.publishable_bank_metrics_v1', 'SELECT'
+        )
+        and pg_catalog.has_table_privilege(
+            'service_role', 'serving.current_publishable_facts_v2', 'SELECT'
+        )
+        and pg_catalog.has_table_privilege(
+            'service_role', 'semantic.canonical_observations_v2', 'SELECT'
+        )
+        and not pg_catalog.has_table_privilege(
+            'service_role',
+            'serving.current_metric_observations',
+            'INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER'
+        )
+        and not pg_catalog.has_table_privilege(
+            'service_role',
+            'serving.publishable_bank_metrics_v1',
+            'INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER'
+        )
+        and pg_catalog.has_function_privilege(
+            'service_role', 'serving.lock_public_metrics_for_withdrawal()', 'EXECUTE'
+        )
+        and not pg_catalog.has_function_privilege(
+            'service_role', 'serving.withdraw_metrics_after_review_decision()', 'EXECUTE'
+        )
+        and not pg_catalog.has_function_privilege(
+            'service_role', 'serving.withdraw_metric_after_quality_issue()', 'EXECUTE'
+        )
+        and not exists (
+            select 1
+            from pg_catalog.pg_class relation
+            cross join lateral pg_catalog.aclexplode(
+                coalesce(relation.relacl, acldefault('r', relation.relowner))
+            ) as relation_acl
+            where relation.oid in (
+                'public.regulatory_bank_metrics_v1'::regclass,
+                'serving.current_metric_observations'::regclass,
+                'serving.publishable_bank_metrics_v1'::regclass
+            )
+              and relation_acl.grantee = 0
+        )
+        and not exists (
+            select 1
+            from pg_catalog.pg_proc function
+            join pg_catalog.pg_namespace namespace
+              on namespace.oid = function.pronamespace
+            cross join lateral pg_catalog.aclexplode(
+                coalesce(function.proacl, acldefault('f', function.proowner))
+            ) as function_acl
+            where namespace.nspname = 'serving'
+              and function.proname in (
+                  'lock_public_metrics_for_withdrawal',
+                  'withdraw_metrics_after_review_decision',
+                  'withdraw_metric_after_quality_issue'
+              )
+              and function_acl.grantee = 0
+        ) as valid
+), pr26_views_gate as (
+    select
+        count(*) = 4
+        and bool_and(relation.relkind = 'v')
+        and bool_and(exists (
+            select 1
+            from unnest(coalesce(relation.reloptions, array[]::text[])) as view_option
+            where lower(view_option) in (
+                'security_invoker=true',
+                'security_invoker=on',
+                'security_invoker=1'
+            )
+        )) as valid
+    from pg_catalog.pg_class relation
+    join pg_catalog.pg_namespace namespace
+      on namespace.oid = relation.relnamespace
+    where (namespace.nspname, relation.relname) in (
+        ('serving', 'current_publishable_facts_v2'),
+        ('semantic', 'canonical_observations_v2'),
+        ('serving', 'current_metric_observations'),
+        ('serving', 'publishable_bank_metrics_v1')
+    )
+), pr26_functions_gate as (
+    select
+        count(*) = 3
+        and bool_and(not function.prosecdef)
+        and bool_and(function.pronargs = 0)
+        and bool_and(function.prolang = (
+            select language.oid
+            from pg_catalog.pg_language language
+            where language.lanname = 'plpgsql'
+        )) as valid
+    from pg_catalog.pg_proc function
+    join pg_catalog.pg_namespace namespace
+      on namespace.oid = function.pronamespace
+    where namespace.nspname = 'serving'
+      and function.proname in (
+          'lock_public_metrics_for_withdrawal',
+          'withdraw_metrics_after_review_decision',
+          'withdraw_metric_after_quality_issue'
+      )
+), pr26_triggers_gate as (
+    select
+        exists (
+            select 1
+            from pg_catalog.pg_trigger trigger
+            where trigger.tgrelid = 'audit.review_decisions'::regclass
+              and trigger.tgname = 'review_decisions_withdraw_public_metrics'
+              and not trigger.tgisinternal
+              and trigger.tgfoid = 'serving.withdraw_metrics_after_review_decision()'::regprocedure
+        )
+        and exists (
+            select 1
+            from pg_catalog.pg_trigger trigger
+            where trigger.tgrelid = 'audit.quality_issues'::regclass
+              and trigger.tgname = 'quality_issues_withdraw_public_metric'
+              and not trigger.tgisinternal
+              and trigger.tgfoid = 'serving.withdraw_metric_after_quality_issue()'::regprocedure
+        ) as valid
+), pr26_state_gate as (
+    select
+        not exists (select 1 from public.regulatory_bank_metrics_v1)
+        and not exists (select 1 from serving.current_metric_observations)
+        and not exists (select 1 from serving.publishable_bank_metrics_v1)
+        and pg_catalog.to_regclass('public.bank_metrics') is not null as valid
+)
+select
+    pr26_columns_gate.valid as pr26_columns_gate,
+    pr26_constraints_gate.valid as pr26_constraints_gate,
+    pr26_rls_policy_gate.valid as pr26_rls_policy_gate,
+    pr26_access_gate.valid as pr26_access_gate,
+    pr26_views_gate.valid as pr26_views_gate,
+    pr26_functions_gate.valid as pr26_functions_gate,
+    pr26_triggers_gate.valid as pr26_triggers_gate,
+    pr26_state_gate.valid as pr26_state_gate,
+    (
+        pr26_columns_gate.valid
+        and pr26_constraints_gate.valid
+        and pr26_rls_policy_gate.valid
+        and pr26_access_gate.valid
+        and pr26_views_gate.valid
+        and pr26_functions_gate.valid
+        and pr26_triggers_gate.valid
+        and pr26_state_gate.valid
+    ) as pr26_schema_passed
+from pr26_columns_gate
+cross join pr26_constraints_gate
+cross join pr26_rls_policy_gate
+cross join pr26_access_gate
+cross join pr26_views_gate
+cross join pr26_functions_gate
+cross join pr26_triggers_gate
+cross join pr26_state_gate
+\gset
+
+\echo PR26 gate columns: :pr26_columns_gate
+\echo PR26 gate constraints: :pr26_constraints_gate
+\echo PR26 gate rls_policy: :pr26_rls_policy_gate
+\echo PR26 gate access: :pr26_access_gate
+\echo PR26 gate views: :pr26_views_gate
+\echo PR26 gate functions: :pr26_functions_gate
+\echo PR26 gate triggers: :pr26_triggers_gate
+\echo PR26 gate state: :pr26_state_gate
+\echo PR26 aggregate schema: :pr26_schema_passed
+
+\if :pr26_schema_passed
+\echo 'PR26 serving query layer and public metrics contract passed.'
+\else
+\echo 'PR26 serving query layer and public metrics contract failed.'
+do $$
+begin
+    raise exception 'PR26 serving query layer schema gate failed.';
 end
 $$;
 \endif

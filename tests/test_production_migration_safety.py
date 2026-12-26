@@ -39,6 +39,7 @@ PR18_MIGRATION_NAME = "20261002140000_canonical_observation_view.sql"
 PR18_MIGRATION_SHA256 = "fbcaecdcf941461d6d5834199dddfb7831403dcc0ea664ae640a3c7ecd004fed"
 PR22_MIGRATION_NAME = "20261225210000_versioned_metric_engine_schema.sql"
 PR24_MIGRATION_NAME = "20261225233000_quality_review_workflow.sql"
+PR26_MIGRATION_NAME = "20261226003000_serving_query_layer.sql"
 HistoryRow = MIGRATION_SAFETY.HistoryRow
 Migration = MIGRATION_SAFETY.Migration
 MigrationValidationError = MIGRATION_SAFETY.MigrationValidationError
@@ -113,10 +114,14 @@ def test_repository_migrations_are_valid_and_legacy_is_immutable() -> None:
         PR18_MIGRATION_NAME,
         PR22_MIGRATION_NAME,
         PR24_MIGRATION_NAME,
+        PR26_MIGRATION_NAME,
     ]
     pr22_text = migrations[10].path.read_text(encoding="utf-8")
     assert "create table metrics.metric_observations" in pr22_text
     assert forbidden_operations(pr22_text) == []
+    pr26_text = migrations[12].path.read_text(encoding="utf-8")
+    assert "create table public.regulatory_bank_metrics_v1" in pr26_text
+    assert forbidden_operations(pr26_text) == []
     assert hashlib.sha256(pr18_content).hexdigest() == PR18_MIGRATION_SHA256
     assert legacy_sha256(content) == LEGACY_MIGRATION_SHA256
     assert legacy_sha256(content.replace(b"\n", b"\r\n")) == LEGACY_MIGRATION_SHA256
@@ -204,7 +209,7 @@ def test_migration_smoke_fails_closed_and_allows_only_approved_audit_relations()
     for expected_relation in expected_audit_relations:
         assert expected_relation in nested_audit_inventory
     assert "count(*) = 5" in evidence_boundary
-    assert "to_regclass('public.regulatory_bank_metrics_v1') is null" in evidence_boundary
+    assert "to_regclass('public.regulatory_bank_metrics_v1') is not null" in evidence_boundary
 
     pr14_boundary = normalized.split("), pr14_boundary_gate as (", 1)[1].split(
         ") select", 1
@@ -1541,6 +1546,86 @@ def test_pr18_smoke_covers_canonical_observation_behavior() -> None:
     assert "concept_mapping_versions_version_scope_fkey" in probe
     assert "when others" not in probe
     assert "unique_violation" not in probe
+
+
+def test_pr26_migration_is_additive_serving_and_public_contract() -> None:
+    migration_text = (
+        REPOSITORY_ROOT / "supabase" / "migrations" / PR26_MIGRATION_NAME
+    ).read_text(encoding="utf-8")
+    normalized = " ".join(migration_text.lower().split())
+    smoke_text = (
+        REPOSITORY_ROOT / "supabase" / "tests" / "migration_smoke.sql"
+    ).read_text(encoding="utf-8")
+    smoke_normalized = " ".join(smoke_text.lower().split())
+
+    assert forbidden_operations(migration_text) == []
+    assert "set local search_path" in normalized
+    assert "set search_path =" not in normalized.replace("set local search_path", "")
+    assert normalized.count("create view ") == 4
+    assert "create view serving.current_publishable_facts_v2" in normalized
+    assert "create view semantic.canonical_observations_v2" in normalized
+    assert "create view serving.current_metric_observations" in normalized
+    assert "create view serving.publishable_bank_metrics_v1" in normalized
+    assert normalized.count("with (security_invoker = true)") == 4
+    assert normalized.count("create table ") == 1
+    assert "create table public.regulatory_bank_metrics_v1 (" in normalized
+    assert "alter table public.regulatory_bank_metrics_v1 enable row level security;" in normalized
+    assert normalized.count("create policy ") == 1
+    assert (
+        "create policy regulatory_bank_metrics_v1_public_read "
+        "on public.regulatory_bank_metrics_v1 for select to anon, authenticated using (true);"
+    ) in normalized
+    assert normalized.count("create index ") == 1
+    assert "create index regulatory_bank_metrics_v1_period_idx" in normalized
+    assert normalized.count("create function ") == 3
+    assert "create function serving.lock_public_metrics_for_withdrawal()" in normalized
+    assert "create function serving.withdraw_metrics_after_review_decision()" in normalized
+    assert "create function serving.withdraw_metric_after_quality_issue()" in normalized
+    assert normalized.count("create trigger ") == 2
+    assert "create trigger review_decisions_withdraw_public_metrics" in normalized
+    assert "create trigger quality_issues_withdraw_public_metric" in normalized
+    assert "security definer" not in normalized
+    assert "insert into" not in normalized
+    assert "create role " not in normalized
+    assert "alter role " not in normalized
+    assert "cascade" not in normalized
+    assert "on delete" not in normalized
+    assert "on update" not in normalized
+    assert "float" not in normalized
+    assert "double precision" not in normalized
+    for protected_object in ("core.", "ops.", "analytics.", "public.bank_metrics"):
+        assert protected_object not in normalized
+    assert (
+        "grant select on public.regulatory_bank_metrics_v1 to anon, authenticated;"
+    ) in normalized
+    assert (
+        "grant select, insert, delete on public.regulatory_bank_metrics_v1 to service_role;"
+    ) in normalized
+    assert "grant update" not in normalized
+    assert "grant truncate" not in normalized
+    assert (
+        "grant select on serving.current_publishable_facts_v2, "
+        "semantic.canonical_observations_v2, serving.current_metric_observations, "
+        "serving.publishable_bank_metrics_v1 to service_role;"
+    ) in normalized
+    assert (
+        "grant execute on function serving.lock_public_metrics_for_withdrawal() to service_role;"
+    ) in normalized
+
+    for smoke_token in (
+        "pr26_schema_passed",
+        "pr26_columns_gate",
+        "pr26_constraints_gate",
+        "pr26_rls_policy_gate",
+        "pr26_access_gate",
+        "pr26_views_gate",
+        "pr26_functions_gate",
+        "pr26_triggers_gate",
+        "pr26_state_gate",
+        "('current_metric_observations', 'v')",
+        "('publishable_bank_metrics_v1', 'v')",
+    ):
+        assert smoke_token in smoke_normalized
 
 
 @pytest.mark.parametrize(
