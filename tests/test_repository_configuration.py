@@ -553,3 +553,41 @@ def test_pr18_repository_configuration_records_canonical_observation_view() -> N
         "canonical_observations_v1",
     ):
         assert required_token in smoke_sql
+
+
+def test_history_load_is_manual_main_only_and_checks_quality_before_metrics() -> None:
+    folder = REPOSITORY_ROOT / ".github" / "workflows"
+    text = (folder / "load-cnbv-history.yml").read_text(encoding="utf-8")
+    workflow = yaml.safe_load(text)
+    database_workflow = yaml.safe_load((folder / "deploy-database.yml").read_text(encoding="utf-8"))
+    trigger = workflow.get("on", workflow.get(True))
+
+    assert set(trigger) == {"workflow_dispatch"}
+    assert set(trigger["workflow_dispatch"]["inputs"]) == {"from_month", "to_month"}
+    assert workflow["permissions"] == {"contents": "read"}
+    assert workflow["concurrency"] == database_workflow["concurrency"]
+    guard_command = workflow["jobs"]["main-guard"]["steps"][0]["run"]
+    assert '"$GITHUB_REF" != "refs/heads/main"' in guard_command
+    assert "exit 1" in guard_command
+
+    load = workflow["jobs"]["load"]
+    assert load["needs"] == "main-guard"
+    assert load["environment"] == "production"
+    steps = load["steps"]
+    assert steps[0]["uses"] == CHECKOUT_ACTION
+    assert steps[0]["with"] == {"persist-credentials": False}
+    commands = [step["run"] for step in steps if "run" in step]
+    assert [re.findall(r"mbm ([a-z-]+)", command) for command in commands] == [
+        [],
+        ["publish-definitions"],
+        ["backfill"],
+        ["backfill-report"],
+        ["calculate-metrics"],
+        ["publish-metrics"],
+    ]
+    # `shell: bash` turns on pipefail, so a report that is not ready stops the job.
+    report = next(step for step in steps if "backfill-report" in step.get("run", ""))
+    assert report["shell"] == "bash"
+    assert all("${{" not in command for command in commands)
+    assert "continue-on-error" not in text
+    assert "|| true" not in text

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from hashlib import sha256
 from itertools import product
@@ -28,6 +28,7 @@ from mx_bank_monitor.ingestion.discovery import (
 )
 
 type MissingCombination = tuple[str, str, str]
+type CanonicalSourceRow = tuple[str, str, str, str, str, str | None]
 
 MIN_BACKFILL_PERIOD: Final = "202201"
 _MIN_PERIOD_KEY: Final = (2022, 1)
@@ -76,17 +77,14 @@ def validate_periods(periods: Sequence[str]) -> tuple[SourcePeriod, ...]:
     return tuple(parsed)
 
 
-def _rows_sha256(rows: Sequence[HistoricalSeriesRow]) -> str:
+def canonical_rows_sha256(rows: Iterable[CanonicalSourceRow]) -> str:
+    """Hash canonical CNBV source rows ordered by five-field source identity."""
     payload = [
-        [
-            row.sector,
-            row.idconcepto,
-            row.entidad,
-            row.periodo.raw,
-            row.saldo,
-            None if row.valor is None else row.valor.raw,
-        ]
-        for row in sorted(rows, key=lambda item: item.source_identity)
+        [sector, idconcepto, entidad, periodo, saldo, raw_value]
+        for sector, idconcepto, entidad, periodo, saldo, raw_value in sorted(
+            rows,
+            key=lambda item: (item[:5], item[5] is not None, "" if item[5] is None else item[5]),
+        )
     ]
     encoded = json.dumps(
         payload,
@@ -96,6 +94,20 @@ def _rows_sha256(rows: Sequence[HistoricalSeriesRow]) -> str:
         allow_nan=False,
     ).encode("utf-8")
     return sha256(encoded).hexdigest()
+
+
+def _rows_sha256(rows: Sequence[HistoricalSeriesRow]) -> str:
+    return canonical_rows_sha256(
+        (
+            row.sector,
+            row.idconcepto,
+            row.entidad,
+            row.periodo.raw,
+            row.saldo,
+            None if row.valor is None else row.valor.raw,
+        )
+        for row in rows
+    )
 
 
 def _missing_combinations(

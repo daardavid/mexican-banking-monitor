@@ -53,6 +53,28 @@ Each month is a slice under ADR 0012, so the policy `cnbv_slice_clean_root` vers
 that month as its newest target month. Its new facts are accepted only if the source already holds a
 later month. Revised values stay pending for a person.
 
+### Quality report
+
+A window may be extended only when `mbm backfill-report` says so. The report reads and never writes.
+A month is ready when all of these hold:
+
+- a completed run exists, and the latest run did not fail;
+- every bank, concept, and `saldo` has a current fact, and every one is publishable;
+- the source rows rebuilt from the stored facts give the hash that the run recorded;
+- no `BLOCKER` or `REVIEW` issue is open.
+
+The hash covers the exact text. If CNBV prints the same amounts in another way, the facts do not change
+and the report shows `hash_mismatch` until a person looks at it.
+
+Two warnings only inform: a balance that moves 25% or more in one month, and a January net income that is
+not smaller than the one of December. The 25% is a reading aid, not a methodology.
+
+### Production load
+
+The manual workflow `Load CNBV history` runs on `main` only. It publishes the reviewed definitions,
+loads one window, and stops if the report is not ready. Only then does it calculate and publish metrics.
+Publishing always covers every stored month, not only the window.
+
 ### Limits
 
 The first allowed month is January 2022. A stored fact is not a comparable one: canonical mappings
