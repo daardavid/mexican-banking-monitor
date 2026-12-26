@@ -309,6 +309,8 @@ not a changelog and does not make the roadmap executable.
   the other banks need one new run of `Load CNBV history` over the whole window (January 2022 to the last closed
   month), which the owner has not authorized yet. Until that run, `mbm backfill-report` shows the loaded months as
   incomplete. Before it, the owner must decide how to treat ratios with a divisor close to zero (same evidence).
+- `feat/sofipo-readers` reads the SOFIPO history and the monthly NICAP from CNBV files and checks every company and
+  month (`docs/qa/cnbv-sofipo.md`). Nothing is stored or published.
 - Production has real facts, calculated metrics, and the public v1 dataset. See "Production data".
 
 ## Architecture status
