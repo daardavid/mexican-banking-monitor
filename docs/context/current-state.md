@@ -47,9 +47,17 @@ not a changelog and does not make the roadmap executable.
 - It calculated 1,044 metric observations without a gap (228 each for `loans_to_deposits`,
   `loans_market_share`, and `deposits_market_share`; 180 each for the two yearly growth metrics) and published
   the same 1,044 rows in `public.regulatory_bank_metrics_v1`.
+- The owner approved one load of every bank. Run `52049123996` of `Load CNBV history` finished on 27 December 2026
+  (UTC): 39,548 new facts and 17,369 new public rows. `public.regulatory_bank_metrics_v1` now has 18,413 rows of 56
+  banks. The earlier 1,044 rows did not change, and all 5,898 IMOR, ROA, and ROE values equal the CNBV's own.
+- The owner approved the official indicators. Deployment run `52066906352` applied only
+  `20261227010000_official_indicators.sql`. One load from the owner's computer added 9,021 bank capital rows and 19,912
+  SOFIPO rows, and published the same 28,933 rows in `public.official_indicators_v1`: capital from January 2022 to
+  October 2026, other SOFIPO data to December 2025. The rows equal a separate local load. 24 months of bank capital come
+  from a single CNBV file and are marked `single_file`. CETES, inflation, and UDI wait for the owner's Banxico token.
 - The `rows_sha256` of the 57 months equals the one of a separate local load of the CNBV file.
 - Sentences below that call a production table, view, or the Storage bucket empty, or that report zero
-  production rows, describe the day of that deployment, before this load.
+  production rows, describe the day of that deployment, before these loads.
 - The dashboard is not hosted. It runs locally with the public URL and the publishable key.
 
 ## Implemented now
@@ -160,8 +168,8 @@ not a changelog and does not make the roadmap executable.
   Semantic effectiveness rules remain those frozen in ADR 0008. The
   definitions publisher that this gate required is implemented by PR21.
 - The deployed PR18 canonical observation view is MERGED / COMPLETE; production deployment
-  is COMPLETE / VERIFIED. Repository migrations: 15. Production migrations: 14.
-  Pending production migrations: one. Pending migration `20261227010000_official_indicators.sql`. ADR 0009 is Accepted.
+  is COMPLETE / VERIFIED. Repository migrations: 15. Production migrations: 15.
+  Pending production migrations: none. ADR 0009 is Accepted.
   Production contains one private ordinary
   `security_invoker` view, `semantic.canonical_observations_v1`, with exactly 21 columns.
   The sole fact input is `serving.current_publishable_facts`. `institution_id` comes from
@@ -305,34 +313,34 @@ not a changelog and does not make the roadmap executable.
   publication of definitions, ingestion, and the subject perimeter of the metrics remain tied to one system.
 - `feat/all-banks-window` extends the reviewed definitions and `mbm backfill` from four banks to the 56 banks
   with figures since January 2022, each with its own first and last month (ADR 0016 amendment, evidence in
-  `docs/qa/cnbv-all-banks.md`). It has no migration. Production still holds the four banks and the system total:
-  the other banks need one new run of `Load CNBV history` over the whole window (January 2022 to the last closed
-  month), which the owner has not authorized yet. Until that run, `mbm backfill-report` shows the loaded months as
-  incomplete. The plan of that run, not executed, is in `docs/operations/all-banks-production-load.md`.
+  `docs/qa/cnbv-all-banks.md`). It has no migration. Run `52049123996` of `Load CNBV history` loaded all of
+  them in production (`docs/operations/all-banks-production-load.md`).
 - `feat/bank-delinquency` adds stage 1 and 2 loans, stage 3 loans, and the metric `delinquency_ratio`, which equals
   CNBV's own IMOR (evidence in `docs/qa/cnbv-delinquency.md`). `mbm backfill` loads five concepts per bank instead of
-  three. It has no migration and is not loaded in production; the same new run of `Load CNBV history` covers it.
+  three. It has no migration and is loaded in production since run `52049123996`.
 - `feat/minimum-amount` hides a ratio in the dashboard when the amount it divides by is below 250 million pesos
   (ADR 0023, `minimum_amounts` in `config/analytics.yml`). Stored and published values do not change. It also covers
   `return_on_assets` and `return_on_equity`, whose base is the average of twelve month-end balances
   (`base_divisor: 12`, definition version 2).
 - `feat/bank-profitability` adds total assets, equity, and the metrics `return_on_assets` and `return_on_equity`, which
   equal CNBV's own ROA and ROE from January 2024 on (evidence in `docs/qa/cnbv-profitability.md`). `mbm backfill` loads
-  seven concepts per bank. It has no migration and is not loaded in production; the same new run covers it.
+  seven concepts per bank. It has no migration and is loaded in production since run `52049123996`.
 - `feat/banxico-reader` reads CETES 28 days, INPC, and UDI from Banxico to a CSV file
   (`docs/operations/banxico-reader.md`). It was tested with synthetic responses only; nothing is stored or published.
+- `feat/banxico-card-comparison` (branch `feat/banxico-card-comparison`) reads Banxico credit card comparison PDFs
+  (`docs/qa/banxico-cards.md`); nothing is stored or published.
 - `feat/monthly-update` prepares a manual workflow that finds the last 13 closed CNBV months and loads them
   (`docs/operations/monthly-update.md`). It has no schedule: the owner has not activated a monthly update.
 - `feat/bank-capital-reader` reads the monthly ICAP table of the banks from CNBV PDFs and bulletins and checks one
-  against the other (`docs/qa/cnbv-bank-capital.md`). Nothing is stored or published.
+  against the other (`docs/qa/cnbv-bank-capital.md`). The reader only writes a CSV.
 - `feat/sofipo-readers` reads the SOFIPO history and the monthly NICAP from CNBV files and checks every company and
-  month (`docs/qa/cnbv-sofipo.md`). Nothing is stored or published.
+  month (`docs/qa/cnbv-sofipo.md`). The reader only writes CSV files.
 - `feat/official-indicators` adds `reported.official_indicator_values` and
   `public.official_indicators_v1` (ADR 0024, `docs/operations/official-indicators.md`).
   `mbm load-official-indicators` stores the verified bank capital, SOFIPO, and Banxico indicators
   with revisions, and `mbm publish-official-indicators` copies the latest revisions to the public
-  table for anonymous read-only access. This change adds migration
-  `20261227010000_official_indicators.sql`; nothing is loaded in production yet.
+  table for anonymous read-only access. Its migration `20261227010000_official_indicators.sql` is deployed and
+  the bank capital and SOFIPO indicators are loaded; no Banxico indicator is (see "Production data").
 - `feat/official-indicators-dashboard` adds the bank capital, SOFIPO, and CETES/inflation/UDI
   views to the local dashboard only; nothing is published.
 - `perf/dashboard-loading` keeps every displayed value, text, and order of the “Indicadores de
@@ -434,10 +442,10 @@ parsing contract. This summary does not replace it.
   identity/taxonomy schema, the deployed PR15 reported-fact schema, the deployed PR15a
   review-decision schema, and the deployed PR16 fact current/as-of query surfaces,
   and the deployed PR17 semantic mapping schema, and the deployed PR18 canonical observation
-  view, the deployed PR22 metric engine schema, the deployed PR24 quality schema, the deployed PR26 serving layer, the deployed PR32 metric input addressing, and the pending official indicators migration. Production has exactly fourteen migrations.
+  view, the deployed PR22 metric engine schema, the deployed PR24 quality schema, the deployed PR26 serving layer, the deployed PR32 metric input addressing, and the deployed official indicators migration. Production has exactly fifteen migrations.
   Production contains `semantic.canonical_observations_v1`. Production contains the five empty
   PR17 semantic tables. There is no dual-write.
-- `public.regulatory_bank_metrics_v1` exists in production since PR26 and holds the 1,044 rows of the first load.
+- `public.regulatory_bank_metrics_v1` exists in production since PR26 and holds the 18,413 rows of all banks.
 
 ## Operational state
 
@@ -461,8 +469,9 @@ parsing contract. This summary does not replace it.
   - `20261225233000 / quality_review_workflow`
   - `20261226003000 / serving_query_layer`
   - `20261226120000 / metric_input_addressing`
-- This repository snapshot contains exactly fifteen migrations and production has exactly fourteen
-  migrations. Pending production migrations: one. Pending migration `20261227010000_official_indicators.sql`.
+  - `20261227010000 / official_indicators`
+- This repository snapshot contains exactly fifteen migrations and production has exactly fifteen
+  migrations. Pending production migrations: none.
   Production contains `semantic.canonical_observations_v1`. Production data remained
   unchanged from PR18 to PR19: zero real CNBV artifacts, zero evidence rows, zero reported facts,
   zero review decisions, and zero canonical observations. PR19 required no database
@@ -583,8 +592,8 @@ parsing contract. This summary does not replace it.
   remain present.
 - GitHub PR #32 merged PR19 at `e5d828abc3ad7204f6c5198aa4b6f258795ed4ca`. Post-merge main
   CI run `37190054915` passed. PR19 required no database migration and no production
-  deployment. Repository migrations: 15. Production migrations: 14.
-  Pending production migrations: one. Pending migration `20261227010000_official_indicators.sql`. PR19 left production data unchanged.
+  deployment. Repository migrations: 15. Production migrations: 15.
+  Pending production migrations: none. PR19 left production data unchanged.
 - GitHub PR #36 merged PR22 at `4fe5b181f5fff4fd710ed546d9fc43e6611d0456`. The production project was
   paused by the free plan, so deployment runs `51857601467` and `51860828803` failed before any
   change. Run `51861397947` applied only `20261225210000_versioned_metric_engine_schema.sql`; its

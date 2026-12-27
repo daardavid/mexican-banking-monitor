@@ -25,6 +25,13 @@ from mx_bank_monitor.ingestion.artifacts import (
     LocalArtifactStore,
     SupabaseArtifactStore,
 )
+from mx_bank_monitor.ingestion.banxico_cards import (
+    CardsError,
+    build_cards_file,
+    extract_cards_pdf,
+    validate_cards_folder,
+    write_cards_csv,
+)
 from mx_bank_monitor.ingestion.banxico_sie import (
     ANNUAL_INFLATION_CODE,
     SIE_TIMEOUT_SECONDS,
@@ -416,6 +423,68 @@ def read_cnbv_capital(
     conflict = any(month.status == "conflict" for month in months)
     if fatal or conflict:
         raise typer.Exit(code=1)
+
+
+@app.command("read-banxico-cards")
+def read_banxico_cards(
+    files: Annotated[
+        Path,
+        typer.Option("--files", help="Folder with Banxico credit card comparison PDFs."),
+    ],
+    output: Annotated[
+        Path,
+        typer.Option("--output", help="UTF-8 CSV output file."),
+    ],
+    force: Annotated[
+        bool,
+        typer.Option("--force", help="Overwrite an existing CSV output file."),
+    ] = False,
+) -> None:
+    """Read Banxico credit card comparison PDFs and write rows to CSV."""
+    if not files.is_dir():
+        typer.echo(f"cards folder not found: {files}", err=True)
+        raise typer.Exit(code=1)
+    if output.exists() and not force:
+        typer.echo(f"output file exists (use --force to overwrite): {output}", err=True)
+        raise typer.Exit(code=1)
+    paths = sorted(
+        {path for path in files.iterdir() if path.is_file() and path.suffix.lower() == ".pdf"},
+        key=lambda path: path.name,
+    )
+    if not paths:
+        typer.echo(f"error: folder has no PDF files: {files}", err=True)
+        raise typer.Exit(code=1)
+    parsed = []
+    errors: list[tuple[str, str, str]] = []
+    for path in paths:
+        try:
+            content = path.read_bytes()
+            parsed.append(build_cards_file(extract_cards_pdf(content, path.name)))
+        except CardsError as error:
+            errors.append((path.name, error.code, error.message))
+        except OSError as error:
+            errors.append((path.name, "file_read_error", str(error)))
+        except Exception as error:
+            errors.append((path.name, "unexpected", str(error)))
+    if errors:
+        for filename, code, message in errors:
+            typer.echo(f"error {filename}: {code} - {message}", err=True)
+        raise typer.Exit(code=1)
+    try:
+        ordered = validate_cards_folder(parsed)
+    except CardsError as error:
+        typer.echo(f"error: {error.code} - {error.message}", err=True)
+        raise typer.Exit(code=1) from None
+    try:
+        write_cards_csv(output, ordered)
+    except OSError as error:
+        typer.echo(f"could not write output CSV: {error}", err=True)
+        raise typer.Exit(code=1) from None
+    for item in ordered:
+        typer.echo(
+            f"group {item.card_group} month {item.data_month} "
+            f"cards {len(item.rows)} sha256 {item.sha256}"
+        )
 
 
 @app.command("backfill")

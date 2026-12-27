@@ -1,7 +1,7 @@
 # SOFIPO history and capital level (NICAP): how the values are checked
 
 `mbm read-cnbv-sofipo --files DIR --output-dir DIR` reads two official CNBV sources that were already downloaded and
-writes two CSV files. `mbm load-official-indicators` can store the same values (ADR 0024); nothing is loaded in production.
+writes two CSV files. `mbm load-official-indicators` can store the same values (ADR 0024), and they are loaded in production.
 
 | Source | Content | Months |
 | --- | --- | --- |
