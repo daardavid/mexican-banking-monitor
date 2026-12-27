@@ -412,10 +412,14 @@ def test_stored_keys_missing_from_the_input_are_counted_and_kept(
         assert load_official_indicators(connection, [_record(), other], GIT_SHA).absent == 0
         report = load_official_indicators(connection, [_record()], GIT_SHA)
         assert (report.unchanged, report.absent) == (1, 1)
+        months = [replace(_record(), period_end=date(2024, month, 28)) for month in (2, 3, 4)]
+        load_official_indicators(connection, months, GIT_SHA)
+        report = load_official_indicators(connection, [months[0], months[2]], GIT_SHA)
+        assert (report.unchanged, report.absent) == (2, 1)
         publish_official_indicators(connection)
         assert connection.execute(
             "select count(*) from public.official_indicators_v1"
-        ).fetchone() == (2,)
+        ).fetchone() == (5,)
 
 
 def test_a_row_without_a_code_names_its_file(migrated_database_url: str) -> None:

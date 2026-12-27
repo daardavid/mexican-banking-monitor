@@ -51,7 +51,8 @@ The load stops, writes nothing, and names the keys. Open the official file and c
 really withdrew the value, repeat the load with `--accept-missing`: it adds a revision without a value,
 and the old value stays in the private history. If the reader is wrong, fix the reader first.
 
-A row that the source no longer lists is only counted (`absent=N`): its last value stays public.
+A row that the source no longer lists, or a date that Banxico leaves without a value, is only counted
+(`absent=N`), between the first and last period of the files. Its last value stays public.
 
 ## Checked with the real files
 

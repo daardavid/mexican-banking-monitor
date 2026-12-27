@@ -277,8 +277,8 @@ def load_official_indicators(
     """Append new revisions for changed official indicators. Never deletes.
 
     A record without a value stops the load when a value is stored, unless accept_missing says
-    that a person reviewed it. ``absent`` counts stored values of the same indicators and
-    periods that the input does not have; they stay as they are.
+    that a person reviewed it. ``absent`` counts stored values that the input does not
+    have, between its first and last period of each indicator; they stay as they are.
     """
     items = tuple(records)
     seen: set[tuple[str, str, date]] = set()
@@ -370,7 +370,7 @@ def load_official_indicators(
                 "order by i.ordinal"
             ).fetchall()
             if missing_rows and not accept_missing:
-                shown = ", ".join("/".join(map(str, row)) for row in missing_rows[:10])
+                shown = ", ".join("/".join(map(str, row)) for row in missing_rows)
                 raise OfficialIndicatorsError(
                     f"missing value cannot replace a stored value ({len(missing_rows)}): {shown}"
                 )
@@ -452,8 +452,10 @@ def load_official_indicators(
             absent_row = connection.execute(
                 "select count(*) from (select distinct v.indicator_code, v.subject_code, "
                 "v.period_end from reported.official_indicator_values v "
-                "join (select distinct indicator_code, period_end "
-                "from official_indicator_input) p using (indicator_code, period_end) "
+                "join (select indicator_code, min(period_end) as first_end, "
+                "max(period_end) as last_end from official_indicator_input "
+                "group by indicator_code) p on p.indicator_code = v.indicator_code "
+                "and v.period_end between p.first_end and p.last_end "
                 "where not exists (select 1 from official_indicator_input i "
                 "where i.indicator_code = v.indicator_code and i.subject_code = v.subject_code "
                 "and i.period_end = v.period_end)) absent"

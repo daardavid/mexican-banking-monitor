@@ -36,7 +36,9 @@ series. Calculating them as metrics would also be wrong because the source alrea
 - A record without a value does not replace a stored value by itself. The whole load stops and names
   the keys. After a person reviews them, `--accept-missing` records the withdrawal as a new revision
   without a value, and the public table then shows that the value is not available.
-- A stored key that the source no longer lists stays as it is. The load reports how many there are.
+- A stored key that the source no longer lists stays as it is. The load reports how many there are
+  between the first and last period of each indicator in its files. A value that Banxico withdraws is
+  one of these, because its reader skips dates without a value.
 - A change of only the label or the source file adds no revision: the first provenance stays.
 - `period_end` is the last day of the month for monthly indicators. CETES and UDI keep their own date.
   Banxico dates the INPC by the first day of the month; that date stays in the locator.
