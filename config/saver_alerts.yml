@@ -1,0 +1,52 @@
+schema_version: 2
+
+# Subject codes that are aggregates, not institutions. They are removed before
+# every rule and monthly digest and are counted as exclusions in the report.
+excluded_subject_codes:
+  - banca_multiple_total
+
+# Draft alert rules for savers. The thresholds are candidates that a person must
+# approve before any non-backtest run is allowed (ADR 0025). These rules are pure
+# editorial definitions and are not stored in PostgreSQL.
+rules:
+  - code: nicap_category_drop
+    definition_version: 1
+    label: Caída de categoría NICAP
+    lifecycle: draft
+    kind: nicap_category_drop
+    indicator: sofipo_nicap
+    valid_categories: ["1", "2", "3", "4"]
+    methodology_description: Marks a SOFIPO month when its NICAP category number is higher (worse) than the last earlier month with a valid category in the data. Categories are 1 to 4; category 0 is excluded because its meaning is not documented.
+  - code: icap_below_minimum
+    definition_version: 1
+    label: ICAP por debajo de 10.5%
+    lifecycle: draft
+    kind: icap_below_minimum
+    indicator: bank_icap
+    minimum_percent: "10.5"
+    methodology_description: General reference 10.5 percent. Marks a bank month when ICAP crosses from at or above the general reference to below it compared with the last earlier known month.
+  - code: unusual_delinquency_rise
+    definition_version: 1
+    label: Alza inusual de morosidad
+    lifecycle: draft
+    kind: unusual_delinquency_rise
+    indicator: delinquency_ratio
+    window_months: 36
+    minimum_changes: 12
+    minimum_rise_percentage_points: "0.50"
+    methodology_description: Marks a bank month when its monthly IMOR rise is positive, at least 0.50 percentage points, and strictly larger than every earlier monthly change in the trailing 36 months, with at least 12 earlier month-to-month changes. Values hidden by minimum_amounts are not alerted or compared.
+  - code: sofipo_missing_data
+    definition_version: 1
+    label: SOFIPO sin dato de capital
+    lifecycle: draft
+    kind: sofipo_missing_data
+    indicator: sofipo_nicap
+    methodology_description: Marks the first month when a SOFIPO that had a valid NICAP category (1 to 4) stops having one, measured by data month, while at least half of the SOFIPOs still have a valid category that month. It alerts once per gap. Rows with status_reason nicap_row_check_failed or status not_verified are counted as a reader problem and never alert. It depends on what CNBV showed at that time, which is not proven.
+  - code: monthly_summary
+    definition_version: 1
+    label: Resumen mensual
+    lifecycle: draft
+    kind: monthly_summary
+    indicators: [bank_icap, sofipo_nicap, delinquency_ratio]
+    icap_note_below_percent: "12.00"
+    methodology_description: Monthly digest, not a warning. For each institution and month lists each available value together with its previous value and month. Values hidden by minimum_amounts are omitted. For bank ICAP below 12 percent it adds a note near the general reference; below 10.5 percent it instead says it is below the general reference. Exactly 12.00 gets no note and exactly 10.5 gets the first note.

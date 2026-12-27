@@ -128,6 +128,14 @@ class AlertKind(StrEnum):
     MISSING_VALUE = "missing_value"
 
 
+class SaverAlertRuleKind(StrEnum):
+    NICAP_CATEGORY_DROP = "nicap_category_drop"
+    ICAP_BELOW_MINIMUM = "icap_below_minimum"
+    UNUSUAL_DELINQUENCY_RISE = "unusual_delinquency_rise"
+    SOFIPO_MISSING_DATA = "sofipo_missing_data"
+    MONTHLY_SUMMARY = "monthly_summary"
+
+
 def _parse_positive_exact_decimal(value: object) -> Decimal:
     if isinstance(value, Decimal):  # A loaded document that is validated again.
         amount = value
@@ -795,6 +803,106 @@ AlertDefinition = Annotated[
 ]
 
 
+CategoryNumber = Annotated[str, StringConstraints(strict=True, pattern=r"^[1-4]$")]
+
+
+class _SaverAlertRuleBase(ContractModel):
+    code: Identifier
+    definition_version: PositiveVersion
+    label: NonEmptyText
+    lifecycle: DefinitionLifecycle
+    methodology_description: NonEmptyText
+
+
+class NicapCategoryDropRuleDefinition(_SaverAlertRuleBase):
+    kind: Literal["nicap_category_drop"]
+    indicator: Identifier
+    valid_categories: tuple[CategoryNumber, ...]
+
+    @model_validator(mode="after")
+    def validate_categories(self) -> Self:
+        if not self.valid_categories:
+            raise ValueError("valid_categories must not be empty")
+        _require_unique(self.valid_categories, "valid category")
+        return self
+
+
+class IcapBelowMinimumRuleDefinition(_SaverAlertRuleBase):
+    kind: Literal["icap_below_minimum"]
+    indicator: Identifier
+    minimum_percent: PositiveExactDecimal
+
+
+class UnusualDelinquencyRiseRuleDefinition(_SaverAlertRuleBase):
+    kind: Literal["unusual_delinquency_rise"]
+    indicator: Identifier
+    window_months: Annotated[StrictInt, Field(ge=3, le=120)]
+    minimum_changes: Annotated[StrictInt, Field(ge=1)]
+    minimum_rise_percentage_points: PositiveExactDecimal
+
+    @model_validator(mode="after")
+    def validate_window(self) -> Self:
+        if self.minimum_changes > self.window_months - 2:
+            raise ValueError("minimum_changes must not exceed window_months - 2")
+        return self
+
+
+class SofipoMissingDataRuleDefinition(_SaverAlertRuleBase):
+    kind: Literal["sofipo_missing_data"]
+    indicator: Identifier
+
+
+class MonthlySummaryRuleDefinition(_SaverAlertRuleBase):
+    kind: Literal["monthly_summary"]
+    indicators: tuple[Identifier, ...]
+    icap_note_below_percent: PositiveExactDecimal
+
+    @model_validator(mode="after")
+    def validate_indicators(self) -> Self:
+        if not self.indicators:
+            raise ValueError("indicators must not be empty")
+        _require_unique(self.indicators, "summary indicator")
+        return self
+
+
+SaverAlertRuleDefinition = Annotated[
+    NicapCategoryDropRuleDefinition
+    | IcapBelowMinimumRuleDefinition
+    | UnusualDelinquencyRiseRuleDefinition
+    | SofipoMissingDataRuleDefinition
+    | MonthlySummaryRuleDefinition,
+    Field(discriminator="kind"),
+]
+
+
+class SaverAlertsDocument(VersionedDocument):
+    excluded_subject_codes: tuple[NonEmptyText, ...] = ()
+    rules: tuple[SaverAlertRuleDefinition, ...]
+
+    @model_validator(mode="after")
+    def unique_saver_rules(self) -> Self:
+        _require_unique(self.excluded_subject_codes, "excluded subject code")
+        _require_unique(tuple(item.code for item in self.rules), "saver alert rule code")
+        reference = next(
+            (
+                item.minimum_percent
+                for item in self.rules
+                if isinstance(item, IcapBelowMinimumRuleDefinition)
+                and item.indicator == "bank_icap"
+            ),
+            None,
+        )
+        for item in self.rules:
+            if isinstance(item, MonthlySummaryRuleDefinition) and "bank_icap" in item.indicators:
+                if reference is None:
+                    raise ValueError("a digest with bank_icap requires the icap_below_minimum rule")
+                if item.icap_note_below_percent <= reference:
+                    raise ValueError(
+                        "icap_note_below_percent must be greater than minimum_percent"
+                    )
+        return self
+
+
 def _require_one_active_per_metric(
     definitions: tuple[PercentileDefinition, ...] | tuple[RankingDefinition, ...], label: str
 ) -> None:
@@ -912,6 +1020,7 @@ class ConfigBundle(ContractModel):
     mappings: MappingsDocument
     metrics: MetricsDocument
     analytics: AnalyticsDocument
+    saver_alerts: SaverAlertsDocument
 
     @property
     def schema_version(self) -> int:
