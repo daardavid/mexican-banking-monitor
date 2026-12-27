@@ -9,7 +9,7 @@ This page asks one question: which public data warned a saver before 13 June 202
 
 ## Answer
 
-Yes, the capital level (NICAP) warned before, and the press did in the last month. A SOFIPO is in category 1 with 131%
+Yes, the capital level (NICAP) warned before, and the press did at least in the last month. A SOFIPO is in category 1 with 131%
 or more, category 2 from 100% to less than 131%, category 3 from 56% to less than 100%, and category 4 below 56%.
 
 | Public on | Data | Before the intervention |
@@ -19,7 +19,7 @@ or more, category 2 from 100% to less than 131%, category 3 from 56% to less tha
 | 13 January 2025 | November 2024: category 2, 105.3% | 5 months |
 | 23 April 2025 | December 2024: **category 4, -3,953%** | 51 days |
 | [14 May 2025](https://www.telediario.mx/economia/came-financiera-anuncia-medidas-de-pago-para-ahorradores) | Press: savers say that branches closed and that the app fails | 30 days |
-| [27 May 2025](https://www.razon.com.mx/negocios/2025/05/26/caso-came-cnbv-confirma-investigacion-y-atencion-a-los-ahorradores/) | Press: CNBV's president confirms an investigation | 17 days |
+| [26 or 27 May 2025](https://www.razon.com.mx/negocios/2025/05/26/caso-came-cnbv-confirma-investigacion-y-atencion-a-los-ahorradores/) | Press: CNBV's president confirms an investigation | 17 or 18 days |
 
 The NICAP dates are printed in the notices of the Federación Atlántico Pacífico, which supervised CAME. Two rows are
 inferred, because the version of that date was replaced later:
@@ -72,12 +72,15 @@ some month:
 | CAME | 9 of 11, category 2 | Intervened in June 2025, revoked in September 2025 |
 | Financiera Auxi | 9, category 4 | [Revocation published on 15 January 2025](https://sidof.segob.gob.mx/notas/docFuente/5747563) |
 | Opciones Empresariales del Noreste | 2, category 2 | Still in the table in October 2026, with 134% |
-| Financiera del Sector Social | 1, category 4 (520% the next month) | Still in the table in October 2026 |
+| Financiera del Sector Social | 1, category 4 (520% the next month) | Still in the table in October 2026, as "Finso" (code 027025) |
 
-The company without a level, Acción y Evolución, shows "n.d." in all 11 months.
+The company without a level, Acción y Evolución, shows "n.d." in all 11 months. CNBV's note says that it
+ordered the notices of December 2023 to April 2025 to be modified, which left the company in category 4, and that its
+corrected reports were pending.
 [Its authorization was revoked in September 2026](https://elceo.com/negocios/cnbv-pone-bajo-la-lupa-a-instituciones-no-bancarias-revoca-licencias-a-union-de-credito-mexicano-y-accion-y-evolucion/).
 
-So the two companies with many months below 131% closed, and the two with one or two months did not. These are few cases:
+So, among the four companies with a level below 131%, the two with many months closed, and the two with one or two
+months did not. These are few cases:
 they show that the data was useful here, not that the rule predicts closures.
 
 ## What could not be verified
@@ -93,7 +96,8 @@ they show that the data was useful here, not that the rule predicts closures.
 - **Credit ratings.** Filings of HR Ratings on the Mexican stock exchange site could not be opened, so no rating is
   quoted here.
 - **When the branches closed.** [An article of 19 June 2025](https://www.bloomberglinea.com/latinoamerica/mexico/came-cronica-de-la-insolvencia-en-un-sector-que-se-vuelve-menos-confiable/)
-  says from March 2025. The earliest article found is from 14 May 2025.
+  says from March 2025. The earliest article opened for this page is from
+  14 May 2025. La Razón says that El Economista reported closed branches in April 2025; that article was not opened.
 
 ## What this means for the product
 
