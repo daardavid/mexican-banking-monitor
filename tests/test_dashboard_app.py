@@ -14,7 +14,10 @@ import pytest
 import streamlit as st
 from streamlit.testing.v1 import AppTest
 
-from mx_bank_monitor.config.loader import load_analytics_document
+from mx_bank_monitor.config.loader import (
+    ConfigValidationError,
+    load_analytics_document,
+)
 from mx_bank_monitor.config.models import (
     analytics_definition_hash,
     percentile_definition_hash,
@@ -56,12 +59,14 @@ def _isolated_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[N
     get_settings.cache_clear()
     st.cache_data.clear()
     st.cache_resource.clear()
+    dashboard_data._minimum_input_plan_for_path.cache_clear()
     try:
         yield
     finally:
         get_settings.cache_clear()
         st.cache_data.clear()
         st.cache_resource.clear()
+        dashboard_data._minimum_input_plan_for_path.cache_clear()
 
 
 def _install_mock_http(
@@ -1496,6 +1501,201 @@ def test_app_shows_no_value_when_the_minimum_amount_cannot_be_checked(
         "Intenta de nuevo más tarde."
     ]
     assert "95.00%" not in _collect_page_text(at)
+
+
+def test_app_minimum_rule_fails_closed_when_config_bundle_fails_and_recovers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("MBM_SUPABASE_URL", BASE_URL)
+    monkeypatch.setenv("MBM_SUPABASE_PUBLISHABLE_KEY", PUBLISHABLE_KEY)
+    row = _row(
+        institution_code="bank_alfa",
+        institution_label="Banco Alfa",
+        period_end="2026-06-30",
+        observation_id=1,
+        metric_value="0.950000000000000000",
+    )
+    row["inputs"][0]["value"] = "2000.00"
+    _install_mock_http(monkeypatch, lambda req: _json_response(req, [row]))
+    real_load_config_bundle = dashboard_data.load_config_bundle
+
+    def failing_bundle(config_dir: Path) -> Any:
+        raise ConfigValidationError("broken test bundle")
+
+    monkeypatch.setattr(dashboard_data, "load_config_bundle", failing_bundle)
+    at = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
+
+    assert not at.exception
+    assert [item.value for item in at.error] == [
+        "No fue posible revisar los montos mínimos de los indicadores. "
+        "Intenta de nuevo más tarde."
+    ]
+    assert "95.00%" not in _collect_page_text(at)
+
+    monkeypatch.setattr(dashboard_data, "load_config_bundle", real_load_config_bundle)
+    at.run()
+
+    assert not at.exception
+    assert not at.error
+    page_text = _collect_page_text(at)
+    assert "95.00%" not in page_text
+    assert LOW_AMOUNT_TEXT_ES in page_text
+
+
+def test_app_light_input_change_once_reloads_and_shows_new_publication(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("MBM_SUPABASE_URL", BASE_URL)
+    monkeypatch.setenv("MBM_SUPABASE_PUBLISHABLE_KEY", PUBLISHABLE_KEY)
+    old_row = _row(
+        institution_code="bank_alpha",
+        institution_label="Banco Alfa",
+        period_end="2026-06-30",
+        observation_id=1,
+        metric_value="0.950000000000000000",
+    )
+    old_row["inputs"][1]["value"] = "500000000"
+    new_row = {
+        **old_row,
+        "metric_value": "0.880000000000000000",
+        "published_at": "2026-06-30T19:30:00+00:00",
+    }
+    dataset = [old_row]
+    changed = False
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal changed
+        if "->>" in request.url.params.get("select", "") and not changed:
+            changed = True
+            dataset[:] = [new_row]
+        return _json_response(request, dataset)
+
+    requests = _install_mock_http(monkeypatch, handler)
+    at = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
+
+    assert not at.exception
+    assert not at.error
+    page_text = _collect_page_text(at)
+    assert "88.00%" in page_text
+    assert "95.00%" not in page_text
+    main_select = ",".join(
+        column for column in PUBLIC_METRIC_COLUMNS if column != "inputs"
+    )
+    assert (
+        len(
+            [
+                request
+                for request in requests
+                if request.url.params.get("select") == main_select
+            ]
+        )
+        == 2
+    )
+    _assert_no_secrets(at)
+
+
+def test_app_light_input_change_always_shows_error_with_bounded_requests(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("MBM_SUPABASE_URL", BASE_URL)
+    monkeypatch.setenv("MBM_SUPABASE_PUBLISHABLE_KEY", PUBLISHABLE_KEY)
+    row = _row(
+        institution_code="bank_alpha",
+        institution_label="Banco Alfa",
+        period_end="2026-06-30",
+        observation_id=1,
+        metric_value="0.950000000000000000",
+    )
+    row["inputs"][1]["value"] = "500000000"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "->>" in request.url.params.get("select", ""):
+            return httpx.Response(
+                200,
+                content=json.dumps(
+                    [
+                        {
+                            "metric_code": "loans_to_deposits",
+                            "institution_code": "bank_other",
+                            "period_end": "2026-06-30",
+                            "i0r": "numerator",
+                            "i0v": "400000000",
+                            "i0u": "MXN",
+                            "i1r": "denominator",
+                            "i1v": "500000000",
+                            "i1u": "MXN",
+                        }
+                    ]
+                ).encode("utf-8"),
+                headers={"Content-Range": "0-0/1"},
+                request=request,
+            )
+        return _json_response(request, [row])
+
+    requests = _install_mock_http(monkeypatch, handler)
+    at = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
+
+    assert not at.exception
+    assert [item.value for item in at.error] == [
+        "No fue posible revisar los montos mínimos de los indicadores. "
+        "Intenta de nuevo más tarde."
+    ]
+    assert "95.00%" not in _collect_page_text(at)
+    main_select = ",".join(
+        column for column in PUBLIC_METRIC_COLUMNS if column != "inputs"
+    )
+    assert (
+        len(
+            [
+                request
+                for request in requests
+                if request.url.params.get("select") == main_select
+            ]
+        )
+        == 2
+    )
+    assert len(requests) <= 12
+    _assert_no_secrets(at)
+
+
+def test_app_detail_change_once_reloads_general_data(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("MBM_SUPABASE_URL", BASE_URL)
+    monkeypatch.setenv("MBM_SUPABASE_PUBLISHABLE_KEY", PUBLISHABLE_KEY)
+    old_row = _row(
+        institution_code="bank_alpha",
+        institution_label="Banco Alfa",
+        period_end="2026-06-30",
+        observation_id=1,
+        metric_value="0.950000000000000000",
+    )
+    old_row["inputs"][1]["value"] = "500000000"
+    new_row = {
+        **old_row,
+        "metric_value": "0.880000000000000000",
+        "published_at": "2026-06-30T19:30:00+00:00",
+    }
+    dataset = [old_row]
+    full_select = ",".join(PUBLIC_METRIC_COLUMNS)
+    changed = False
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal changed
+        if request.url.params.get("select") == full_select and not changed:
+            changed = True
+            dataset[:] = [new_row]
+        return _json_response(request, dataset)
+
+    _install_mock_http(monkeypatch, handler)
+    at = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
+
+    assert not at.exception
+    assert not at.error
+    page_text = _collect_page_text(at)
+    assert "88.00%" in page_text
+    assert "95.00%" not in page_text
+    _assert_no_secrets(at)
 
 
 def test_app_fetches_full_inputs_only_for_the_selected_row(

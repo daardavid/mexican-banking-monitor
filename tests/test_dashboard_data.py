@@ -73,7 +73,6 @@ from mx_bank_monitor.dashboard.data import (
     institutions_for_metric,
     latest_month,
     load_analytics_config,
-    load_published_metric_detail,
     load_published_metric_details,
     load_published_metric_light_inputs,
     load_published_metrics,
@@ -2150,91 +2149,6 @@ def test_split_low_amounts_uses_exact_light_inputs_and_keeps_checks() -> None:
     loaded_missing = _load_with_light_inputs([missing])
     with pytest.raises(DashboardDataError, match="Missing base role denominator"):
         split_low_amounts(loaded_missing, document)
-
-
-def test_load_published_metric_detail_requests_exact_key_and_validates() -> None:
-    raw = _raw_row(observation_id=7, metric_value="0.986299289879092689")
-    seen: list[httpx.Request] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        seen.append(request)
-        return _postgrest_metrics_response([raw], request)
-
-    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
-        row = load_published_metric_detail(
-            client,
-            BASE_URL,
-            PUBLISHABLE_KEY,
-            metric_code="loans_to_deposits",
-            institution_code="bank_alpha",
-            period_end=date(2026, 6, 30),
-            expected_metric_value=Decimal("0.986299289879092689"),
-            expected_published_at=datetime(2026, 6, 30, 18, 30, tzinfo=UTC),
-            expected_metric_definition_version=1,
-        )
-
-    assert len(seen) == 1
-    request = seen[0]
-    assert request.url.params["select"] == ",".join(PUBLIC_METRIC_COLUMNS)
-    assert request.url.params["metric_code"] == "eq.loans_to_deposits"
-    assert request.url.params["institution_code"] == "eq.bank_alpha"
-    assert request.url.params["period_end"] == "eq.2026-06-30"
-    assert request.url.params["limit"] == "2"
-    assert request.headers["apikey"] == PUBLISHABLE_KEY
-    assert "authorization" not in request.headers
-    assert row.inputs[0].source_locator["member"] == "sh_datos_40.csv"
-    assert row.metric_value == Decimal("0.986299289879092689")
-
-
-@pytest.mark.parametrize(
-    ("field", "value"),
-    [
-        ("metric_value", "0.986299289879092690"),
-        ("published_at", "2026-06-30T19:30:00+00:00"),
-        ("metric_definition_version", 2),
-    ],
-)
-def test_load_published_metric_detail_rejects_a_changed_publication(
-    field: str, value: Any
-) -> None:
-    raw = _raw_row()
-    raw[field] = value
-
-    with (
-        httpx.Client(
-            transport=httpx.MockTransport(_mock_metrics_handler([raw]))
-        ) as client,
-        pytest.raises(DashboardDataError, match="changed repeatedly during loading"),
-    ):
-        load_published_metric_detail(
-            client,
-            BASE_URL,
-            PUBLISHABLE_KEY,
-            metric_code="loans_to_deposits",
-            institution_code="bank_alpha",
-            period_end=date(2026, 6, 30),
-            expected_metric_value=Decimal("0.986299289879092689"),
-            expected_published_at=datetime(2026, 6, 30, 18, 30, tzinfo=UTC),
-            expected_metric_definition_version=1,
-        )
-
-
-def test_load_published_metric_detail_missing_row_is_a_changed_publication() -> None:
-    with (
-        httpx.Client(transport=httpx.MockTransport(_mock_metrics_handler([]))) as client,
-        pytest.raises(DashboardDataError, match="changed repeatedly during loading"),
-    ):
-        load_published_metric_detail(
-            client,
-            BASE_URL,
-            PUBLISHABLE_KEY,
-            metric_code="loans_to_deposits",
-            institution_code="bank_alpha",
-            period_end=date(2026, 6, 30),
-            expected_metric_value=Decimal("0.986299289879092689"),
-            expected_published_at=datetime(2026, 6, 30, 18, 30, tzinfo=UTC),
-            expected_metric_definition_version=1,
-        )
 
 
 def test_load_published_metrics_parallel_pages_are_deterministic_and_bounded() -> None:

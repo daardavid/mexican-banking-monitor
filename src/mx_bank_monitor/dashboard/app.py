@@ -28,6 +28,7 @@ from mx_bank_monitor.dashboard.data import (
     LoadedAnalyticsConfig,
     MetricDetailExpectation,
     MetricInputAmount,
+    PublishedDataChangedError,
     PublishedMetric,
     PublishedMetricRows,
     SeriesPoint,
@@ -65,13 +66,13 @@ from mx_bank_monitor.dashboard.data import (
     growth_nominal_note,
     institution_series,
     institutions_for_metric,
-    light_input_metric_codes,
     load_analytics_config,
     load_published_metric_details,
     load_published_metric_light_inputs,
     load_published_metrics,
     market_share_coverage_sentence,
     metric_codes,
+    minimum_amount_metric_codes,
     missing_institutions_for_month,
     month_alerts,
     month_bank_ranking,
@@ -104,6 +105,7 @@ from mx_bank_monitor.settings import get_settings
 _PRIMARY_COLOR = "#2a78d6"
 _GRID_COLOR = "rgba(128,128,128,0.25)"  # Faint on the light and the dark theme.
 _CACHE_TTL_SECONDS = 600
+_DATA_CHANGED_RETRY_KEY = "_dashboard_retry_after_data_change"
 _LOAD_ERROR_TEXT = (
     "No fue posible cargar los indicadores publicados en este momento. "
     "Intenta de nuevo más tarde."
@@ -276,6 +278,17 @@ def _load_metric_details(
     return {
         (row.metric_code, row.institution_code, row.period_end): row for row in fetched
     }
+
+
+def _retry_after_published_change(can_retry: bool) -> None:
+    """Clear loaded data and restart once when a publication changed mid-load."""
+    if not can_retry:
+        return
+    _load_metrics_cached.clear()
+    _load_light_inputs_cached.clear()
+    _load_metric_details_cached.clear()
+    st.session_state[_DATA_CHANGED_RETRY_KEY] = True
+    st.rerun()
 
 
 @st.cache_data(ttl=_CACHE_TTL_SECONDS)
@@ -540,6 +553,7 @@ def _render_alerts_section(
     analytics_config: LoadedAnalyticsConfig,
     base_url: str,
     publishable_key: str,
+    can_retry_after_change: bool,
 ) -> dict[tuple[str, str, date], PublishedMetric]:
     document = analytics_config.document
     if document is None or not active_alert_definitions(document):
@@ -619,6 +633,10 @@ def _render_alerts_section(
             details_by_key = _load_metric_details(
                 base_url, publishable_key, tuple(needed_rows.values())
             )
+        except PublishedDataChangedError as error:
+            _retry_after_published_change(can_retry_after_change)
+            _LOGGER.warning("Published metric detail could not be loaded: %s", error)
+            batch_failed = True
         except DashboardDataError as error:
             _LOGGER.warning("Published metric detail could not be loaded: %s", error)
             batch_failed = True
@@ -936,6 +954,7 @@ def _render_bank_section(
     base_url: str,
     publishable_key: str,
     alert_details: Mapping[tuple[str, str, date], PublishedMetric],
+    can_retry_after_change: bool,
 ) -> None:
     st.subheader("Detalle por banco")
     all_metric_rows = (*visible_metric_rows, *hidden_metric_rows)
@@ -1043,6 +1062,11 @@ def _render_bank_section(
             detail_row = _load_metric_details(
                 base_url, publishable_key, (selected_row,)
             )[selected_key]
+        except PublishedDataChangedError as error:
+            _retry_after_published_change(can_retry_after_change)
+            _LOGGER.warning("Published metric detail could not be loaded: %s", error)
+            st.error(_LOAD_ERROR_TEXT)
+            return
         except DashboardDataError as error:
             _LOGGER.warning("Published metric detail could not be loaded: %s", error)
             st.error(_LOAD_ERROR_TEXT)
@@ -1113,6 +1137,9 @@ def main() -> None:
         "Indicadores con datos públicos de la CNBV y del Banco de México. "
         "No es una publicación oficial de la CNBV ni del Banco de México."
     )
+    can_retry_after_change = not bool(
+        st.session_state.pop(_DATA_CHANGED_RETRY_KEY, False)
+    )
 
     settings = get_settings()
     supabase_url = (settings.supabase_url or "").strip()
@@ -1160,13 +1187,15 @@ def main() -> None:
     visible_metrics: Sequence[PublishedMetric]
     hidden_metrics: Sequence[PublishedMetric]
     if document is not None:
-        plan_codes = set(light_input_metric_codes())
+        required_codes = set(minimum_amount_metric_codes(document))
         alert_codes = {
             code
             for definition in active_alert_definitions(document)
             for code in definition.metric_codes
         }
-        loaded_codes = tuple(sorted(code for code in alert_codes if code in plan_codes))
+        loaded_codes = tuple(
+            sorted(code for code in alert_codes if code in required_codes)
+        )
         try:
             merged_metrics = _attach_light_inputs(
                 supabase_url, publishable_key, metrics, loaded_codes
@@ -1174,16 +1203,22 @@ def main() -> None:
             visible_metrics, hidden_metrics = _split_for_loaded_codes(
                 merged_metrics, document, loaded_codes
             )
+        except PublishedDataChangedError as error:
+            _retry_after_published_change(can_retry_after_change)
+            _LOGGER.warning("The minimum amount could not be applied: %s", error)
+            st.error(_MINIMUM_ERROR_TEXT)
+            return
         except DashboardDataError as error:
             _LOGGER.warning("The minimum amount could not be applied: %s", error)
             st.error(_MINIMUM_ERROR_TEXT)
             return
     else:
+        required_codes = set()
         visible_metrics, hidden_metrics = metrics, ()
     selected_code, all_metric_rows, selected_month = _select_controls(metrics)
     if (
         document is not None
-        and selected_code in set(light_input_metric_codes())
+        and selected_code in required_codes
         and selected_code not in loaded_codes
     ):
         added_code = (selected_code,)
@@ -1195,6 +1230,11 @@ def main() -> None:
             visible_metrics, hidden_metrics = _split_for_loaded_codes(
                 merged_metrics, document, loaded_codes
             )
+        except PublishedDataChangedError as error:
+            _retry_after_published_change(can_retry_after_change)
+            _LOGGER.warning("The minimum amount could not be applied: %s", error)
+            st.error(_MINIMUM_ERROR_TEXT)
+            return
         except DashboardDataError as error:
             _LOGGER.warning("The minimum amount could not be applied: %s", error)
             st.error(_MINIMUM_ERROR_TEXT)
@@ -1239,6 +1279,7 @@ def main() -> None:
         analytics_config,
         supabase_url,
         publishable_key,
+        can_retry_after_change,
     )
     _render_ranking_section(
         selected_code,
@@ -1261,6 +1302,7 @@ def main() -> None:
         supabase_url,
         publishable_key,
         alert_details,
+        can_retry_after_change,
     )
     _render_month_table(month_rows, hidden_month_rows, selected_code, selected_month)
 

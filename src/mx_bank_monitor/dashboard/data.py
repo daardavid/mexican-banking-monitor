@@ -237,6 +237,10 @@ class DashboardDataError(RuntimeError):
     """Safe error raised when published metrics cannot be loaded or validated."""
 
 
+class PublishedDataChangedError(DashboardDataError):
+    """Raised when a read observes a different publication than the loaded snapshot."""
+
+
 def _parse_exact_decimal(value: object) -> Decimal:
     if isinstance(value, (bool, float)):
         raise ValueError("financial values must be exact decimals, not floats or booleans")
@@ -540,29 +544,28 @@ def _minimum_input_plan_for_path(
     try:
         document = load_analytics_document(path)
     except ConfigValidationError:
-        return ()
+        raise DashboardDataError(
+            "Minimum amount configuration could not be loaded."
+        ) from None
     try:
         bundle = load_config_bundle(path.parent)
     except ConfigValidationError:
-        return ()
+        raise DashboardDataError(
+            "Metric configuration for minimum amounts could not be loaded."
+        ) from None
     metric_by_code = {}
     for metric in sorted(
         bundle.metrics.metrics, key=lambda item: item.definition_version
     ):
         metric_by_code[metric.code] = metric
-    metric_codes = sorted(
-        {
-            spec.metric_code
-            for definition in document.minimum_amounts
-            if definition.lifecycle is DefinitionLifecycle.ACTIVE
-            for spec in definition.metrics
-        }
-    )
+    metric_codes = minimum_amount_metric_codes(document)
     plan: list[_MinimumInputMetricPlan] = []
     for metric_code in metric_codes:
         metric_definition = metric_by_code.get(metric_code)
         if metric_definition is None:
-            continue
+            raise DashboardDataError(
+                f"Metric definition for {metric_code} is missing from metrics.yml."
+            )
         plan.append(
             _MinimumInputMetricPlan(
                 metric_code=metric_code,
@@ -906,14 +909,7 @@ def load_published_metrics(
         rows, metadata = snapshot
         return PublishedMetricRows(rows, metadata=metadata)
 
-    raise DashboardDataError(_DATA_CHANGED_MESSAGE)
-
-
-def light_input_metric_codes() -> tuple[str, ...]:
-    return tuple(
-        item.metric_code
-        for item in _minimum_input_plan_for_path(str(DEFAULT_ANALYTICS_PATH))
-    )
+    raise PublishedDataChangedError(_DATA_CHANGED_MESSAGE)
 
 
 def _light_input_plan_for_metric(metric_code: str) -> _MinimumInputMetricPlan:
@@ -958,7 +954,7 @@ def load_published_metric_light_inputs(
     )
     before = _fetch_metadata(client, endpoint, validated_key)
     if before != expected_metadata:
-        raise DashboardDataError(_DATA_CHANGED_MESSAGE)
+        raise PublishedDataChangedError(_DATA_CHANGED_MESSAGE)
 
     first = _fetch_light_input_page(
         client,
@@ -969,7 +965,7 @@ def load_published_metric_light_inputs(
         offset=0,
     )
     if first is None:
-        raise DashboardDataError(_DATA_CHANGED_MESSAGE)
+        raise PublishedDataChangedError(_DATA_CHANGED_MESSAGE)
     first_rows, content_range = first
     total = content_range.total
     all_rows: list[MetricLightInputRow] = []
@@ -982,7 +978,7 @@ def load_published_metric_light_inputs(
         if content_range.end - content_range.start + 1 != len(first_rows):
             raise DashboardDataError("Published metrics range disagreed with returned rows.")
         if len(first_rows) != min(page_size, total):
-            raise DashboardDataError(_DATA_CHANGED_MESSAGE)
+            raise PublishedDataChangedError(_DATA_CHANGED_MESSAGE)
         all_rows.extend(first_rows)
         offsets = tuple(range(page_size, total, page_size))
 
@@ -1012,17 +1008,17 @@ def load_published_metric_light_inputs(
 
         for page_rows in _parallel_map(fetch_light_page, offsets):
             if page_rows is None:
-                raise DashboardDataError(_DATA_CHANGED_MESSAGE)
+                raise PublishedDataChangedError(_DATA_CHANGED_MESSAGE)
             all_rows.extend(page_rows)
         if len(all_rows) != total:
-            raise DashboardDataError(_DATA_CHANGED_MESSAGE)
+            raise PublishedDataChangedError(_DATA_CHANGED_MESSAGE)
         keys = [key for key, _ in all_rows]
         if len(set(keys)) != len(keys):
-            raise DashboardDataError(_DATA_CHANGED_MESSAGE)
+            raise PublishedDataChangedError(_DATA_CHANGED_MESSAGE)
 
     after = _fetch_metadata(client, endpoint, validated_key)
     if after != expected_metadata:
-        raise DashboardDataError(_DATA_CHANGED_MESSAGE)
+        raise PublishedDataChangedError(_DATA_CHANGED_MESSAGE)
     return tuple(all_rows)
 
 
@@ -1035,7 +1031,7 @@ def with_light_inputs(
     by_key: dict[PublishedMetricKey, tuple[MetricInputAmount, ...]] = {}
     for key, amounts in light_inputs:
         if key in by_key:
-            raise DashboardDataError(_DATA_CHANGED_MESSAGE)
+            raise PublishedDataChangedError(_DATA_CHANGED_MESSAGE)
         by_key[key] = amounts
     expected_keys = {
         (row.metric_code, row.institution_code, row.period_end)
@@ -1043,7 +1039,7 @@ def with_light_inputs(
         if row.metric_code == metric_code
     }
     if set(by_key) != expected_keys:
-        raise DashboardDataError(_DATA_CHANGED_MESSAGE)
+        raise PublishedDataChangedError(_DATA_CHANGED_MESSAGE)
     updated: list[PublishedMetric] = []
     for row in rows:
         if row.metric_code == metric_code:
@@ -1159,7 +1155,7 @@ def _fetch_detail_page(
             or row.published_at != expected.published_at
             or row.metric_definition_version != expected.metric_definition_version
         ):
-            raise DashboardDataError(_DATA_CHANGED_MESSAGE)
+            raise PublishedDataChangedError(_DATA_CHANGED_MESSAGE)
         rows.append((key, row))
     return rows, content_range
 
@@ -1183,7 +1179,7 @@ def load_published_metric_details(
         existing = by_key.get(expectation.key)
         if existing is not None:
             if existing != expectation:
-                raise DashboardDataError(_DATA_CHANGED_MESSAGE)
+                raise PublishedDataChangedError(_DATA_CHANGED_MESSAGE)
             continue
         by_key[expectation.key] = expectation
     if not by_key:
@@ -1212,14 +1208,14 @@ def load_published_metric_details(
     ) -> None:
         for key, row in rows:
             if key in collected:
-                raise DashboardDataError(_DATA_CHANGED_MESSAGE)
+                raise PublishedDataChangedError(_DATA_CHANGED_MESSAGE)
             collected[key] = row
 
     for metric_code, first in zip(
         metric_codes, _parallel_map(first_page, metric_codes), strict=True
     ):
         if first is None:
-            raise DashboardDataError(_DATA_CHANGED_MESSAGE)
+            raise PublishedDataChangedError(_DATA_CHANGED_MESSAGE)
         rows, content_range = first
         total = content_range.total
         if total == 0:
@@ -1264,54 +1260,12 @@ def load_published_metric_details(
 
     for page in _parallel_map(next_page, page_tasks):
         if page is None:
-            raise DashboardDataError(_DATA_CHANGED_MESSAGE)
+            raise PublishedDataChangedError(_DATA_CHANGED_MESSAGE)
         collect(page[0])
 
     if set(collected) != set(by_key):
-        raise DashboardDataError(_DATA_CHANGED_MESSAGE)
+        raise PublishedDataChangedError(_DATA_CHANGED_MESSAGE)
     return tuple(collected[expectation.key] for expectation in by_key.values())
-
-
-def load_published_metric_detail(
-    client: httpx.Client,
-    base_url: str,
-    publishable_key: str,
-    *,
-    metric_code: str,
-    institution_code: str,
-    period_end: date,
-    expected_metric_value: Decimal,
-    expected_published_at: datetime,
-    expected_metric_definition_version: int,
-) -> PublishedMetric:
-    """Fetch one full row by its exact key and confirm it is the displayed publication."""
-    validated_url = validate_supabase_url(base_url)
-    validated_key = require_publishable_key(publishable_key)
-    endpoint = f"{validated_url}/rest/v1/{PUBLIC_TABLE}"
-    params = {
-        "select": ",".join(PUBLIC_METRIC_COLUMNS),
-        "metric_code": f"eq.{metric_code}",
-        "institution_code": f"eq.{institution_code}",
-        "period_end": f"eq.{period_end.isoformat()}",
-        "limit": "2",
-    }
-    result = _request_json(client, endpoint, validated_key, params, count=False)
-    assert result is not None
-    payload, _ = result
-    rows = _parse_published_metrics(payload)
-    if len(rows) != 1:
-        raise DashboardDataError(_DATA_CHANGED_MESSAGE)
-    row = rows[0]
-    if (
-        row.metric_code != metric_code
-        or row.institution_code != institution_code
-        or row.period_end != period_end
-        or row.metric_value != expected_metric_value
-        or row.published_at != expected_published_at
-        or row.metric_definition_version != expected_metric_definition_version
-    ):
-        raise DashboardDataError(_DATA_CHANGED_MESSAGE)
-    return row
 
 
 def with_unique_labels(rows: Sequence[PublishedMetric]) -> tuple[PublishedMetric, ...]:
@@ -1570,6 +1524,20 @@ def load_analytics_config(path: Path = DEFAULT_ANALYTICS_PATH) -> LoadedAnalytic
                 "indicadores no se aplicó y el resto del tablero sigue disponible."
             ),
         )
+
+
+def minimum_amount_metric_codes(document: AnalyticsDocument) -> tuple[str, ...]:
+    """Return the metric codes covered by active minimum-amount definitions."""
+    return tuple(
+        sorted(
+            {
+                spec.metric_code
+                for definition in document.minimum_amounts
+                if definition.lifecycle is DefinitionLifecycle.ACTIVE
+                for spec in definition.metrics
+            }
+        )
+    )
 
 
 def minimum_amount_for_metric(
