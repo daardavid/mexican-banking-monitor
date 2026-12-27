@@ -465,7 +465,7 @@ def format_percent(value: Decimal, *, places: int = 2) -> str:
 
 def format_udi(value: Decimal) -> str:
     rounded = _quantize_half_up(value, 6)
-    return f"{rounded:,.6f} MXN por UDI"
+    return f"{rounded:,.6f} pesos"
 
 
 def format_mxn_millions(value: Decimal) -> str:

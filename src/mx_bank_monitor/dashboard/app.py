@@ -834,8 +834,8 @@ def main() -> None:
     st.set_page_config(page_title="Monitor Bancario", layout="wide")
     st.title("Monitor Bancario")
     st.caption(
-        "Indicadores calculados con datos públicos de la CNBV. "
-        "No es una publicación oficial de la CNBV."
+        "Indicadores con datos públicos de la CNBV y del Banco de México. "
+        "No es una publicación oficial de la CNBV ni del Banco de México."
     )
 
     settings = get_settings()

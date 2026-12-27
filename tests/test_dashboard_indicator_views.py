@@ -722,7 +722,7 @@ def test_cetes_inflation_udi_view_tiles_selector_chart_and_lineage(
     assert metrics == [
         ("CETES 28 días", "10.00%"),
         ("Inflación anual", "5.25%"),
-        ("UDI", "8.133456 MXN por UDI"),
+        ("UDI", "8.133456 pesos"),
     ]
     page_text = _page_text(at)
     assert "Al 11 de junio de 2026" in page_text
@@ -749,7 +749,7 @@ def test_cetes_inflation_udi_view_tiles_selector_chart_and_lineage(
     assert not at.exception
     udi_spec = _plotly_specs(at)[0]
     assert udi_spec["data"][0]["y"] == [8.123456, 8.133456]
-    assert udi_spec["layout"]["yaxis"]["title"]["text"] == "MXN por UDI"
+    assert udi_spec["layout"]["yaxis"]["title"]["text"] == "Pesos por UDI"
 
     lineage = _expander(at, "De dónde sale")
     lineage_table = lineage.dataframe[0].value

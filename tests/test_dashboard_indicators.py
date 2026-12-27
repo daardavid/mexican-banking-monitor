@@ -608,8 +608,8 @@ def test_helpers_months_rows_series_and_formatting() -> None:
     assert format_percent(Decimal("12.345")) == "12.35%"
     assert format_percent(Decimal("-1.005")) == "-1.01%"
     assert format_percent(Decimal("1000")) == "1,000.00%"
-    assert format_udi(Decimal("8.1234565")) == "8.123457 MXN por UDI"
-    assert format_udi(Decimal("8.1")) == "8.100000 MXN por UDI"
+    assert format_udi(Decimal("8.1234565")) == "8.123457 pesos"
+    assert format_udi(Decimal("8.1")) == "8.100000 pesos"
     assert format_mxn_millions(Decimal("1235000")) == "1.24 millones de pesos"
     assert format_mxn_millions(Decimal("-0.001")) == "0.00 millones de pesos"
     assert plotly_value(Decimal("12.50")) == 12.5

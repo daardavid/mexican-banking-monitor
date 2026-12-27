@@ -192,6 +192,7 @@ def _apply_line_layout(
         "showgrid": True,
         "gridcolor": _GRID_COLOR,
         "zeroline": False,
+        "tickformat": ",",
         "ticksuffix": tick_suffix,
     }
     fig.update_layout(
@@ -206,6 +207,7 @@ def _apply_line_layout(
             "categoryorder": "array",
             "categoryarray": list(x_labels),
             "showgrid": False,
+            "dtick": max(1, len(x_labels) // 8),
         },
         yaxis=yaxis,
     )
@@ -541,6 +543,11 @@ def render_sofipos(rows: Sequence[OfficialIndicator]) -> None:
         )
         total = sum(1 for point in series if point.value is not None)
         st.markdown(f"Meses abajo de 131%: {below} de {total} meses con dato.")
+        without_number = sum(
+            1 for point in series if point.indicator is not None and point.value is None
+        )
+        if without_number:
+            st.markdown(f"Meses en la lista de la CNBV sin un número: {without_number}.")
     else:
         st.info(f"Sin dato de NICAP para {_markdown_text(selected_name)}.")
 
@@ -647,12 +654,8 @@ def render_cetes_inflation_udi(rows: Sequence[OfficialIndicator]) -> None:
                 value_text = _banxico_value_text(
                     indicator_code, latest.indicator_value
                 )
-                st.metric(
-                    label,
-                    value_text,
-                    delta=f"Al {format_date_es(latest.period_end)}",
-                    delta_color="off",
-                )
+                st.metric(label, value_text)
+                st.caption(f"Al {format_date_es(latest.period_end)}")
 
     labels_by_code = dict(_BANXICO_TILES)
     options = tuple(label for _, label in _BANXICO_TILES)
@@ -669,15 +672,15 @@ def render_cetes_inflation_udi(rows: Sequence[OfficialIndicator]) -> None:
     ]
     y_values = [pair[0] for pair in pairs]
     hover_values = [pair[1] for pair in pairs]
-    st.plotly_chart(
-        _line_chart(
-            x_labels,
-            y_values,
-            hover_values,
-            tick_suffix="%" if selected_code != "udi" else "",
-            yaxis_title="MXN por UDI" if selected_code == "udi" else None,
-        )
+    fig = _line_chart(
+        x_labels,
+        y_values,
+        hover_values,
+        tick_suffix="%" if selected_code != "udi" else "",
+        yaxis_title="Pesos por UDI" if selected_code == "udi" else None,
     )
+    fig.update_traces(mode="lines")
+    st.plotly_chart(fig)
 
     st.caption(BANXICO_SOURCE_CAPTION)
     latest = _latest_indicator_row(rows, selected_code)
