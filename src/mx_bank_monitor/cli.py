@@ -46,6 +46,8 @@ from mx_bank_monitor.ingestion.cnbv_capital import (
 from mx_bank_monitor.ingestion.cnbv_period_window import period_window
 from mx_bank_monitor.ingestion.cnbv_portfolio import CnbvPortfolioAdapter, cnbv_ssl_context
 from mx_bank_monitor.ingestion.cnbv_sofipo import (
+    SofipoCapitalResult,
+    SofipoSeriesResult,
     SofipoSourceError,
     comparable_company_name,
     iter_capital_rows,
@@ -73,6 +75,16 @@ from mx_bank_monitor.persistence.definitions import (
     publish_definitions,
 )
 from mx_bank_monitor.persistence.metric_runs import MetricRunError, calculate_metric
+from mx_bank_monitor.persistence.official_indicators import (
+    IndicatorRecord,
+    OfficialIndicatorsError,
+    bank_capital_records,
+    banxico_records,
+    load_official_indicators,
+    publish_official_indicators,
+    sofipo_capital_records,
+    sofipo_series_records,
+)
 from mx_bank_monitor.persistence.postgres import DatabasePreflightError, PostgresRepository
 from mx_bank_monitor.persistence.public_metrics import PublicMetricsError, publish_bank_metrics
 from mx_bank_monitor.persistence.quality_issues import (
@@ -341,28 +353,7 @@ def _write_capital_csv(path: Path, months: tuple[CapitalMonth, ...]) -> None:
                 )
 
 
-@app.command("read-cnbv-capital")
-def read_cnbv_capital(
-    files: Annotated[
-        Path,
-        typer.Option("--files", help="Folder with ICAP_BM_*.pdf and BE_BM_*.xlsx files."),
-    ],
-    output: Annotated[
-        Path,
-        typer.Option("--output", help="UTF-8 CSV output file."),
-    ],
-    force: Annotated[
-        bool,
-        typer.Option("--force", help="Overwrite an existing CSV output file."),
-    ] = False,
-) -> None:
-    """Read CNBV capital PDFs and bulletins and write verified rows to CSV."""
-    if not files.is_dir():
-        typer.echo(f"capital folder not found: {files}", err=True)
-        raise typer.Exit(code=1)
-    if output.exists() and not force:
-        typer.echo(f"output file exists (use --force to overwrite): {output}", err=True)
-        raise typer.Exit(code=1)
+def _read_capital_months(files: Path) -> tuple[tuple[CapitalMonth, ...], bool]:
     tables: list[CapitalTable] = []
     fatal = False
     for path in _capital_input_files(files):
@@ -391,6 +382,32 @@ def read_cnbv_capital(
         typer.echo(f"period {month.period} {month.status} banks={len(month.rows)}")
         for difference in month.differences:
             typer.echo(f"  difference: {difference}")
+    return months, fatal
+
+
+@app.command("read-cnbv-capital")
+def read_cnbv_capital(
+    files: Annotated[
+        Path,
+        typer.Option("--files", help="Folder with ICAP_BM_*.pdf and BE_BM_*.xlsx files."),
+    ],
+    output: Annotated[
+        Path,
+        typer.Option("--output", help="UTF-8 CSV output file."),
+    ],
+    force: Annotated[
+        bool,
+        typer.Option("--force", help="Overwrite an existing CSV output file."),
+    ] = False,
+) -> None:
+    """Read CNBV capital PDFs and bulletins and write verified rows to CSV."""
+    if not files.is_dir():
+        typer.echo(f"capital folder not found: {files}", err=True)
+        raise typer.Exit(code=1)
+    if output.exists() and not force:
+        typer.echo(f"output file exists (use --force to overwrite): {output}", err=True)
+        raise typer.Exit(code=1)
+    months, fatal = _read_capital_months(files)
     try:
         _write_capital_csv(output, months)
     except OSError as error:
@@ -909,6 +926,27 @@ def _render_banxico_csv(
     return buffer.getvalue(), row_count
 
 
+def _parse_banxico_content(
+    content: bytes,
+    *,
+    start: date | None,
+    end: date | None,
+    source_file: str,
+) -> SieResponse:
+    parsed = parse_sie_response(content, source_file=source_file)
+    if start is not None and end is not None:
+        if any(
+            not start <= item.date <= end
+            for series in parsed.series
+            for item in series.observations
+        ):
+            raise SieError("the response has dates outside the requested months")
+        for series in parsed.series:
+            if not series.observations:
+                raise SieError(f"series {series.series_id} has no data in the requested months")
+    return parsed
+
+
 @app.command("read-banxico")
 def read_banxico_command(
     from_period: Annotated[str, typer.Option("--from", help="First month in YYYY-MM format.")],
@@ -952,16 +990,12 @@ def read_banxico_command(
             _fail("banxico read failed", error)
 
     try:
-        parsed = parse_sie_response(content)
-        if any(
-            not start <= item.date <= end
-            for series in parsed.series
-            for item in series.observations
-        ):
-            raise SieError("the response has dates outside the requested months")
-        for series in parsed.series:
-            if not series.observations:
-                raise SieError(f"series {series.series_id} has no data in the requested months")
+        parsed = _parse_banxico_content(
+            content,
+            start=start,
+            end=end,
+            source_file="" if response_path is None else response_path.name,
+        )
         # A saved file does not say which address it came from.
         source_url = sie_url(start, end) if response_path is None else ""
         csv_text, row_count = _render_banxico_csv(
@@ -981,6 +1015,78 @@ def read_banxico_command(
     typer.echo(
         f"banxico csv written: rows={row_count} inflation_rows={inflation_count} output={output}"
     )
+
+
+def _read_sofipo_results(
+    files: Path,
+) -> tuple[list[SofipoSeriesResult], list[SofipoCapitalResult], int]:
+    workbook = files / "SH_Sofipos.xlsm"
+    pdf_paths = sorted(files.glob("ICAP_SOFIPOS_*.pdf"), key=lambda path: path.name)
+    exit_code = 0
+    series_results: list[SofipoSeriesResult] = []
+    capital_results: list[SofipoCapitalResult] = []
+    if not workbook.is_file():
+        typer.echo(f"series {workbook.name}: not found, so no history was read", err=True)
+    else:
+        try:
+            content = workbook.read_bytes()
+            series = parse_sofipo_series(content, workbook.name)
+        except (OSError, SofipoSourceError) as error:
+            code = getattr(error, "code", "file_read_error")
+            typer.echo(f"series {workbook.name}: error {code}: {error}", err=True)
+            exit_code = 1
+        else:
+            series_results.append(series)
+            good_months = {(item.period, item.company_code) for item in series.values}
+            failed_months = {
+                (item.period, item.company_code)
+                for item in series.failed_checks
+                if item.code
+                in ("accounting_identity_failed", "accounting_identity_incomplete")
+            }
+            typer.echo(
+                f"series {workbook.name}: values={len(series.values)} "
+                f"verified_company_months={len(good_months)} "
+                f"failed_company_months={len(failed_months)} "
+                f"failed_checks={len(series.failed_checks)}"
+            )
+            for failure in series.failed_checks:
+                typer.echo(
+                    f"  failed check: {failure.period} {failure.company_code} "
+                    f"{failure.code} {failure.reason}"
+                )
+    names: dict[str, str] = {}
+    for path in pdf_paths:
+        try:
+            content = path.read_bytes()
+            capital = parse_sofipo_capital(content, path.name)
+        except (OSError, SofipoSourceError) as error:
+            code = getattr(error, "code", "file_read_error")
+            typer.echo(f"capital {path.name}: error {code}: {error}", err=True)
+            exit_code = 1
+            continue
+        capital_results.append(capital)
+        counts = Counter(row.status for row in capital.rows)
+        total = capital.total_check
+        extras = ""
+        if total.net_capital_difference is not None and total.net_capital_difference != 0:
+            extras += f" total_net_diff={total.net_capital_difference}"
+        if total.requirement_difference is not None and total.requirement_difference != 0:
+            extras += f" total_req_diff={total.requirement_difference}"
+        typer.echo(
+            f"capital {path.name} {capital.period}: verified={counts['verified']} "
+            f"not_available={counts['not_available']} "
+            f"not_verified={counts['not_verified']}{extras}"
+        )
+        # A crossed code would show here as a name that changes; most changes are real renames.
+        for row in capital.rows:
+            if not row.code:
+                continue
+            before = names.get(row.code, row.printed_name)
+            names[row.code] = row.printed_name
+            if comparable_company_name(before) != comparable_company_name(row.printed_name):
+                typer.echo(f"  new name for {row.code}: {before} -> {row.printed_name}")
+    return series_results, capital_results, exit_code
 
 
 @app.command("read-cnbv-sofipo")
@@ -1016,76 +1122,25 @@ def read_cnbv_sofipo(
         typer.echo(f"file error: output directory unavailable: {error}", err=True)
         raise typer.Exit(code=1) from None
 
-    exit_code = 0
+    series_results, capital_results, exit_code = _read_sofipo_results(files)
     series_rows: list[dict[str, object]] = []
     capital_rows: list[dict[str, object]] = []
-    if not workbook.is_file():
-        typer.echo(f"series {workbook.name}: not found, so no history was read", err=True)
-    else:
-        try:
-            content = workbook.read_bytes()
-            digest = sha256(content).hexdigest()
-            series = parse_sofipo_series(content, workbook.name)
-        except (OSError, SofipoSourceError) as error:
-            code = getattr(error, "code", "file_read_error")
-            typer.echo(f"series {workbook.name}: error {code}: {error}", err=True)
-            exit_code = 1
-        else:
-            series_rows.extend(
-                iter_series_rows(series, source_file=workbook.name, source_sha256=digest)
+    for series in series_results:
+        series_rows.extend(
+            iter_series_rows(
+                series,
+                source_file=series.source_file,
+                source_sha256=series.source_sha256,
             )
-            good_months = {(item.period, item.company_code) for item in series.values}
-            failed_months = {
-                (item.period, item.company_code)
-                for item in series.failed_checks
-                if item.code
-                in ("accounting_identity_failed", "accounting_identity_incomplete")
-            }
-            typer.echo(
-                f"series {workbook.name}: values={len(series.values)} "
-                f"verified_company_months={len(good_months)} "
-                f"failed_company_months={len(failed_months)} "
-                f"failed_checks={len(series.failed_checks)}"
-            )
-            for failure in series.failed_checks:
-                typer.echo(
-                    f"  failed check: {failure.period} {failure.company_code} "
-                    f"{failure.code} {failure.reason}"
-                )
-    names: dict[str, str] = {}
-    for path in pdf_paths:
-        try:
-            content = path.read_bytes()
-            digest = sha256(content).hexdigest()
-            capital = parse_sofipo_capital(content, path.name)
-        except (OSError, SofipoSourceError) as error:
-            code = getattr(error, "code", "file_read_error")
-            typer.echo(f"capital {path.name}: error {code}: {error}", err=True)
-            exit_code = 1
-            continue
+        )
+    for capital in capital_results:
         capital_rows.extend(
-            iter_capital_rows(capital, source_file=path.name, source_sha256=digest)
+            iter_capital_rows(
+                capital,
+                source_file=capital.source_file,
+                source_sha256=capital.source_sha256,
+            )
         )
-        counts = Counter(row.status for row in capital.rows)
-        total = capital.total_check
-        extras = ""
-        if total.net_capital_difference is not None and total.net_capital_difference != 0:
-            extras += f" total_net_diff={total.net_capital_difference}"
-        if total.requirement_difference is not None and total.requirement_difference != 0:
-            extras += f" total_req_diff={total.requirement_difference}"
-        typer.echo(
-            f"capital {path.name} {capital.period}: verified={counts['verified']} "
-            f"not_available={counts['not_available']} "
-            f"not_verified={counts['not_verified']}{extras}"
-        )
-        # A crossed code would show here as a name that changes; most changes are real renames.
-        for row in capital.rows:
-            if not row.code:
-                continue
-            before = names.get(row.code, row.printed_name)
-            names[row.code] = row.printed_name
-            if comparable_company_name(before) != comparable_company_name(row.printed_name):
-                typer.echo(f"  new name for {row.code}: {before} -> {row.printed_name}")
     try:
         write_series_csv(series_path, series_rows)
         write_capital_csv(capital_path, capital_rows)
@@ -1094,6 +1149,119 @@ def read_cnbv_sofipo(
         raise typer.Exit(code=1) from None
     if exit_code:
         raise typer.Exit(code=1)
+
+
+@app.command("load-official-indicators")
+def load_official_indicators_command(
+    capital_files: Annotated[
+        Path | None,
+        typer.Option("--capital-files", help="Folder with ICAP_BM_*.pdf and BE_BM_*.xlsx files."),
+    ] = None,
+    sofipo_files: Annotated[
+        Path | None,
+        typer.Option("--sofipo-files", help="Folder with the SOFIPO workbook and PDFs."),
+    ] = None,
+    banxico_response: Annotated[
+        Path | None,
+        typer.Option("--banxico-response", help="Saved Banxico SIE JSON response file."),
+    ] = None,
+    accept_missing: Annotated[
+        bool,
+        typer.Option(
+            "--accept-missing",
+            help="Record that the source withdrew stored values. Review the list first.",
+        ),
+    ] = False,
+    config_dir: Path = Path("config"),
+) -> None:
+    """Load bank capital, SOFIPO, or Banxico indicators."""
+    selected = sum(
+        item is not None for item in (capital_files, sofipo_files, banxico_response)
+    )
+    if selected != 1:
+        raise typer.BadParameter(
+            "use exactly one of --capital-files, --sofipo-files, or --banxico-response"
+        )
+    database_url = _require_database(get_settings())
+    try:
+        git_sha = resolve_git_sha(config_dir)
+    except ProvenanceError as error:
+        _fail("reviewed configuration unavailable", error)
+    records: list[IndicatorRecord] = []
+    if capital_files is not None:
+        if not capital_files.is_dir():
+            typer.echo(f"capital folder not found: {capital_files}", err=True)
+            raise typer.Exit(code=1)
+        months, fatal = _read_capital_months(capital_files)
+        if fatal or any(month.status == "conflict" for month in months):
+            raise typer.Exit(code=1)
+        records.extend(bank_capital_records(months))
+    elif sofipo_files is not None:
+        if not sofipo_files.is_dir():
+            typer.echo(f"file error: source directory not found: {sofipo_files}", err=True)
+            raise typer.Exit(code=1)
+        workbook = sofipo_files / "SH_Sofipos.xlsm"
+        pdf_paths = sorted(sofipo_files.glob("ICAP_SOFIPOS_*.pdf"), key=lambda path: path.name)
+        if not workbook.is_file() and not pdf_paths:
+            typer.echo(f"file error: no SOFIPO source file in {sofipo_files}", err=True)
+            raise typer.Exit(code=1)
+        series_results, capital_results, exit_code = _read_sofipo_results(sofipo_files)
+        if exit_code:
+            raise typer.Exit(code=1)
+        for series in series_results:
+            records.extend(sofipo_series_records(series))
+        for capital in capital_results:
+            records.extend(sofipo_capital_records(capital))
+    else:
+        assert banxico_response is not None
+        try:
+            content = banxico_response.read_bytes()
+        except OSError:
+            _fail(
+                "official indicator load failed",
+                SieError("the saved response file could not be read"),
+            )
+        try:
+            parsed = _parse_banxico_content(
+                content,
+                start=None,
+                end=None,
+                source_file=banxico_response.name,
+            )
+            records.extend(banxico_records(parsed))
+        except (SieError, ValueError) as error:
+            _fail("official indicator load failed", error)
+    try:
+        with PostgresRepository(database_url).connection() as connection:
+            report = load_official_indicators(
+                connection, records, git_sha=git_sha, accept_missing=accept_missing
+            )
+    except (DatabasePreflightError, OfficialIndicatorsError) as error:
+        _fail("official indicator load failed", error)
+    typer.echo(
+        f"official indicators loaded: inserted={report.inserted} revised={report.revised} "
+        f"unchanged={report.unchanged} absent={report.absent}"
+    )
+    if report.absent:
+        typer.echo(
+            f"warning: {report.absent} stored values are not in these files; they were kept",
+            err=True,
+        )
+
+
+@app.command("publish-official-indicators")
+def publish_official_indicators_command() -> None:
+    """Make the public official indicators table match the latest revisions."""
+    database_url = _require_database(get_settings())
+    try:
+        with PostgresRepository(database_url).connection() as connection:
+            report = publish_official_indicators(connection)
+    except (DatabasePreflightError, OfficialIndicatorsError) as error:
+        _fail("official indicator publication failed", error)
+    typer.echo(
+        f"official indicators published: inserted={report.inserted} removed={report.removed} "
+        f"unchanged={report.unchanged}"
+    )
 
 
 if __name__ == "__main__":

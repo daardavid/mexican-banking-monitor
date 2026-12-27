@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, localcontext
 from fractions import Fraction
+from hashlib import sha256
 from typing import Final, NoReturn, cast
 
 import httpx
@@ -109,6 +110,8 @@ class SieSeries:
 @dataclass(frozen=True, slots=True)
 class SieResponse:
     series: tuple[SieSeries, ...]
+    source_file: str = ""
+    source_sha256: str = ""
 
     def by_code(self, code: str) -> SieSeries:
         for item in self.series:
@@ -250,7 +253,7 @@ def _parse_series(
     )
 
 
-def parse_sie_response(content: bytes) -> SieResponse:
+def parse_sie_response(content: bytes, *, source_file: str = "") -> SieResponse:
     """Parse and validate one official Banxico SIE JSON response."""
     if type(content) is not bytes:
         raise TypeError("content must be bytes")
@@ -278,7 +281,11 @@ def parse_sie_response(content: bytes) -> SieResponse:
     for definition in SERIES:
         if definition.series_id not in seen_ids:
             raise SieParseError(f"missing series {definition.series_id}")
-    return SieResponse(series=tuple(by_code[definition.code] for definition in SERIES))
+    return SieResponse(
+        series=tuple(by_code[definition.code] for definition in SERIES),
+        source_file=source_file,
+        source_sha256=sha256(content).hexdigest(),
+    )
 
 
 def sie_url(start: date, end: date) -> str:

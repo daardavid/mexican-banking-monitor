@@ -41,6 +41,7 @@ PR22_MIGRATION_NAME = "20261225210000_versioned_metric_engine_schema.sql"
 PR24_MIGRATION_NAME = "20261225233000_quality_review_workflow.sql"
 PR26_MIGRATION_NAME = "20261226003000_serving_query_layer.sql"
 PR32_MIGRATION_NAME = "20261226120000_metric_input_addressing.sql"
+OFFICIAL_INDICATORS_MIGRATION_NAME = "20261227010000_official_indicators.sql"
 HistoryRow = MIGRATION_SAFETY.HistoryRow
 Migration = MIGRATION_SAFETY.Migration
 MigrationValidationError = MIGRATION_SAFETY.MigrationValidationError
@@ -117,6 +118,7 @@ def test_repository_migrations_are_valid_and_legacy_is_immutable() -> None:
         PR24_MIGRATION_NAME,
         PR26_MIGRATION_NAME,
         PR32_MIGRATION_NAME,
+        OFFICIAL_INDICATORS_MIGRATION_NAME,
     ]
     pr22_text = migrations[10].path.read_text(encoding="utf-8")
     assert "create table metrics.metric_observations" in pr22_text
@@ -130,6 +132,22 @@ def test_repository_migrations_are_valid_and_legacy_is_immutable() -> None:
     assert "create view serving.current_metric_observations_v2" in pr32_text
     assert "create view serving.publishable_bank_metrics_v2" in pr32_text
     assert forbidden_operations(pr32_text) == []
+    official_text = migrations[14].path.read_text(encoding="utf-8")
+    official_normalized = " ".join(official_text.lower().split())
+    assert "create table reported.official_indicator_values" in official_text
+    assert "create table public.official_indicators_v1" in official_text
+    assert "append-only" in official_text
+    assert "grant select, insert on reported.official_indicator_values to service_role;" in (
+        official_normalized
+    )
+    assert "grant select on public.official_indicators_v1 to anon, authenticated;" in (
+        official_normalized
+    )
+    assert (
+        "grant select, insert, delete on public.official_indicators_v1 to service_role;"
+        in official_normalized
+    )
+    assert forbidden_operations(official_text) == []
     assert hashlib.sha256(pr18_content).hexdigest() == PR18_MIGRATION_SHA256
     assert legacy_sha256(content) == LEGACY_MIGRATION_SHA256
     assert legacy_sha256(content.replace(b"\n", b"\r\n")) == LEGACY_MIGRATION_SHA256

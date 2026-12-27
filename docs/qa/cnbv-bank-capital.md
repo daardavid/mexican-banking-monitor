@@ -1,7 +1,7 @@
 # CNBV bank capital (ICAP): how the values are checked
 
 `mbm read-cnbv-capital --files DIR --output FILE.csv` reads the monthly capital table of the banks from files that
-were already downloaded. It writes a CSV. **Nothing is stored in the database or published yet.**
+were already downloaded. It writes a CSV. `mbm load-official-indicators` can store the same values (ADR 0024); nothing is loaded in production.
 
 ## Why the values need a check
 

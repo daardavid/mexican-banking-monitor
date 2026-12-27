@@ -36,7 +36,9 @@ with expected_relations (schema_name, relation_name, expected_kind) as (
         ('registry', 'regulatory_concepts', 'r'),
         ('registry', 'regulatory_concept_scopes', 'r'),
         ('reported', 'reported_facts', 'r'),
-        ('reported', 'reported_facts_reported_fact_id_seq', 'S')
+        ('reported', 'reported_facts_reported_fact_id_seq', 'S'),
+        ('reported', 'official_indicator_values', 'r'),
+        ('reported', 'official_indicator_values_official_indicator_value_id_seq', 'S')
 )
 select
     format('%I.%I', expected.schema_name, expected.relation_name) as relation_name,
@@ -84,7 +86,9 @@ with expected_relations (schema_name, relation_name, expected_kind) as (
         ('registry', 'regulatory_concepts', 'r'),
         ('registry', 'regulatory_concept_scopes', 'r'),
         ('reported', 'reported_facts', 'r'),
-        ('reported', 'reported_facts_reported_fact_id_seq', 'S')
+        ('reported', 'reported_facts_reported_fact_id_seq', 'S'),
+        ('reported', 'official_indicator_values', 'r'),
+        ('reported', 'official_indicator_values_official_indicator_value_id_seq', 'S')
 ), relation_gate as (
     select bool_and(actual.oid is not null and actual.relkind = expected.expected_kind::"char")
         as valid
@@ -370,10 +374,12 @@ with expected_relations (schema_name, relation_name, expected_kind) as (
         )
         and (
             select
-                count(*) = 2
+                count(*) = 4
                 and bool_and((relation.relname, relation.relkind::text) in (
                     ('reported_facts', 'r'),
-                    ('reported_facts_reported_fact_id_seq', 'S')
+                    ('reported_facts_reported_fact_id_seq', 'S'),
+                    ('official_indicator_values', 'r'),
+                    ('official_indicator_values_official_indicator_value_id_seq', 'S')
                 ))
             from pg_catalog.pg_class relation
             join pg_catalog.pg_namespace namespace
@@ -422,7 +428,8 @@ with expected_relations (schema_name, relation_name, expected_kind) as (
                   'regulatory_concept_scopes'
               )
         )
-        and pg_catalog.to_regclass('public.regulatory_bank_metrics_v1') is not null as valid
+        and pg_catalog.to_regclass('public.regulatory_bank_metrics_v1') is not null
+        and pg_catalog.to_regclass('public.official_indicators_v1') is not null as valid
 ), rls_gate as (
     select relation.relrowsecurity as valid
     from pg_catalog.pg_class relation
@@ -855,10 +862,12 @@ with evidence_columns_gate as (
         )
         and (
             select
-                count(*) = 2
+                count(*) = 4
                 and bool_and((reported_relation.relname, reported_relation.relkind::text) in (
                     ('reported_facts', 'r'),
-                    ('reported_facts_reported_fact_id_seq', 'S')
+                    ('reported_facts_reported_fact_id_seq', 'S'),
+                    ('official_indicator_values', 'r'),
+                    ('official_indicator_values_official_indicator_value_id_seq', 'S')
                 ))
             from pg_catalog.pg_class reported_relation
             join pg_catalog.pg_namespace reported_namespace
@@ -887,7 +896,8 @@ with evidence_columns_gate as (
             where audit_namespace.nspname = 'audit'
               and audit_relation.relkind in ('r', 'p', 'v', 'm', 'S', 'f')
         )
-        and pg_catalog.to_regclass('public.regulatory_bank_metrics_v1') is not null as valid
+        and pg_catalog.to_regclass('public.regulatory_bank_metrics_v1') is not null
+        and pg_catalog.to_regclass('public.official_indicators_v1') is not null as valid
     from pg_catalog.pg_class relation
     join pg_catalog.pg_namespace namespace on namespace.oid = relation.relnamespace
     where namespace.nspname = 'evidence'
@@ -1537,7 +1547,8 @@ with audit_columns_gate as (
         and pg_catalog.to_regclass('audit.quality_issues') is not null
         and pg_catalog.to_regclass('audit.review_decisions') is not null
         and pg_catalog.to_regclass('registry.institutions') is not null
-        and pg_catalog.to_regclass('public.regulatory_bank_metrics_v1') is not null as valid
+        and pg_catalog.to_regclass('public.regulatory_bank_metrics_v1') is not null
+        and pg_catalog.to_regclass('public.official_indicators_v1') is not null as valid
     from pg_catalog.pg_class relation
     join pg_catalog.pg_namespace namespace on namespace.oid = relation.relnamespace
     where namespace.nspname = 'audit'
@@ -2860,7 +2871,8 @@ with pr14_extension_gate as (
         and pg_catalog.to_regclass('serving.current_publishable_facts') is not null
         and pg_catalog.to_regclass('audit.quality_issues') is not null
         and pg_catalog.to_regclass('audit.review_decisions') is not null
-        and pg_catalog.to_regclass('public.regulatory_bank_metrics_v1') is not null as valid
+        and pg_catalog.to_regclass('public.regulatory_bank_metrics_v1') is not null
+        and pg_catalog.to_regclass('public.official_indicators_v1') is not null as valid
 )
 select
     pr14_extension_gate.valid as pr14_extension_gate,
@@ -3902,7 +3914,8 @@ with pr15_columns_gate as (
         and pg_catalog.to_regclass('semantic.concept_mapping_versions') is not null
         and pg_catalog.to_regclass('semantic.canonical_observations_v1') is not null
         and pg_catalog.to_regclass('metrics.metric_definitions') is not null
-        and pg_catalog.to_regclass('public.regulatory_bank_metrics_v1') is not null as valid
+        and pg_catalog.to_regclass('public.regulatory_bank_metrics_v1') is not null
+        and pg_catalog.to_regclass('public.official_indicators_v1') is not null as valid
 )
 select
     pr15_columns_gate.valid as pr15_columns_gate,
