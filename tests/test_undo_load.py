@@ -818,7 +818,8 @@ def test_restore_accepts_again_only_the_facts_of_that_undo(
             )
 
         assert run("Wrong file.").revoked == TWO_MONTH_FACTS
-        assert run("Nothing to restore.", "Another reason.").restored == 0
+        with pytest.raises(UndoLoadError, match="that exact reason"):
+            run("Nothing to restore.", "Another reason.")
         report = run("The file was right.", "Wrong file.")
         assert (report.revoked, report.restored) == (0, TWO_MONTH_FACTS)
         assert run("Again.", "Wrong file.").restored == 0

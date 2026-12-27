@@ -67,7 +67,9 @@ Run the same selection again with `--execute`, the same `--actor`, a new `--reas
 `--restore-reason` with the exact reason that the undo recorded. It accepts again only the facts that
 this undo revoked, and refuses if one of them has an open `BLOCKER`. Then run `mbm calculate-metrics`
 and `mbm publish-metrics`, or the load workflow, to bring the public rows back. The restored facts now
-have a decision of a person, so a second undo does not touch them.
+have a decision of a person, so a second undo does not touch them, and the public `inputs` of those
+rows show `accepted_by: HUMAN` and a new `accepted_at`. The dry run does not take `--restore-reason`:
+its `already_revoked` count tells how many facts of the load are revoked.
 
 ## Limits
 

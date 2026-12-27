@@ -460,6 +460,11 @@ def undo_load(
             "nothing was changed.",
         )
 
+    if undone_by is not None and not undone_ids and summary.already_revoked > 0:
+        raise UndoLoadError(
+            "nothing_to_restore",
+            "No revoked fact of this load has that actor and that exact reason.",
+        )
     if undone_by is not None and _has_open_blocker(connection, undone_ids):
         raise UndoLoadError(
             "open_blocker",

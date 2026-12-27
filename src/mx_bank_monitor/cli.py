@@ -615,6 +615,8 @@ def undo_load_command(
         raise typer.BadParameter(
             "--execute requires --expect-facts, --expect-sha256, --actor, and --reason"
         )
+    if restore_reason is not None and not execute:
+        raise typer.BadParameter("--restore-reason needs --execute; run the dry run without it")
 
     database_url = _require_database(get_settings())
     if not execute:
