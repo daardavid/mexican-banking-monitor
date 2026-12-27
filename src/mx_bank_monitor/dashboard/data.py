@@ -872,7 +872,7 @@ def split_low_amounts(
                 (base_inputs[role].value for role in spec.base_roles),
                 Decimal(0),
             )
-            threshold = definition.minimum_amount
+            threshold = definition.minimum_amount * spec.base_divisor
         for role in spec.base_roles:
             if base_inputs[role].unit_code != definition.unit_code:
                 raise DashboardDataError(

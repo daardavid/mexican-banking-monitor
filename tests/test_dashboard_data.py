@@ -1553,15 +1553,52 @@ def test_split_low_amounts_uses_exact_sum_and_checks_inputs() -> None:
         split_low_amounts((wrong_unit,), document)
 
 
+def _twelve_balance_inputs(total: Decimal) -> list[tuple[str, str, str]]:
+    fixed = [Decimal("200000000") + Decimal(index) * Decimal("1000000") for index in range(11)]
+    balances = [*fixed, total - sum(fixed, Decimal(0))]
+    assert len(set(balances)) == 12
+    return [
+        (f"balance_m{index:02d}", format(value, "f"), "MXN")
+        for index, value in enumerate(balances)
+    ]
+
+
+@pytest.mark.parametrize("metric_code", ["return_on_assets", "return_on_equity"])
+def test_split_low_amounts_uses_average_of_twelve_balances(metric_code: str) -> None:
+    document = load_analytics_config(DEFAULT_ANALYTICS_PATH).document
+    assert document is not None
+
+    below = _row_with_base_inputs(
+        metric_code=metric_code,
+        observation_id=1,
+        inputs=_twelve_balance_inputs(Decimal("2999999999.99")),
+    )
+    equal = _row_with_base_inputs(
+        metric_code=metric_code,
+        observation_id=2,
+        inputs=_twelve_balance_inputs(Decimal("3000000000.00")),
+    )
+    above = _row_with_base_inputs(
+        metric_code=metric_code,
+        observation_id=3,
+        inputs=_twelve_balance_inputs(Decimal("3000000000.01")),
+    )
+    visible, hidden = split_low_amounts((below, equal, above), document)
+    assert visible == (equal, above)
+    assert hidden == (below,)
+
+
 def test_minimum_amount_note_is_built_from_the_configured_amount() -> None:
     document = load_analytics_config(DEFAULT_ANALYTICS_PATH).document
     assert document is not None
     digest = analytics_definition_hash(document.minimum_amounts[0])[:12]
     assert format_minimum_amount_note_es(document, "loans_to_deposits") == (
         "No se muestra el indicador de un banco cuando el monto entre el que se divide es "
-        f"menor a 250 millones de pesos. Regla `minimum_ratio_base` v1 ({digest})."
+        f"menor a 250 millones de pesos. Regla `minimum_ratio_base` v2 ({digest})."
     )
     assert format_minimum_amount_note_es(document, "delinquency_ratio") is not None
+    assert format_minimum_amount_note_es(document, "return_on_assets") is not None
+    assert format_minimum_amount_note_es(document, "return_on_equity") is not None
     assert format_minimum_amount_note_es(document, "loans_market_share") is None
     assert format_minimum_amount_note_es(document, "unknown_metric") is None
 

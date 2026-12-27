@@ -397,17 +397,20 @@ def test_repository_config_bundle_is_valid_and_deterministic() -> None:
     assert len(first.analytics.minimum_amounts) == 1
     minimum = first.analytics.minimum_amounts[0]
     assert minimum.code == "minimum_ratio_base"
-    assert minimum.definition_version == 1
+    assert minimum.definition_version == 2
     assert minimum.lifecycle.value == "active"
     assert minimum.minimum_amount == Decimal("250000000")
     assert minimum.unit_code == "MXN"
+    balance_roles = tuple(f"balance_m{index:02d}" for index in range(12))
     assert [
-        (spec.metric_code, spec.base_roles) for spec in minimum.metrics
+        (spec.metric_code, spec.base_roles, spec.base_divisor) for spec in minimum.metrics
     ] == [
-        ("loans_to_deposits", ("denominator",)),
-        ("delinquency_ratio", ("stage_3", "stages_1_2")),
-        ("loans_yoy_growth", ("base",)),
-        ("deposits_yoy_growth", ("base",)),
+        ("loans_to_deposits", ("denominator",), 1),
+        ("delinquency_ratio", ("stage_3", "stages_1_2"), 1),
+        ("loans_yoy_growth", ("base",), 1),
+        ("deposits_yoy_growth", ("base",), 1),
+        ("return_on_assets", balance_roles, 12),
+        ("return_on_equity", balance_roles, 12),
     ]
     assert "formula:" not in (repository_root / "config" / "metrics.yml").read_text(
         encoding="utf-8"
@@ -1305,7 +1308,28 @@ def test_analytics_minimum_amount_validation_and_hash(tmp_path: Path) -> None:
     assert len(bundle.analytics.minimum_amounts) == 1
     minimum = bundle.analytics.minimum_amounts[0]
     assert minimum.minimum_amount == Decimal("250000000")
+    assert minimum.metrics[0].base_divisor == 1
     assert len(analytics_definition_hash(minimum)) == 64
+
+    # A base divisor is a strict positive integer.
+    item = _minimum_amount()
+    item["metrics"][0]["base_divisor"] = 12
+    documents["analytics.yml"]["minimum_amounts"] = [item]
+    _write_bundle(config_dir, documents)
+    assert load_config_bundle(config_dir).analytics.minimum_amounts[0].metrics[0].base_divisor == 12
+
+    for bad_divisor, match in (
+        (0, "greater than or equal to 1"),
+        (True, "valid integer"),
+        ("12", "valid integer"),
+        (1.5, "valid integer"),
+    ):
+        item = _minimum_amount()
+        item["metrics"][0]["base_divisor"] = bad_divisor
+        documents["analytics.yml"]["minimum_amounts"] = [item]
+        _write_bundle(config_dir, documents)
+        with pytest.raises(ConfigValidationError, match=match):
+            load_config_bundle(config_dir)
 
     # Extra fields are rejected.
     extra = _minimum_amount()
