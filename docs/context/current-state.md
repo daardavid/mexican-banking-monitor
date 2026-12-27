@@ -343,6 +343,14 @@ not a changelog and does not make the roadmap executable.
   the bank capital and SOFIPO indicators are loaded; no Banxico indicator is (see "Production data").
 - `feat/official-indicators-dashboard` adds the bank capital, SOFIPO, and CETES/inflation/UDI
   views to the local dashboard only; nothing is published.
+- `perf/dashboard-loading` keeps every displayed value, text, and order of the “Indicadores de
+  bancos” screen unchanged while loading light rows without `inputs`; it loads each metric's
+  light inputs only when needed (active-alert metrics at load and the selected metric on demand)
+  tied to the loaded row count and newest `published_at`, fetches alert driver rows in one paged
+  request per metric (reused by the selected detail row when present), confirms exact count and
+  newest `published_at` around parallel paged reads, and caches the immutable dataset with
+  `st.cache_resource`. Synthetic 18,000-row profiling removed repeated full scans and per-row
+  decimal contexts from dashboard processing.
 - `feat/undo-load` adds `mbm undo-load` and the manual `Undo CNBV load` workflow to undo one CNBV
   load by appending human `REVOKE` decisions in batches, dry run by default
   (`docs/operations/undo-load.md`). No database migration. Not run in production.

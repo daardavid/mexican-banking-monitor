@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable, Iterator
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -12,13 +14,20 @@ import pytest
 import streamlit as st
 from streamlit.testing.v1 import AppTest
 
-from mx_bank_monitor.config.loader import load_analytics_document
+from mx_bank_monitor.config.loader import (
+    ConfigValidationError,
+    load_analytics_document,
+)
 from mx_bank_monitor.config.models import (
     analytics_definition_hash,
     percentile_definition_hash,
 )
 from mx_bank_monitor.dashboard import data as dashboard_data
-from mx_bank_monitor.dashboard.data import DEFAULT_ANALYTICS_PATH, LOW_AMOUNT_TEXT_ES
+from mx_bank_monitor.dashboard.data import (
+    DEFAULT_ANALYTICS_PATH,
+    LOW_AMOUNT_TEXT_ES,
+    PUBLIC_METRIC_COLUMNS,
+)
 from mx_bank_monitor.settings import get_settings
 
 APP_PATH = (
@@ -49,11 +58,15 @@ def _isolated_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[N
         monkeypatch.delenv(name, raising=False)
     get_settings.cache_clear()
     st.cache_data.clear()
+    st.cache_resource.clear()
+    dashboard_data._minimum_input_plan_for_path.cache_clear()
     try:
         yield
     finally:
         get_settings.cache_clear()
         st.cache_data.clear()
+        st.cache_resource.clear()
+        dashboard_data._minimum_input_plan_for_path.cache_clear()
 
 
 def _install_mock_http(
@@ -150,14 +163,7 @@ def _row(
     }
 
 
-def _json_response(request: httpx.Request, rows: list[dict[str, Any]]) -> httpx.Response:
-    if not rows:
-        return httpx.Response(
-            200,
-            content=b"[]",
-            headers={"Content-Range": "*/0"},
-            request=request,
-        )
+def _encode_raw_metric_value(rows: list[dict[str, Any]]) -> bytes:
     items: list[str] = []
     for row in rows:
         placeholder = "__EXACT_NUM__"
@@ -166,11 +172,137 @@ def _json_response(request: httpx.Request, rows: list[dict[str, Any]]) -> httpx.
             f'"{placeholder}"', raw_num
         )
         items.append(encoded)
-    body = ("[" + ",".join(items) + "]").encode("utf-8")
+    return ("[" + ",".join(items) + "]").encode("utf-8")
+
+
+def _filter_values(param: str | None) -> set[str] | None:
+    if param is None:
+        return None
+    if param.startswith("eq."):
+        return {param[3:]}
+    if param.startswith("in.(") and param.endswith(")"):
+        inner = param[4:-1]
+        return set(inner.split(",")) if inner else set()
+    return None
+
+
+def _json_response(request: httpx.Request, rows: list[dict[str, Any]]) -> httpx.Response:
+    """Emulate the small part of PostgREST the dashboard uses."""
+    select = request.url.params.get("select", "")
+    limit = int(request.url.params.get("limit", "1000"))
+    offset = int(request.url.params.get("offset", "0"))
+    ordered = sorted(
+        rows,
+        key=lambda row: (
+            row["metric_code"],
+            row["institution_code"],
+            row["period_end"],
+        ),
+    )
+    if select == "published_at":
+        if not ordered:
+            return httpx.Response(
+                200,
+                content=b"[]",
+                headers={"Content-Range": "*/0"},
+                request=request,
+            )
+        newest = max(row["published_at"] for row in ordered)
+        return httpx.Response(
+            200,
+            content=json.dumps([{"published_at": newest}]).encode("utf-8"),
+            headers={"Content-Range": f"0-0/{len(ordered)}"},
+            request=request,
+        )
+    if "->>" in select:
+        metric_code = request.url.params["metric_code"].removeprefix("eq.")
+        scoped = [row for row in ordered if row["metric_code"] == metric_code]
+        total = len(scoped)
+        if offset >= total and offset > 0:
+            return httpx.Response(
+                416,
+                content=b"{}",
+                headers={"Content-Range": f"*/{total}"},
+                request=request,
+            )
+        chunk = scoped[offset : offset + limit]
+        indices = sorted({int(match) for match in re.findall(r"i(\d+)[rvu]:", select)})
+        items: list[dict[str, Any]] = []
+        for row in chunk:
+            item: dict[str, Any] = {
+                "metric_code": row["metric_code"],
+                "institution_code": row["institution_code"],
+                "period_end": row["period_end"],
+            }
+            raw_inputs = row.get("inputs", [])
+            for index in indices:
+                if index < len(raw_inputs):
+                    item[f"i{index}r"] = raw_inputs[index].get("role")
+                    item[f"i{index}v"] = raw_inputs[index].get("value")
+                    item[f"i{index}u"] = raw_inputs[index].get("unit_code")
+                else:
+                    item[f"i{index}r"] = None
+                    item[f"i{index}v"] = None
+                    item[f"i{index}u"] = None
+            items.append(item)
+        end = offset + len(chunk) - 1
+        return httpx.Response(
+            206 if end < total - 1 else 200,
+            content=json.dumps(items).encode("utf-8"),
+            headers={"Content-Range": f"{offset}-{end}/{total}"},
+            request=request,
+        )
+    metric_filter = _filter_values(request.url.params.get("metric_code"))
+    institution_filter = _filter_values(request.url.params.get("institution_code"))
+    period_filter = _filter_values(request.url.params.get("period_end"))
+    if metric_filter is not None and institution_filter is not None and period_filter is not None:
+        matched = [
+            row
+            for row in ordered
+            if row["metric_code"] in metric_filter
+            and row["institution_code"] in institution_filter
+            and row["period_end"] in period_filter
+        ]
+        total = len(matched)
+        if total == 0:
+            return httpx.Response(
+                200,
+                content=b"[]",
+                headers={"Content-Range": "*/0"},
+                request=request,
+            )
+        if offset >= total and offset > 0:
+            return httpx.Response(
+                416,
+                content=b"{}",
+                headers={"Content-Range": f"*/{total}"},
+                request=request,
+            )
+        chunk = matched[offset : offset + limit]
+        end = offset + len(chunk) - 1
+        return httpx.Response(
+            206 if end < total - 1 else 200,
+            content=_encode_raw_metric_value(chunk),
+            headers={"Content-Range": f"{offset}-{end}/{total}"},
+            request=request,
+        )
+    total = len(ordered)
+    if offset >= total and offset > 0:
+        return httpx.Response(
+            416,
+            content=b"{}",
+            headers={"Content-Range": f"*/{total}"},
+            request=request,
+        )
+    chunk = [
+        {key: value for key, value in row.items() if key != "inputs"}
+        for row in ordered[offset : offset + limit]
+    ]
+    end = offset + len(chunk) - 1
     return httpx.Response(
-        200,
-        content=body,
-        headers={"Content-Range": f"0-{len(rows) - 1}/{len(rows)}"},
+        206 if end < total - 1 else 200,
+        content=_encode_raw_metric_value(chunk),
+        headers={"Content-Range": f"{offset}-{end}/{total}"},
         request=request,
     )
 
@@ -368,9 +500,25 @@ def test_app_normal_data_with_missing_bank_proxy_and_gap(monkeypatch: pytest.Mon
     at = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
 
     assert not at.exception
-    assert len(requests) == 1
-    assert requests[0].headers["apikey"] == PUBLISHABLE_KEY
-    assert "authorization" not in requests[0].headers
+    main_requests = [
+        request
+        for request in requests
+        if "inputs" not in request.url.params.get("select", "").split(",")
+        and "->>" not in request.url.params.get("select", "")
+        and request.url.params.get("select") != "published_at"
+    ]
+    assert len(main_requests) == 1
+    detail_requests = [
+        request
+        for request in requests
+        if request.url.params.get("select") == ",".join(PUBLIC_METRIC_COLUMNS)
+    ]
+    assert len(detail_requests) == 1
+    assert detail_requests[0].url.params["metric_code"] == "eq.loans_to_deposits"
+    assert detail_requests[0].url.params["institution_code"] == "in.(bank_alpha)"
+    assert detail_requests[0].url.params["period_end"] == "in.(2026-06-30)"
+    assert all(request.headers["apikey"] == PUBLISHABLE_KEY for request in requests)
+    assert all("authorization" not in request.headers for request in requests)
 
     assert [el.value for el in at.title] == ["Monitor Bancario"]
     captions = [el.value for el in at.caption]
@@ -1353,3 +1501,571 @@ def test_app_shows_no_value_when_the_minimum_amount_cannot_be_checked(
         "Intenta de nuevo más tarde."
     ]
     assert "95.00%" not in _collect_page_text(at)
+
+
+def test_app_minimum_rule_fails_closed_when_config_bundle_fails_and_recovers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("MBM_SUPABASE_URL", BASE_URL)
+    monkeypatch.setenv("MBM_SUPABASE_PUBLISHABLE_KEY", PUBLISHABLE_KEY)
+    row = _row(
+        institution_code="bank_alfa",
+        institution_label="Banco Alfa",
+        period_end="2026-06-30",
+        observation_id=1,
+        metric_value="0.950000000000000000",
+    )
+    row["inputs"][0]["value"] = "2000.00"
+    _install_mock_http(monkeypatch, lambda req: _json_response(req, [row]))
+    real_load_config_bundle = dashboard_data.load_config_bundle
+
+    def failing_bundle(config_dir: Path) -> Any:
+        raise ConfigValidationError("broken test bundle")
+
+    monkeypatch.setattr(dashboard_data, "load_config_bundle", failing_bundle)
+    at = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
+
+    assert not at.exception
+    assert [item.value for item in at.error] == [
+        "No fue posible revisar los montos mínimos de los indicadores. "
+        "Intenta de nuevo más tarde."
+    ]
+    assert "95.00%" not in _collect_page_text(at)
+
+    monkeypatch.setattr(dashboard_data, "load_config_bundle", real_load_config_bundle)
+    at.run()
+
+    assert not at.exception
+    assert not at.error
+    page_text = _collect_page_text(at)
+    assert "95.00%" not in page_text
+    assert LOW_AMOUNT_TEXT_ES in page_text
+
+
+def test_app_light_input_change_once_reloads_and_shows_new_publication(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("MBM_SUPABASE_URL", BASE_URL)
+    monkeypatch.setenv("MBM_SUPABASE_PUBLISHABLE_KEY", PUBLISHABLE_KEY)
+    old_row = _row(
+        institution_code="bank_alpha",
+        institution_label="Banco Alfa",
+        period_end="2026-06-30",
+        observation_id=1,
+        metric_value="0.950000000000000000",
+    )
+    old_row["inputs"][1]["value"] = "500000000"
+    new_row = {
+        **old_row,
+        "metric_value": "0.880000000000000000",
+        "published_at": "2026-06-30T19:30:00+00:00",
+    }
+    dataset = [old_row]
+    changed = False
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal changed
+        if "->>" in request.url.params.get("select", "") and not changed:
+            changed = True
+            dataset[:] = [new_row]
+        return _json_response(request, dataset)
+
+    requests = _install_mock_http(monkeypatch, handler)
+    at = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
+
+    assert not at.exception
+    assert not at.error
+    page_text = _collect_page_text(at)
+    assert "88.00%" in page_text
+    assert "95.00%" not in page_text
+    main_select = ",".join(
+        column for column in PUBLIC_METRIC_COLUMNS if column != "inputs"
+    )
+    assert (
+        len(
+            [
+                request
+                for request in requests
+                if request.url.params.get("select") == main_select
+            ]
+        )
+        == 2
+    )
+    _assert_no_secrets(at)
+
+
+def test_app_light_input_change_always_shows_error_with_bounded_requests(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("MBM_SUPABASE_URL", BASE_URL)
+    monkeypatch.setenv("MBM_SUPABASE_PUBLISHABLE_KEY", PUBLISHABLE_KEY)
+    row = _row(
+        institution_code="bank_alpha",
+        institution_label="Banco Alfa",
+        period_end="2026-06-30",
+        observation_id=1,
+        metric_value="0.950000000000000000",
+    )
+    row["inputs"][1]["value"] = "500000000"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "->>" in request.url.params.get("select", ""):
+            return httpx.Response(
+                200,
+                content=json.dumps(
+                    [
+                        {
+                            "metric_code": "loans_to_deposits",
+                            "institution_code": "bank_other",
+                            "period_end": "2026-06-30",
+                            "i0r": "numerator",
+                            "i0v": "400000000",
+                            "i0u": "MXN",
+                            "i1r": "denominator",
+                            "i1v": "500000000",
+                            "i1u": "MXN",
+                        }
+                    ]
+                ).encode("utf-8"),
+                headers={"Content-Range": "0-0/1"},
+                request=request,
+            )
+        return _json_response(request, [row])
+
+    requests = _install_mock_http(monkeypatch, handler)
+    at = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
+
+    assert not at.exception
+    assert [item.value for item in at.error] == [
+        "No fue posible revisar los montos mínimos de los indicadores. "
+        "Intenta de nuevo más tarde."
+    ]
+    assert "95.00%" not in _collect_page_text(at)
+    main_select = ",".join(
+        column for column in PUBLIC_METRIC_COLUMNS if column != "inputs"
+    )
+    assert (
+        len(
+            [
+                request
+                for request in requests
+                if request.url.params.get("select") == main_select
+            ]
+        )
+        == 2
+    )
+    assert len(requests) <= 12
+    _assert_no_secrets(at)
+
+
+def test_app_detail_change_once_reloads_general_data(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("MBM_SUPABASE_URL", BASE_URL)
+    monkeypatch.setenv("MBM_SUPABASE_PUBLISHABLE_KEY", PUBLISHABLE_KEY)
+    old_row = _row(
+        institution_code="bank_alpha",
+        institution_label="Banco Alfa",
+        period_end="2026-06-30",
+        observation_id=1,
+        metric_value="0.950000000000000000",
+    )
+    old_row["inputs"][1]["value"] = "500000000"
+    new_row = {
+        **old_row,
+        "metric_value": "0.880000000000000000",
+        "published_at": "2026-06-30T19:30:00+00:00",
+    }
+    dataset = [old_row]
+    full_select = ",".join(PUBLIC_METRIC_COLUMNS)
+    changed = False
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal changed
+        if request.url.params.get("select") == full_select and not changed:
+            changed = True
+            dataset[:] = [new_row]
+        return _json_response(request, dataset)
+
+    _install_mock_http(monkeypatch, handler)
+    at = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
+
+    assert not at.exception
+    assert not at.error
+    page_text = _collect_page_text(at)
+    assert "88.00%" in page_text
+    assert "95.00%" not in page_text
+    _assert_no_secrets(at)
+
+
+def test_app_fetches_full_inputs_only_for_the_selected_row(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("MBM_SUPABASE_URL", BASE_URL)
+    monkeypatch.setenv("MBM_SUPABASE_PUBLISHABLE_KEY", PUBLISHABLE_KEY)
+    dataset = [
+        _row(
+            institution_code="bank_alpha",
+            institution_label="Banco Alfa",
+            period_end="2026-06-30",
+            observation_id=1,
+            metric_value="0.950000000000000000",
+        ),
+        _row(
+            institution_code="bank_beta",
+            institution_label="Banco Beta",
+            period_end="2026-06-30",
+            observation_id=2,
+            metric_value="0.900000000000000000",
+        ),
+    ]
+    requests = _install_mock_http(monkeypatch, lambda req: _json_response(req, dataset))
+
+    at = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
+    assert not at.exception
+    full_select = ",".join(PUBLIC_METRIC_COLUMNS)
+    main_select = ",".join(
+        column for column in PUBLIC_METRIC_COLUMNS if column != "inputs"
+    )
+    main_requests = [
+        request for request in requests if request.url.params.get("select") == main_select
+    ]
+    light_requests = [
+        request for request in requests if "->>" in request.url.params.get("select", "")
+    ]
+    detail_requests = [
+        request for request in requests if request.url.params.get("select") == full_select
+    ]
+    assert len(main_requests) == 1
+    assert "inputs" not in main_requests[0].url.params["select"].split(",")
+    assert len(light_requests) == 1
+    assert len(detail_requests) == 1
+    detail = detail_requests[0]
+    assert detail.url.params["metric_code"] == "eq.loans_to_deposits"
+    assert detail.url.params["institution_code"] == "in.(bank_alpha)"
+    assert detail.url.params["period_end"] == "in.(2026-06-30)"
+    assert all(
+        "bank_beta" not in request.url.params.get("institution_code", "")
+        for request in detail_requests
+    )
+
+    # A filter change reuses the cached general dataset and fetches only the new row detail.
+    at.selectbox[1].select("Banco Beta").run()
+    assert not at.exception
+    detail_requests = [
+        request for request in requests if request.url.params.get("select") == full_select
+    ]
+    assert len(detail_requests) == 2
+    assert detail_requests[1].url.params["institution_code"] == "in.(bank_beta)"
+    assert (
+        len(
+            [
+                request
+                for request in requests
+                if request.url.params.get("select") == main_select
+            ]
+        )
+        == 1
+    )
+
+    # Going back to the first bank uses the cached row detail without another request.
+    at.selectbox[1].select("Banco Alfa").run()
+    assert not at.exception
+    assert (
+        len(
+            [
+                request
+                for request in requests
+                if request.url.params.get("select") == full_select
+            ]
+        )
+        == 2
+    )
+
+
+@pytest.mark.parametrize(
+    ("field", "detail_value"),
+    [
+        ("metric_value", "0.950000000000000001"),
+        ("published_at", "2026-06-30T19:30:00+00:00"),
+        ("metric_definition_version", 2),
+    ],
+)
+def test_app_detail_mismatch_shows_load_error_not_empty_table(
+    monkeypatch: pytest.MonkeyPatch,
+    field: str,
+    detail_value: Any,
+) -> None:
+    monkeypatch.setenv("MBM_SUPABASE_URL", BASE_URL)
+    monkeypatch.setenv("MBM_SUPABASE_PUBLISHABLE_KEY", PUBLISHABLE_KEY)
+    dataset = [
+        _row(
+            institution_code="bank_alpha",
+            institution_label="Banco Alfa",
+            period_end="2026-06-30",
+            observation_id=1,
+            metric_value="0.950000000000000000",
+        )
+    ]
+    full_select = ",".join(PUBLIC_METRIC_COLUMNS)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.params.get("select") == full_select:
+            changed = {**dataset[0], field: detail_value}
+            return httpx.Response(
+                200,
+                content=_encode_raw_metric_value([changed]),
+                headers={"Content-Range": "0-0/1"},
+                request=request,
+            )
+        return _json_response(request, dataset)
+
+    _install_mock_http(monkeypatch, handler)
+    at = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
+
+    assert not at.exception
+    assert [item.value for item in at.error] == [
+        "No fue posible cargar los indicadores publicados en este momento. "
+        "Intenta de nuevo más tarde."
+    ]
+    assert "De dónde sale este dato" not in [expander.label for expander in at.expander]
+    assert all(
+        "Concepto" not in list(table.value.columns) for table in at.dataframe
+    )
+    _assert_no_secrets(at)
+
+
+def test_app_detail_failure_shows_load_error_not_empty_table(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("MBM_SUPABASE_URL", BASE_URL)
+    monkeypatch.setenv("MBM_SUPABASE_PUBLISHABLE_KEY", PUBLISHABLE_KEY)
+    dataset = [
+        _row(
+            institution_code="bank_alpha",
+            institution_label="Banco Alfa",
+            period_end="2026-06-30",
+            observation_id=1,
+            metric_value="0.950000000000000000",
+        )
+    ]
+    full_select = ",".join(PUBLIC_METRIC_COLUMNS)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.params.get("select") == full_select:
+            return httpx.Response(
+                503,
+                content=BACKEND_BODY_SENTINEL.encode(),
+                request=request,
+            )
+        return _json_response(request, dataset)
+
+    _install_mock_http(monkeypatch, handler)
+    at = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
+
+    assert not at.exception
+    assert [item.value for item in at.error] == [
+        "No fue posible cargar los indicadores publicados en este momento. "
+        "Intenta de nuevo más tarde."
+    ]
+    assert "De dónde sale este dato" not in [expander.label for expander in at.expander]
+    assert all(
+        "Concepto" not in list(table.value.columns) for table in at.dataframe
+    )
+    _assert_no_secrets(at)
+
+def test_app_fetches_alert_details_in_one_request_per_metric_and_reuses_selected_row(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("MBM_SUPABASE_URL", BASE_URL)
+    monkeypatch.setenv("MBM_SUPABASE_PUBLISHABLE_KEY", PUBLISHABLE_KEY)
+    months = [
+        "2025-05-31",
+        "2025-06-30",
+        "2025-07-31",
+        "2025-08-31",
+        "2025-09-30",
+        "2025-10-31",
+        "2025-11-30",
+        "2025-12-31",
+        "2026-01-31",
+        "2026-02-28",
+        "2026-03-31",
+        "2026-04-30",
+        "2026-05-31",
+        "2026-06-30",
+    ]
+    dataset: list[dict[str, Any]] = []
+    observation_id = 1
+    for institution_code, institution_label in (
+        ("bank_alpha", "Banco Alfa"),
+        ("bank_beta", "Banco Beta"),
+    ):
+        for index, month in enumerate(months):
+            value = "0.130000000000000000" if index == 13 else f"0.{100 + index:03d}000000000000000"
+            share = _row(
+                metric_code="loans_market_share",
+                metric_label="Loan market share",
+                institution_code=institution_code,
+                institution_label=institution_label,
+                period_end=month,
+                observation_id=observation_id,
+                metric_value=value,
+            )
+            share["inputs"][0]["concept_code"] = "gross_loans"
+            share["inputs"][1]["concept_code"] = "gross_loans"
+            share["inputs"][0]["value"] = "10000"
+            share["inputs"][1]["value"] = str(Decimal(value) * Decimal(10000))
+            dataset.append(share)
+            observation_id += 1
+    requests = _install_mock_http(monkeypatch, lambda req: _json_response(req, dataset))
+    full_select = ",".join(PUBLIC_METRIC_COLUMNS)
+
+    at = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
+
+    assert not at.exception
+    detail_requests = [
+        request for request in requests if request.url.params.get("select") == full_select
+    ]
+    assert len(detail_requests) == 1
+    detail = detail_requests[0]
+    assert detail.url.params["metric_code"] == "eq.loans_market_share"
+    assert detail.url.params["institution_code"] == "in.(bank_alpha,bank_beta)"
+    assert detail.url.params["period_end"] == "in.(2026-05-31,2026-06-30)"
+    assert all(
+        "->>" not in request.url.params.get("select", "") for request in requests
+    )
+    page_md = "\n".join(el.value for el in at.markdown)
+    assert "Cifras redondeadas por separado." in page_md
+    # The selected detail row (Banco Alfa, June 2026) was already in the alert batch.
+    lineage = _expander(at, "De dónde sale este dato")
+    inputs_df = lineage.dataframe[0].value
+    input_values = list(inputs_df["Valor"])
+    assert len(input_values) == 2
+    assert input_values[0] == "10,000 MXN"
+    assert input_values[1].startswith("1,300")
+
+
+def _roa_like_row(
+    *,
+    metric_code: str,
+    metric_label: str,
+    institution_code: str,
+    institution_label: str,
+    period_end: str,
+    observation_id: int,
+    metric_value: str,
+) -> dict[str, Any]:
+    row = _row(
+        metric_code=metric_code,
+        metric_label=metric_label,
+        institution_code=institution_code,
+        institution_label=institution_label,
+        period_end=period_end,
+        observation_id=observation_id,
+        metric_value=metric_value,
+    )
+    template = row["inputs"][0]
+    inputs: list[dict[str, Any]] = []
+    for index in range(25):
+        if index < 13:
+            role = f"income_m{index:02d}"
+            concept = "net_income_ytd"
+            value = "100000000"
+        else:
+            role = f"balance_m{index - 13:02d}"
+            concept = (
+                "total_assets"
+                if metric_code == "return_on_assets"
+                else "shareholders_equity"
+            )
+            value = "300000000"
+        inputs.append(
+            {
+                **template,
+                "role": role,
+                "concept_code": concept,
+                "value": value,
+                "reported_fact_id": observation_id * 100 + index,
+            }
+        )
+    row["inputs"] = inputs
+    return row
+
+
+@pytest.mark.parametrize(
+    ("metric_code", "metric_label"),
+    [
+        ("return_on_assets", "Rentabilidad sobre activos (ROA)"),
+        ("return_on_equity", "Rentabilidad sobre capital (ROE)"),
+    ],
+)
+def test_app_roa_roe_light_inputs_are_requested_only_when_selected_and_cached(
+    monkeypatch: pytest.MonkeyPatch,
+    metric_code: str,
+    metric_label: str,
+) -> None:
+    monkeypatch.setenv("MBM_SUPABASE_URL", BASE_URL)
+    monkeypatch.setenv("MBM_SUPABASE_PUBLISHABLE_KEY", PUBLISHABLE_KEY)
+    dataset = [
+        _row(
+            metric_code="loans_to_deposits",
+            metric_label="Loans to deposits",
+            institution_code="bank_alpha",
+            institution_label="Banco Alfa",
+            period_end="2026-06-30",
+            observation_id=1,
+            metric_value="0.950000000000000000",
+        ),
+        _roa_like_row(
+            metric_code=metric_code,
+            metric_label=metric_label,
+            institution_code="bank_alpha",
+            institution_label="Banco Alfa",
+            period_end="2026-06-30",
+            observation_id=2,
+            metric_value="0.050000000000000000",
+        ),
+    ]
+    requests = _install_mock_http(monkeypatch, lambda req: _json_response(req, dataset))
+
+    at = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
+
+    assert not at.exception
+    light_requests = [
+        request for request in requests if "->>" in request.url.params.get("select", "")
+    ]
+    assert [(request.url.params.get("metric_code")) for request in light_requests] == [
+        "eq.loans_to_deposits"
+    ]
+    assert all(
+        request.url.params.get("metric_code") != f"eq.{metric_code}"
+        for request in light_requests
+    )
+
+    at.selectbox[0].select(metric_label).run()
+    assert not at.exception
+    assert at.selectbox[0].value == metric_label
+    light_requests = [
+        request for request in requests if "->>" in request.url.params.get("select", "")
+    ]
+    assert [request.url.params.get("metric_code") for request in light_requests] == [
+        "eq.loans_to_deposits",
+        f"eq.{metric_code}",
+    ]
+    assert "5.00%" in _collect_page_text(at)
+
+    # Switching away and back reuses the cached per-metric light inputs.
+    at.selectbox[0].select("Créditos / depósitos").run()
+    assert not at.exception
+    at.selectbox[0].select(metric_label).run()
+    assert not at.exception
+    light_requests = [
+        request for request in requests if "->>" in request.url.params.get("select", "")
+    ]
+    assert [request.url.params.get("metric_code") for request in light_requests] == [
+        "eq.loans_to_deposits",
+        f"eq.{metric_code}",
+    ]
+    _assert_no_secrets(at)
+
