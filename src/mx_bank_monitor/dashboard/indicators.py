@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date
@@ -59,6 +60,8 @@ SOFIPO_INDICATOR_CODES: tuple[str, ...] = (
     "sofipo_net_income_ytd",
 )
 BANXICO_INDICATOR_CODES: tuple[str, ...] = ("cetes_28d", "annual_inflation", "udi")
+TOTAL_SYSTEM_SUBJECT_CODE = "banca_multiple_total"
+TOTAL_SYSTEM_SUBJECT_LABEL = "Total del sistema"
 
 NO_OFFICIAL_ROWS_TEXT = "Todavía no hay datos publicados de esta sección."
 CNBV_SOURCE_CAPTION = "Fuente: CNBV. No es una publicación oficial de la CNBV."
@@ -89,6 +92,9 @@ _FOOTNOTE_TAIL_RE = re.compile(
     r"|/[0-9]+"
     r"|[" + _SUPERSCRIPTS + r"]+))+\s*$"
 )
+_ANTES_PART_RE = re.compile(r"\(\s*antes\b\s*:?\s*([^)]*)\)", re.IGNORECASE)
+_ANTES_REMOVAL_RE = re.compile(r"\(\s*antes\b[^)]*\)", re.IGNORECASE)
+_NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
 _SPANISH_MONTHS: tuple[str, ...] = (
     "enero",
     "febrero",
@@ -169,6 +175,14 @@ def _normalize_indicator_codes(indicator_codes: Iterable[str]) -> tuple[str, ...
     return tuple(codes)
 
 
+def _is_missing_table_body(body: str) -> bool:
+    try:
+        payload = json.loads(body)
+    except (ValueError, TypeError):
+        return False
+    return isinstance(payload, dict) and payload.get("code") == "PGRST205"
+
+
 def _fetch_indicator_page(
     client: httpx.Client,
     endpoint: str,
@@ -204,7 +218,11 @@ def _fetch_indicator_page(
         ) from None
 
     if response.status_code == 404:
-        return _MISSING_TABLE
+        if offset == 0 and _is_missing_table_body(response.text):
+            return _MISSING_TABLE
+        raise DashboardDataError(
+            "Published official indicators request failed with HTTP 404."
+        )
     if response.status_code == 416 and offset > 0:
         return None
     if 300 <= response.status_code < 400:
@@ -364,16 +382,70 @@ def _clean_subject_label(label: str) -> str:
     return _SPACE_RE.sub(" ", cleaned).strip()
 
 
-def display_subject_labels(rows: Sequence[OfficialIndicator]) -> dict[str, str]:
-    """Return one cleaned label per subject, using the label of its newest period."""
+def has_footnote_mark(label: str) -> bool:
+    """Return True when the raw label ends with a CNBV footnote mark."""
+    return _FOOTNOTE_TAIL_RE.search(label) is not None
+
+
+def _plain_name_part(text: str) -> str:
+    decomposed = unicodedata.normalize("NFKD", text.casefold())
+    plain = "".join(
+        character for character in decomposed if not unicodedata.combining(character)
+    )
+    return _NON_ALNUM_RE.sub("", plain)
+
+
+def _name_core(label: str) -> str:
+    without_antes = _ANTES_REMOVAL_RE.sub("", _clean_subject_label(label))
+    return _plain_name_part(without_antes)
+
+
+def _antes_parts(label: str) -> tuple[str, ...]:
+    cleaned = _clean_subject_label(label)
+    return tuple(
+        part
+        for match in _ANTES_PART_RE.finditer(cleaned)
+        if (part := _plain_name_part(match.group(1)))
+    )
+
+
+def _same_subject_name(left: str, right: str) -> bool:
+    left_core = _name_core(left)
+    right_core = _name_core(right)
+    if left_core and right_core and (
+        left_core in right_core or right_core in left_core
+    ):
+        return True
+    if left_core and any(
+        left_core in part or part in left_core for part in _antes_parts(right)
+    ):
+        return True
+    if right_core and any(
+        right_core in part or part in right_core for part in _antes_parts(left)
+    ):
+        return True
+    return bool(left_core and right_core and left_core == right_core)
+
+
+def _newest_clean_labels(rows: Sequence[OfficialIndicator]) -> dict[str, str]:
     newest: dict[str, OfficialIndicator] = {}
     for row in rows:
         prior = newest.get(row.subject_code)
         if prior is None or row.period_end > prior.period_end:
             newest[row.subject_code] = row
-    cleaned = {
-        code: _clean_subject_label(row.subject_label) for code, row in newest.items()
+    return {
+        code: (
+            TOTAL_SYSTEM_SUBJECT_LABEL
+            if code == TOTAL_SYSTEM_SUBJECT_CODE
+            else _clean_subject_label(row.subject_label)
+        )
+        for code, row in newest.items()
     }
+
+
+def display_subject_labels(rows: Sequence[OfficialIndicator]) -> dict[str, str]:
+    """Return one cleaned label per subject, using the label of its newest period."""
+    cleaned = _newest_clean_labels(rows)
     counts: dict[str, int] = {}
     for label in cleaned.values():
         counts[label] = counts.get(label, 0) + 1
@@ -381,6 +453,79 @@ def display_subject_labels(rows: Sequence[OfficialIndicator]) -> dict[str, str]:
         code: f"{label} ({code})" if counts[label] > 1 else label
         for code, label in cleaned.items()
     }
+
+
+def month_subject_labels(
+    rows: Sequence[OfficialIndicator],
+    month: date,
+) -> dict[str, str]:
+    """Return each subject's cleaned label for one month, noting real renames."""
+    newest = _newest_clean_labels(rows)
+    labels: dict[str, str] = {}
+    for row in rows:
+        if row.period_end != month or row.subject_code in labels:
+            continue
+        code = row.subject_code
+        if code == TOTAL_SYSTEM_SUBJECT_CODE:
+            labels[code] = TOTAL_SYSTEM_SUBJECT_LABEL
+            continue
+        current = _clean_subject_label(row.subject_label)
+        latest = newest.get(code, current)
+        if _same_subject_name(current, latest):
+            labels[code] = current
+        else:
+            labels[code] = f"{current} (hoy {latest})"
+    return labels
+
+
+def former_names(
+    rows: Sequence[OfficialIndicator],
+    subject_code: str,
+) -> tuple[str, ...]:
+    """Return earlier really different cleaned names of one subject in time order."""
+    if subject_code == TOTAL_SYSTEM_SUBJECT_CODE:
+        return ()
+    scoped = [row for row in rows if row.subject_code == subject_code]
+    if not scoped:
+        return ()
+    newest = _newest_clean_labels(scoped)[subject_code]
+    names: list[str] = []
+    for row in sorted(scoped, key=lambda item: (item.period_end, item.indicator_code)):
+        label = _clean_subject_label(row.subject_label)
+        if _same_subject_name(label, newest):
+            continue
+        if any(_same_subject_name(label, prior) for prior in names):
+            continue
+        names.append(label)
+    return tuple(names)
+
+
+def sofipo_status_text(row: OfficialIndicator) -> str:
+    """Describe a SOFIPO NICAP row using its status, reason, value, and raw label."""
+    if row.verification_status == "not_verified":
+        state = "La CNBV publicó un número, pero no pudimos comprobarlo"
+    else:
+        reason = row.status_reason or ""
+        if "nicap=n.c." in reason:
+            state = "La CNBV dice que no se puede calcular"
+        elif "n.a." in reason:
+            state = "La CNBV dice que no aplica"
+        elif "n.d." in reason:
+            state = "La CNBV dice que no está disponible"
+        elif "requirement=0" in reason:
+            state = "Sin requerimiento de capital; no se calcula"
+        elif row.indicator_value is not None:
+            if row.indicator_value >= Decimal("131"):
+                state = "En categoría 1"
+            elif row.indicator_value >= Decimal("100"):
+                state = "Abajo de 131%"
+            else:
+                state = "Abajo de 100%"
+        else:
+            state = "Sin número en el archivo de la CNBV"
+    if has_footnote_mark(row.subject_label):
+        state = f"{state}; la CNBV agrega una nota"
+    return state
 
 
 def available_months(rows: Sequence[OfficialIndicator]) -> tuple[date, ...]:

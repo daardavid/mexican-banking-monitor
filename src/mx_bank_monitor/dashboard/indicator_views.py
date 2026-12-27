@@ -16,6 +16,7 @@ from mx_bank_monitor.dashboard.indicators import (
     BANXICO_SOURCE_CAPTION,
     CNBV_SOURCE_CAPTION,
     NO_OFFICIAL_ROWS_TEXT,
+    TOTAL_SYSTEM_SUBJECT_CODE,
     IndicatorPoint,
     OfficialIndicator,
     available_months,
@@ -24,17 +25,20 @@ from mx_bank_monitor.dashboard.indicators import (
     format_mxn_millions,
     format_percent,
     format_udi,
+    former_names,
+    has_footnote_mark,
     latest_month,
+    month_subject_labels,
     plotly_millions,
     plotly_value,
     rows_for_month,
+    sofipo_status_text,
     subject_series,
 )
 
 _PRIMARY_COLOR = "#2a78d6"
 _GRID_COLOR = "rgba(128,128,128,0.25)"
 _SOFIPO_UNDER = Decimal("131")
-_SOFIPO_MINIMUM = Decimal("100")
 _TEXT_OUTSIDE_LEGEND = "Dos archivos"
 _TEXT_SINGLE_FILE = "Un solo archivo"
 
@@ -46,7 +50,7 @@ _INDICATOR_LABELS_ES: Mapping[str, str] = {
     "sofipo_total_assets": "Activos",
     "sofipo_traditional_deposits": "Depósitos",
     "sofipo_net_income_ytd": "Resultado del año",
-    "cetes_28d": "CETES 28 días",
+    "cetes_28d": "CETES 28 días (tasa anual)",
     "annual_inflation": "Inflación anual",
     "udi": "UDI",
 }
@@ -58,7 +62,7 @@ _SOFIPO_HISTORY_OPTIONS: tuple[tuple[str, str], ...] = (
 )
 
 _BANXICO_TILES: tuple[tuple[str, str], ...] = (
-    ("cetes_28d", "CETES 28 días"),
+    ("cetes_28d", "CETES 28 días (tasa anual)"),
     ("annual_inflation", "Inflación anual"),
     ("udi", "UDI"),
 )
@@ -86,10 +90,19 @@ def _unique_label_map(items: Sequence[tuple[str, str]]) -> dict[str, str]:
     }
 
 
-def _sorted_codes(codes: Sequence[str], labels: Mapping[str, str]) -> list[str]:
+def _sorted_codes(
+    codes: Sequence[str],
+    labels: Mapping[str, str],
+    *,
+    last_code: str | None = None,
+) -> list[str]:
     return sorted(
         set(codes),
-        key=lambda code: (_label_for(labels, code).casefold(), code),
+        key=lambda code: (
+            code == last_code,
+            _label_for(labels, code).casefold(),
+            code,
+        ),
     )
 
 
@@ -149,6 +162,7 @@ def _line_chart(
     *,
     tick_suffix: str = "",
     threshold: float | None = None,
+    threshold_label: str | None = None,
     yaxis_title: str | None = None,
 ) -> go.Figure:
     safe_x = [_plotly_text(label) for label in x_labels]
@@ -172,6 +186,7 @@ def _line_chart(
         safe_x,
         tick_suffix=tick_suffix,
         threshold=threshold,
+        threshold_label=threshold_label,
         yaxis_title=yaxis_title,
         showlegend=False,
     )
@@ -184,6 +199,7 @@ def _apply_line_layout(
     *,
     tick_suffix: str,
     threshold: float | None,
+    threshold_label: str | None = None,
     yaxis_title: str | None,
     showlegend: bool,
 ) -> None:
@@ -221,6 +237,17 @@ def _apply_line_layout(
             y0=threshold,
             y1=threshold,
             line={"color": "#888888", "width": 1, "dash": "dash"},
+        )
+        fig.add_annotation(
+            xref="paper",
+            x=1,
+            yref="y",
+            y=threshold,
+            xanchor="right",
+            yanchor="bottom",
+            text=threshold_label if threshold_label is not None else f"{threshold:g}%",
+            showarrow=False,
+            font={"size": 11, "color": "#888888"},
         )
 
 
@@ -274,6 +301,7 @@ def _bank_icap_chart(series: Sequence[IndicatorPoint]) -> go.Figure:
             x_all,
             tick_suffix="%",
             threshold=10.5,
+            threshold_label="10.5%",
             yaxis_title=None,
             showlegend=False,
         )
@@ -311,6 +339,7 @@ def _bank_icap_chart(series: Sequence[IndicatorPoint]) -> go.Figure:
         x_all,
         tick_suffix="%",
         threshold=10.5,
+        threshold_label="10.5%",
         yaxis_title=None,
         showlegend=True,
     )
@@ -335,7 +364,8 @@ def render_bank_capital(rows: Sequence[OfficialIndicator]) -> None:
         return
 
     st.markdown(
-        "El ICAP compara el capital de un banco con los riesgos que toma. El mínimo es 10.5%."
+        "El ICAP compara el capital de un banco con los riesgos que toma. "
+        "La referencia general es 10.5%. Los bancos más grandes deben tener más."
     )
     months = available_months(rows)
     month_by_label = {format_month_es(month): month for month in months}
@@ -343,10 +373,15 @@ def render_bank_capital(rows: Sequence[OfficialIndicator]) -> None:
     selected_month = month_by_label[selected_month_label]
     labels = display_subject_labels(rows)
     month_rows = rows_for_month(rows, selected_month)
+    month_labels = month_subject_labels(rows, selected_month)
     by_key = {
         (row.subject_code, row.indicator_code): row for row in month_rows
     }
-    codes = _sorted_codes([row.subject_code for row in month_rows], labels)
+    codes = _sorted_codes(
+        [row.subject_code for row in month_rows],
+        month_labels,
+        last_code=TOTAL_SYSTEM_SUBJECT_CODE,
+    )
     table_records: list[dict[str, str]] = []
     for code in codes:
         icap = by_key.get((code, "bank_icap"))
@@ -359,7 +394,7 @@ def render_bank_capital(rows: Sequence[OfficialIndicator]) -> None:
         status_row = icap or ccb or ccf
         table_records.append(
             {
-                "Banco": _label_for(labels, code),
+                "Banco": _label_for(month_labels, code),
                 "ICAP": _percent_or_missing(
                     icap.indicator_value if icap is not None else None
                 ),
@@ -381,13 +416,20 @@ def render_bank_capital(rows: Sequence[OfficialIndicator]) -> None:
 
     st.dataframe(pd.DataFrame(table_records), hide_index=True)
 
-    all_codes = _sorted_codes([row.subject_code for row in rows], labels)
+    all_codes = _sorted_codes(
+        [row.subject_code for row in rows],
+        labels,
+        last_code=TOTAL_SYSTEM_SUBJECT_CODE,
+    )
     code_by_label = _unique_label_map(
         [(code, _label_for(labels, code)) for code in all_codes]
     )
     selected_label = st.selectbox("Banco", options=tuple(code_by_label))
     selected_code = code_by_label[selected_label]
     selected_name = _label_for(labels, selected_code)
+    former = former_names(rows, selected_code)
+    if former:
+        st.caption(f"Antes: {', '.join(_markdown_text(name) for name in former)}.")
     series = subject_series(rows, selected_code, indicator_code="bank_icap")
     if series:
         st.plotly_chart(_bank_icap_chart(series))
@@ -418,17 +460,40 @@ def render_bank_capital(rows: Sequence[OfficialIndicator]) -> None:
 
 
 def _sofipo_status(row: OfficialIndicator) -> tuple[str, str]:
-    if row.verification_status == "not_available":
-        return "Sin dato", "La CNBV no publica el dato"
-    if row.verification_status == "not_verified":
-        return "Sin dato", "No pudimos comprobar el dato"
-    if row.indicator_value is None:
-        return "Sin dato", "Sin dato"
-    if row.indicator_value >= _SOFIPO_UNDER:
-        return format_percent(row.indicator_value), "En categoría 1"
-    if row.indicator_value >= _SOFIPO_MINIMUM:
-        return format_percent(row.indicator_value), "Abajo de 131%"
-    return format_percent(row.indicator_value), "Abajo del mínimo"
+    value_text = (
+        "Sin dato" if row.indicator_value is None else format_percent(row.indicator_value)
+    )
+    return value_text, sofipo_status_text(row)
+
+
+def _sofipo_category_number(category: str | None) -> str | None:
+    if category is None:
+        return None
+    cleaned = category.strip().upper()
+    return {"I": "1", "II": "2", "III": "3", "IV": "4", "V": "5"}.get(cleaned, cleaned)
+
+
+def _lower_first(text: str) -> str:
+    if not text:
+        return text
+    return text[:1].lower() + text[1:]
+
+
+def _last_verified_nicap_before(
+    rows: Sequence[OfficialIndicator],
+    subject_code: str,
+    month: date,
+) -> OfficialIndicator | None:
+    candidates = [
+        row
+        for row in rows
+        if row.subject_code == subject_code
+        and row.indicator_code == "sofipo_nicap"
+        and row.period_end < month
+        and row.indicator_value is not None
+        and row.verification_status == "verified"
+    ]
+    return max(candidates, key=lambda row: row.period_end, default=None)
 
 
 def render_sofipos(rows: Sequence[OfficialIndicator]) -> None:
@@ -441,56 +506,126 @@ def render_sofipos(rows: Sequence[OfficialIndicator]) -> None:
 
     st.markdown(
         "El NICAP compara el capital de una SOFIPO con el mínimo que pide la ley. "
-        "Con 131% o más está en categoría 1. Abajo de 100% no cumple el mínimo."
+        "Con 131% o más está en categoría 1, la mejor. Entre 100% y 130% la autoridad "
+        "pide medidas para corregir. Abajo de 100% el capital no alcanza el mínimo."
     )
     months = available_months(nicap_rows)
     month_by_label = {format_month_es(month): month for month in months}
     selected_month_label = st.selectbox("Mes", options=tuple(month_by_label))
     selected_month = month_by_label[selected_month_label]
     labels = display_subject_labels(rows)
+    # One month can carry two names, one per CNBV file: use the one of the NICAP file.
+    month_labels = month_subject_labels(nicap_rows, selected_month)
     month_rows = rows_for_month(nicap_rows, selected_month)
     month_rows = tuple(
         sorted(
             month_rows,
-            key=lambda row: (_label_for(labels, row.subject_code).casefold(), row.subject_code),
+            key=lambda row: (
+                _label_for(month_labels, row.subject_code).casefold(),
+                row.subject_code,
+            ),
         )
     )
 
-    under_names = [
-        _markdown_text(_label_for(labels, row.subject_code))
+    under_rows = [
+        row
         for row in month_rows
         if row.indicator_value is not None and row.indicator_value < _SOFIPO_UNDER
     ]
-    if under_names:
+    if under_rows:
+        under_parts = [
+            f"{_markdown_text(_label_for(month_labels, row.subject_code))} "
+            f"({format_percent(row.indicator_value)})"
+            for row in under_rows
+            if row.indicator_value is not None
+        ]
         st.warning(
             f"SOFIPOs con NICAP abajo de 131% en {format_month_es(selected_month)}: "
-            f"{', '.join(under_names)}."
-        )
-    else:
-        st.markdown(
-            "Ninguna SOFIPO con dato publicado tiene NICAP abajo de 131% en este mes."
+            f"{', '.join(under_parts)}."
         )
 
-    missing_rows = [row for row in month_rows if row.indicator_value is None]
-    if missing_rows:
-        missing_parts = []
-        for row in missing_rows:
-            _, estado = _sofipo_status(row)
-            name = _markdown_text(_label_for(labels, row.subject_code))
-            missing_parts.append(f"{name} ({estado})")
-        st.markdown(f"SOFIPOs sin número publicado: {', '.join(missing_parts)}.")
+    category_rows = [
+        row
+        for row in month_rows
+        if row.indicator_value is None
+        and _sofipo_category_number(row.category) in {"2", "3", "4"}
+    ]
+    if category_rows:
+        category_parts = [
+            f"{_markdown_text(_label_for(month_labels, row.subject_code))} "
+            f"(categoría {row.category})"
+            for row in category_rows
+        ]
+        st.warning(
+            "Sin número comprobado, pero la CNBV las puso en una categoría distinta "
+            f"de la 1: {', '.join(category_parts)}."
+        )
+
+    with_value_rows = [row for row in month_rows if row.indicator_value is not None]
+    without_value_rows = [row for row in month_rows if row.indicator_value is None]
+    if not under_rows:
+        if not without_value_rows:
+            st.markdown("Ninguna SOFIPO de la lista está abajo de 131% en este mes.")
+        else:
+            st.markdown(
+                f"Entre las {len(with_value_rows)} SOFIPOs con número comprobado, "
+                f"ninguna está abajo de 131%. De {len(without_value_rows)} no tenemos un número."
+            )
+
+    unverified_rows = [
+        row for row in month_rows if row.verification_status == "not_verified"
+    ]
+    if unverified_rows:
+        unverified_names = ", ".join(
+            _markdown_text(_label_for(month_labels, row.subject_code))
+            for row in unverified_rows
+        )
+        st.markdown(f"No pudimos comprobar el número de: {unverified_names}.")
+
+    unavailable_rows = [
+        row for row in month_rows if row.verification_status == "not_available"
+    ]
+    if unavailable_rows:
+        unavailable_parts: list[str] = []
+        for row in unavailable_rows:
+            name = _markdown_text(_label_for(month_labels, row.subject_code))
+            state = _lower_first(sofipo_status_text(row))
+            last = _last_verified_nicap_before(
+                nicap_rows, row.subject_code, selected_month
+            )
+            if last is not None and last.indicator_value is not None:
+                state = (
+                    f"{state}; último número: {format_percent(last.indicator_value)} "
+                    f"en {format_month_es(last.period_end)}"
+                )
+            unavailable_parts.append(f"{name} ({state})")
+        st.markdown(f"Sin número este mes: {', '.join(unavailable_parts)}.")
 
     selected_index = months.index(selected_month)
     if selected_index + 1 < len(months):
         previous_month = months[selected_index + 1]
-        previous_codes = {row.subject_code for row in rows_for_month(nicap_rows, previous_month)}
+        previous_labels = month_subject_labels(nicap_rows, previous_month)
+        previous_codes = {
+            row.subject_code for row in rows_for_month(nicap_rows, previous_month)
+        }
         current_codes = {row.subject_code for row in month_rows}
-        dropped_codes = _sorted_codes(list(previous_codes - current_codes), labels)
+        dropped_codes = sorted(
+            previous_codes - current_codes,
+            key=lambda code: (
+                _label_for(previous_labels, code).casefold(),
+                code,
+            ),
+        )
         if dropped_codes:
             dropped_names = ", ".join(
-                _markdown_text(_label_for(labels, code)) for code in dropped_codes
+                _markdown_text(_label_for(previous_labels, code))
+                for code in dropped_codes
             )
-            st.markdown(f"Ya no aparecen en la lista de la CNBV: {dropped_names}.")
+            st.markdown(
+                "Estaban en la lista del mes anterior y no en la de este mes: "
+                f"{dropped_names}. Puede pasar por varias razones, por ejemplo si una "
+                "SOFIPO se convierte en banco o deja de operar."
+            )
 
     table_records: list[dict[str, str]] = []
     for row in month_rows:
@@ -498,13 +633,18 @@ def render_sofipos(rows: Sequence[OfficialIndicator]) -> None:
         category = row.category if row.category is not None else "Sin dato"
         table_records.append(
             {
-                "SOFIPO": _label_for(labels, row.subject_code),
+                "SOFIPO": _label_for(month_labels, row.subject_code),
                 "NICAP": nicap_text,
                 "Categoría": category,
                 "Estado": estado,
             }
         )
     st.dataframe(pd.DataFrame(table_records), hide_index=True)
+    if any(has_footnote_mark(row.subject_label) for row in month_rows):
+        st.caption(
+            "Las notas de la CNBV explican casos especiales, por ejemplo un dato en "
+            "revisión. Lee el archivo original."
+        )
 
     company_codes = _sorted_codes([row.subject_code for row in nicap_rows], labels)
     company_by_label = _unique_label_map(
@@ -513,6 +653,38 @@ def render_sofipos(rows: Sequence[OfficialIndicator]) -> None:
     selected_label = st.selectbox("SOFIPO", options=tuple(company_by_label))
     selected_code = company_by_label[selected_label]
     selected_name = _label_for(labels, selected_code)
+    former = former_names(rows, selected_code)
+    if former:
+        st.caption(f"Antes: {', '.join(_markdown_text(name) for name in former)}.")
+
+    selected_nicap_rows = [
+        row for row in nicap_rows if row.subject_code == selected_code
+    ]
+    last_nicap = max(
+        selected_nicap_rows, key=lambda row: row.period_end, default=None
+    )
+    if last_nicap is not None and last_nicap.period_end < months[0]:
+        info = (
+            "Último mes en la lista de la CNBV: "
+            f"{format_month_es(last_nicap.period_end)}."
+        )
+        last_verified = max(
+            (
+                row
+                for row in selected_nicap_rows
+                if row.indicator_value is not None
+                and row.verification_status == "verified"
+            ),
+            key=lambda row: row.period_end,
+            default=None,
+        )
+        if last_verified is not None and last_verified.indicator_value is not None:
+            info += (
+                f" Último número comprobado: "
+                f"{format_percent(last_verified.indicator_value)}, "
+                f"de {format_month_es(last_verified.period_end)}."
+            )
+        st.info(info)
 
     series = subject_series(rows, selected_code, indicator_code="sofipo_nicap")
     if series:
@@ -534,6 +706,7 @@ def render_sofipos(rows: Sequence[OfficialIndicator]) -> None:
                 hover_values,
                 tick_suffix="%",
                 threshold=131.0,
+                threshold_label="131%",
             )
         )
         below = sum(
@@ -547,7 +720,7 @@ def render_sofipos(rows: Sequence[OfficialIndicator]) -> None:
             1 for point in series if point.indicator is not None and point.value is None
         )
         if without_number:
-            st.markdown(f"Meses en la lista de la CNBV sin un número: {without_number}.")
+            st.markdown(f"Meses sin un número comprobado: {without_number}.")
     else:
         st.info(f"Sin dato de NICAP para {_markdown_text(selected_name)}.")
 
@@ -585,11 +758,13 @@ def render_sofipos(rows: Sequence[OfficialIndicator]) -> None:
         [
             row
             for row in rows
-            if row.indicator_code == history_code and row.indicator_value is not None
+            if row.subject_code == selected_code
+            and row.indicator_code == history_code
+            and row.indicator_value is not None
         ]
     )
     if history_end is not None:
-        st.caption(f"Esta historia termina en {format_month_es(history_end)}.")
+        st.caption(f"Esta gráfica termina en {format_month_es(history_end)}.")
 
     st.caption(CNBV_SOURCE_CAPTION)
     _render_source_expander(

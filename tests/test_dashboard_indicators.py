@@ -20,11 +20,15 @@ from mx_bank_monitor.dashboard.indicators import (
     format_mxn_millions,
     format_percent,
     format_udi,
+    former_names,
+    has_footnote_mark,
     latest_month,
     load_official_indicators,
+    month_subject_labels,
     plotly_millions,
     plotly_value,
     rows_for_month,
+    sofipo_status_text,
     subject_series,
 )
 
@@ -319,7 +323,13 @@ def test_load_published_indicators_404_is_empty_without_extra_requests() -> None
     def handler(request: httpx.Request) -> httpx.Response:
         nonlocal calls
         calls += 1
-        return httpx.Response(404, content=b"not found", request=request)
+        return httpx.Response(
+            404,
+            content=json.dumps(
+                {"code": "PGRST205", "message": "Could not find the table"}
+            ).encode(),
+            request=request,
+        )
 
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
         loaded = load_official_indicators(
@@ -331,6 +341,83 @@ def test_load_published_indicators_404_is_empty_without_extra_requests() -> None
 
     assert loaded == ()
     assert calls == 1
+
+
+def test_load_published_indicators_404_on_page_two_raises_safe_error() -> None:
+    calls = 0
+    rows = [
+        _raw_row(subject_code="bank_a", subject_label="Banco A", indicator_value="12.00"),
+        _raw_row(subject_code="bank_b", subject_label="Banco B", indicator_value="13.00"),
+    ]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        offset = int(request.url.params["offset"])
+        if offset == 0:
+            return httpx.Response(
+                206,
+                content=_encode_rows(rows[:1]),
+                headers={"Content-Range": "0-0/2"},
+                request=request,
+            )
+        return httpx.Response(
+            404,
+            content=json.dumps(
+                {"code": "PGRST205", "message": SENSITIVE_BODY}
+            ).encode(),
+            request=request,
+        )
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(handler)) as client,
+        pytest.raises(DashboardDataError) as raised,
+    ):
+        load_official_indicators(
+            client,
+            BASE_URL,
+            PUBLISHABLE_KEY,
+            indicator_codes=("bank_icap",),
+            page_size=1,
+        )
+
+    assert calls == 2
+    message = f"{raised.value!s} {raised.value!r}"
+    assert "PGRST205" not in message
+    assert SENSITIVE_BODY not in message
+    assert PUBLISHABLE_KEY not in message
+
+
+def test_load_published_indicators_404_with_other_code_raises_safe_error() -> None:
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(
+            404,
+            content=json.dumps(
+                {"code": "PGRST104", "message": SENSITIVE_BODY}
+            ).encode(),
+            request=request,
+        )
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(handler)) as client,
+        pytest.raises(DashboardDataError) as raised,
+    ):
+        load_official_indicators(
+            client,
+            BASE_URL,
+            PUBLISHABLE_KEY,
+            indicator_codes=("bank_icap",),
+        )
+
+    assert calls == 1
+    message = f"{raised.value!s} {raised.value!r}"
+    assert SENSITIVE_BODY not in message
+    assert SECRET_KEY not in message
+    assert PUBLISHABLE_KEY not in message
 
 
 def test_load_published_indicators_empty_table() -> None:
@@ -554,6 +641,214 @@ def test_display_subject_labels_cleans_footnotes_and_disambiguates() -> None:
     assert labels["changed"] == "Nuevo"
 
 
+def test_month_subject_labels_uses_each_month_name_and_marks_real_renames() -> None:
+    rows = [
+        _model(
+            subject_code="mascaja",
+            subject_label="Mascaja 3/",
+            period_end="2026-05-31",
+        ),
+        _model(
+            subject_code="mascaja",
+            subject_label="Stori",
+            period_end="2026-06-30",
+        ),
+        _model(
+            subject_code="alfa",
+            subject_label="Banco Alfa 3/",
+            period_end="2026-05-31",
+        ),
+        _model(
+            subject_code="alfa",
+            subject_label="Banco Alfa México",
+            period_end="2026-06-30",
+        ),
+        _model(
+            subject_code="autofin",
+            subject_label="Autofin",
+            period_end="2026-05-31",
+        ),
+        _model(
+            subject_code="autofin",
+            subject_label="Kapital (Antes Autofin)",
+            period_end="2026-06-30",
+        ),
+        _model(
+            subject_code="citi",
+            subject_label="Deutsche Bank ***",
+            period_end="2026-05-31",
+        ),
+        _model(
+            subject_code="citi",
+            subject_label="Citi México",
+            period_end="2026-06-30",
+        ),
+    ]
+
+    may = month_subject_labels(rows, date(2026, 5, 31))
+    june = month_subject_labels(rows, date(2026, 6, 30))
+
+    assert may["mascaja"] == "Mascaja (hoy Stori)"
+    assert may["citi"] == "Deutsche Bank (hoy Citi México)"
+    # Containment and the "(antes ...)" part are the same name.
+    assert may["alfa"] == "Banco Alfa"
+    assert may["autofin"] == "Autofin"
+    assert june["mascaja"] == "Stori"
+    assert june["autofin"] == "Kapital (Antes Autofin)"
+    assert month_subject_labels(rows, date(2026, 7, 31)) == {}
+
+
+def test_former_names_returns_earlier_different_names_in_time_order() -> None:
+    rows = [
+        _model(subject_code="old", subject_label="Banco Uno 2/", period_end="2026-01-31"),
+        _model(subject_code="old", subject_label="Banco Uno", period_end="2026-02-28"),
+        _model(subject_code="old", subject_label="Banco Dos", period_end="2026-03-31"),
+        _model(subject_code="old", subject_label="Banco Tres", period_end="2026-04-30"),
+        _model(subject_code="old", subject_label="Banco Tres ***", period_end="2026-05-31"),
+        _model(subject_code="same", subject_label="Autofin", period_end="2026-01-31"),
+        _model(
+            subject_code="same",
+            subject_label="Kapital (Antes Autofin)",
+            period_end="2026-02-28",
+        ),
+        _model(subject_code="mascaja", subject_label="Mascaja", period_end="2026-01-31"),
+        _model(subject_code="mascaja", subject_label="Stori", period_end="2026-02-28"),
+    ]
+
+    assert former_names(rows, "old") == ("Banco Uno", "Banco Dos")
+    assert former_names(rows, "same") == ()
+    assert former_names(rows, "mascaja") == ("Mascaja",)
+    assert former_names(rows, "unknown") == ()
+
+
+@pytest.mark.parametrize(
+    ("label", "expected"),
+    [
+        ("CAME 3/", True),
+        ("Acción y Evolución *** 3/", True),
+        ("Financiera del Sector Social /10", True),
+        ("Auxi ⁶/", True),
+        ("Nu México Financiera ¹²/", True),
+        ("SEFIA3/", True),
+        ("Banco S3", False),
+        ("Gamma *Norte", False),
+        ("KLAR (Antes SEFIA)", False),
+    ],
+)
+def test_has_footnote_mark(label: str, expected: bool) -> None:
+    assert has_footnote_mark(label) is expected
+
+
+def _sofipo_model(
+    *,
+    subject_label: str = "Alfa",
+    indicator_value: str | None = "150.00",
+    verification_status: str = "verified",
+    status_reason: str | None = None,
+    category: str | None = "I",
+) -> OfficialIndicator:
+    return _model(
+        indicator_code="sofipo_nicap",
+        subject_label=subject_label,
+        indicator_value=indicator_value,
+        verification_status=verification_status,
+        status_reason=status_reason,
+        category=category,
+    )
+
+
+@pytest.mark.parametrize(
+    ("row", "expected"),
+    [
+        (
+            _sofipo_model(
+                indicator_value=None,
+                verification_status="not_verified",
+                status_reason="nicap_row_check_failed",
+            ),
+            "La CNBV publicó un número, pero no pudimos comprobarlo",
+        ),
+        (
+            _sofipo_model(
+                indicator_value=None,
+                verification_status="not_available",
+                status_reason="net_capital=n.c.;nicap=n.c.",
+            ),
+            "La CNBV dice que no se puede calcular",
+        ),
+        (
+            _sofipo_model(
+                indicator_value=None,
+                verification_status="not_available",
+                status_reason="net_capital=n.a.;nicap=n.a.",
+            ),
+            "La CNBV dice que no aplica",
+        ),
+        (
+            _sofipo_model(
+                indicator_value=None,
+                verification_status="not_available",
+                status_reason="net_capital=n.d.;nicap=n.d.",
+            ),
+            "La CNBV dice que no está disponible",
+        ),
+        (
+            _sofipo_model(
+                indicator_value=None,
+                verification_status="not_available",
+                status_reason="requirement=0",
+            ),
+            "Sin requerimiento de capital; no se calcula",
+        ),
+        (
+            _sofipo_model(
+                indicator_value=None,
+                verification_status="not_available",
+                status_reason="missing_value",
+            ),
+            "Sin número en el archivo de la CNBV",
+        ),
+        (
+            _sofipo_model(
+                indicator_value=None,
+                verification_status="not_available",
+                status_reason="net_capital=n.a.;nicap=n.d.",
+            ),
+            "La CNBV dice que no aplica",
+        ),
+        (
+            _sofipo_model(
+                indicator_value=None,
+                verification_status="not_available",
+                status_reason="requirement=n.d.;requirement=0",
+            ),
+            "La CNBV dice que no está disponible",
+        ),
+        (
+            _sofipo_model(
+                indicator_value=None,
+                verification_status="not_verified",
+                status_reason="nicap=n.c.",
+            ),
+            "La CNBV publicó un número, pero no pudimos comprobarlo",
+        ),
+        (_sofipo_model(indicator_value="131.00"), "En categoría 1"),
+        (_sofipo_model(indicator_value="150.00"), "En categoría 1"),
+        (_sofipo_model(indicator_value="130.99"), "Abajo de 131%"),
+        (_sofipo_model(indicator_value="100.00"), "Abajo de 131%"),
+        (_sofipo_model(indicator_value="99.99"), "Abajo de 100%"),
+        (
+            _sofipo_model(subject_label="Fincomún 3/", indicator_value="104.00"),
+            "Abajo de 131%; la CNBV agrega una nota",
+        ),
+    ],
+)
+def test_sofipo_status_text_cases_and_order(
+    row: OfficialIndicator, expected: str
+) -> None:
+    assert sofipo_status_text(row) == expected
+
+
 def test_helpers_months_rows_series_and_formatting() -> None:
     rows = (
         _model(
@@ -614,3 +909,15 @@ def test_helpers_months_rows_series_and_formatting() -> None:
     assert format_mxn_millions(Decimal("-0.001")) == "0.00 millones de pesos"
     assert plotly_value(Decimal("12.50")) == 12.5
     assert plotly_millions(Decimal("1234567.89")) == 1.23456789
+
+
+def test_former_names_lists_two_names_used_in_the_same_month() -> None:
+    rows = [
+        _model(subject_code="027032", subject_label=label, period_end=period)
+        for label, period in (
+            ("Mascaja", "2022-04-30"),
+            ("Savvi Financieros", "2022-04-30"),
+            ("Stori", "2026-10-31"),
+        )
+    ]
+    assert former_names(rows, "027032") == ("Mascaja", "Savvi Financieros")

@@ -388,7 +388,7 @@ def test_bank_capital_view_table_warning_single_file_chart_and_lineage(
 
     assert any(
         el.value == "El ICAP compara el capital de un banco con los riesgos que toma. "
-        "El mínimo es 10.5%."
+        "La referencia general es 10.5%. Los bancos más grandes deben tener más."
         for el in at.markdown
     )
     assert [el.label for el in at.selectbox] == ["Mes", "Banco"]
@@ -420,6 +420,7 @@ def test_bank_capital_view_table_warning_single_file_chart_and_lineage(
     assert shape["type"] == "line"
     assert shape["y0"] == 10.5 and shape["y1"] == 10.5
     assert shape["line"]["dash"] == "dash"
+    assert spec["layout"]["annotations"][0]["text"] == "10.5%"
     single_trace = next(
         trace for trace in spec["data"] if trace.get("name") == "Un solo archivo"
     )
@@ -546,20 +547,30 @@ def test_sofipo_view_warnings_missing_values_history_and_lineage(
     assert any(
         el.value
         == "El NICAP compara el capital de una SOFIPO con el mínimo que pide la ley. "
-        "Con 131% o más está en categoría 1. Abajo de 100% no cumple el mínimo."
+        "Con 131% o más está en categoría 1, la mejor. Entre 100% y 130% la autoridad "
+        "pide medidas para corregir. Abajo de 100% el capital no alcanza el mínimo."
         for el in at.markdown
     )
     assert at.selectbox[0].options == ["junio 2026", "mayo 2026"]
     warning_text = at.warning[0].value
-    assert "abajo de 131%" in warning_text
-    assert "Delta" in warning_text
-    assert "Gamma \\*Norte" in warning_text
+    assert warning_text == (
+        "SOFIPOs con NICAP abajo de 131% en junio 2026: "
+        "Delta (99.00%), Gamma \\*Norte (125.00%)."
+    )
 
     page_md = "\n".join(el.value for el in at.markdown)
-    assert "SOFIPOs sin número publicado:" in page_md
-    assert "Épsilon (La CNBV no publica el dato)" in page_md
-    assert "Zeta (No pudimos comprobar el dato)" in page_md
-    assert "Ya no aparecen en la lista de la CNBV: Eta." in page_md
+    assert "No pudimos comprobar el número de: Zeta." in page_md
+    assert (
+        "Sin número este mes: Épsilon (sin requerimiento de capital; no se calcula)."
+        in page_md
+    )
+    assert (
+        "Estaban en la lista del mes anterior y no en la de este mes: Eta. "
+        "Puede pasar por varias razones, por ejemplo si una SOFIPO se convierte en "
+        "banco o deja de operar."
+        in page_md
+    )
+    assert "Ninguna SOFIPO de la lista está abajo de 131% en este mes." not in page_md
 
     table = at.dataframe[0].value
     assert list(table.columns) == ["SOFIPO", "NICAP", "Categoría", "Estado"]
@@ -577,14 +588,25 @@ def test_sofipo_view_warnings_missing_values_history_and_lineage(
     assert by_name["Beta"]["NICAP"] == "131.00%"
     assert by_name["Beta"]["Estado"] == "En categoría 1"
     assert by_name["Gamma *Norte"]["NICAP"] == "125.00%"
-    assert by_name["Gamma *Norte"]["Estado"] == "Abajo de 131%"
+    assert (
+        by_name["Gamma *Norte"]["Estado"]
+        == "Abajo de 131%; la CNBV agrega una nota"
+    )
     assert by_name["Delta"]["NICAP"] == "99.00%"
-    assert by_name["Delta"]["Estado"] == "Abajo del mínimo"
+    assert by_name["Delta"]["Estado"] == "Abajo de 100%"
     assert by_name["Delta"]["Categoría"] == "Sin dato"
     assert by_name["Épsilon"]["NICAP"] == "Sin dato"
-    assert by_name["Épsilon"]["Estado"] == "La CNBV no publica el dato"
+    assert by_name["Épsilon"]["Estado"] == "Sin requerimiento de capital; no se calcula"
     assert by_name["Zeta"]["NICAP"] == "Sin dato"
-    assert by_name["Zeta"]["Estado"] == "No pudimos comprobar el dato"
+    assert (
+        by_name["Zeta"]["Estado"]
+        == "La CNBV publicó un número, pero no pudimos comprobarlo"
+    )
+    assert (
+        "Las notas de la CNBV explican casos especiales, por ejemplo un dato en "
+        "revisión. Lee el archivo original."
+        in [el.value for el in at.caption]
+    )
 
     specs = _plotly_specs(at)
     assert len(specs) == 2
@@ -592,12 +614,13 @@ def test_sofipo_view_warnings_missing_values_history_and_lineage(
     nicap_shape = nicap_spec["layout"]["shapes"][0]
     assert nicap_shape["y0"] == 131.0 and nicap_shape["y1"] == 131.0
     assert nicap_shape["line"]["dash"] == "dash"
+    assert nicap_spec["layout"]["annotations"][0]["text"] == "131%"
     assert nicap_spec["data"][0]["y"] == [200.0, 150.0]
     assert "Meses abajo de 131%: 0 de 2 meses con dato." in page_md
     history_spec = specs[1]
     assert history_spec["data"][0]["y"] == [2000.0, 2500.0]
     assert history_spec["layout"]["yaxis"]["title"]["text"] == "Millones de pesos"
-    assert "Esta historia termina en mayo 2026." in [
+    assert "Esta gráfica termina en mayo 2026." in [
         el.value for el in at.caption
     ]
 
@@ -625,10 +648,16 @@ def test_sofipo_view_warnings_missing_values_history_and_lineage(
     assert not at.warning
     may_page = "\n".join(el.value for el in at.markdown)
     assert (
-        "Ninguna SOFIPO con dato publicado tiene NICAP abajo de 131% en este mes."
+        "Entre las 5 SOFIPOs con número comprobado, ninguna está abajo de 131%. "
+        "De 2 no tenemos un número."
         in may_page
     )
-    assert "Ya no aparecen en la lista de la CNBV" not in may_page
+    assert (
+        "Sin número este mes: Épsilon (sin requerimiento de capital; no se calcula)."
+        in may_page
+    )
+    assert "No pudimos comprobar el número de: Zeta." in may_page
+    assert "Estaban en la lista del mes anterior" not in may_page
     assert at.caption[-1].value == (
         "Fuente: CNBV. No es una publicación oficial de la CNBV."
     )
@@ -720,7 +749,7 @@ def test_cetes_inflation_udi_view_tiles_selector_chart_and_lineage(
 
     metrics = [(metric.label, metric.value) for metric in at.metric]
     assert metrics == [
-        ("CETES 28 días", "10.00%"),
+        ("CETES 28 días (tasa anual)", "10.00%"),
         ("Inflación anual", "5.25%"),
         ("UDI", "8.133456 pesos"),
     ]
@@ -732,7 +761,11 @@ def test_cetes_inflation_udi_view_tiles_selector_chart_and_lineage(
         el.value for el in at.caption
     ]
     assert [el.label for el in at.selectbox] == ["Indicador"]
-    assert at.selectbox[0].options == ["CETES 28 días", "Inflación anual", "UDI"]
+    assert at.selectbox[0].options == [
+        "CETES 28 días (tasa anual)",
+        "Inflación anual",
+        "UDI",
+    ]
 
     first_spec = _plotly_specs(at)[0]
     assert first_spec["data"][0]["x"] == ["4 de junio de 2026", "11 de junio de 2026"]
@@ -756,6 +789,359 @@ def test_cetes_inflation_udi_view_tiles_selector_chart_and_lineage(
     assert list(lineage_table["Archivo"]) == ["banxico.json"]
     assert list(lineage_table["Posición"]) == ["2026-06-02"]
     _assert_no_secrets(at)
+
+
+def test_bank_capital_month_names_former_names_and_total_last(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    labels = {
+        "2026-05-31": {
+            "bank_deutsche": "Deutsche Bank 2/",
+            "bank_mascaja": "Mascaja",
+            "bank_autofin": "Autofin",
+            "banca_multiple_total": "Total Banca Múltiple",
+        },
+        "2026-06-30": {
+            "bank_deutsche": "Citi México",
+            "bank_mascaja": "Stori",
+            "bank_autofin": "Kapital",
+            "banca_multiple_total": "Total Banca Múltiple",
+        },
+    }
+    rows = [
+        _indicator_row(
+            indicator_code="bank_icap",
+            subject_code=code,
+            subject_label=label,
+            period_end=month,
+            indicator_value="12.00",
+            file_name=f"ICAP_BM_{month[:7].replace('-', '')}.pdf",
+        )
+        for month, month_labels in labels.items()
+        for code, label in month_labels.items()
+    ]
+    at, _ = _run_indicator_view(monkeypatch, VIEW_BANK_CAPITAL, rows)
+
+    assert at.selectbox[0].options == ["junio 2026", "mayo 2026"]
+    june_table = at.dataframe[0].value
+    assert list(june_table["Banco"]) == [
+        "Citi México",
+        "Kapital",
+        "Stori",
+        "Total del sistema",
+    ]
+    assert at.selectbox[1].options == [
+        "Citi México",
+        "Kapital",
+        "Stori",
+        "Total del sistema",
+    ]
+    assert "Antes: Deutsche Bank." in [el.value for el in at.caption]
+
+    at.selectbox[0].select("mayo 2026").run()
+    assert not at.exception
+    may_table = at.dataframe[0].value
+    assert list(may_table["Banco"]) == [
+        "Autofin (hoy Kapital)",
+        "Deutsche Bank (hoy Citi México)",
+        "Mascaja (hoy Stori)",
+        "Total del sistema",
+    ]
+    assert at.selectbox[1].options == [
+        "Citi México",
+        "Kapital",
+        "Stori",
+        "Total del sistema",
+    ]
+
+    at.selectbox[1].select("Stori").run()
+    assert not at.exception
+    assert "Antes: Mascaja." in [el.value for el in at.caption]
+    at.selectbox[1].select("Total del sistema").run()
+    assert not at.exception
+    assert not any(el.value.startswith("Antes:") for el in at.caption)
+
+
+def test_sofipo_not_verified_category_2_and_4_never_shows_plain_all_clear(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rows = [
+        _indicator_row(
+            indicator_code="sofipo_nicap",
+            subject_code="027001",
+            subject_label="Alfa",
+            period_end="2026-06-30",
+            indicator_value="150.00",
+            verification_status="verified",
+            category="I",
+        ),
+        _indicator_row(
+            indicator_code="sofipo_nicap",
+            subject_code="027002",
+            subject_label="Beta",
+            period_end="2026-06-30",
+            indicator_value=None,
+            verification_status="not_verified",
+            category="2",
+            status_reason="nicap_row_check_failed",
+        ),
+        _indicator_row(
+            indicator_code="sofipo_nicap",
+            subject_code="027003",
+            subject_label="Gamma",
+            period_end="2026-06-30",
+            indicator_value=None,
+            verification_status="not_verified",
+            category="4",
+            status_reason="nicap_row_check_failed",
+        ),
+    ]
+    at, _ = _run_indicator_view(monkeypatch, VIEW_SOFIPOS, rows)
+
+    assert [el.value for el in at.warning] == [
+        "Sin número comprobado, pero la CNBV las puso en una categoría distinta de "
+        "la 1: Beta (categoría 2), Gamma (categoría 4)."
+    ]
+    page_md = "\n".join(el.value for el in at.markdown)
+    assert (
+        "Entre las 1 SOFIPOs con número comprobado, ninguna está abajo de 131%. "
+        "De 2 no tenemos un número."
+        in page_md
+    )
+    assert "Ninguna SOFIPO de la lista está abajo de 131% en este mes." not in page_md
+    assert "No pudimos comprobar el número de: Beta, Gamma." in page_md
+
+
+def test_sofipo_all_clear_only_when_every_row_has_a_value(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rows = [
+        _indicator_row(
+            indicator_code="sofipo_nicap",
+            subject_code="027001",
+            subject_label="Alfa",
+            period_end="2026-06-30",
+            indicator_value="150.00",
+            verification_status="verified",
+            category="I",
+        ),
+        _indicator_row(
+            indicator_code="sofipo_nicap",
+            subject_code="027002",
+            subject_label="Beta",
+            period_end="2026-06-30",
+            indicator_value="131.00",
+            verification_status="verified",
+            category="I",
+        ),
+    ]
+    at, _ = _run_indicator_view(monkeypatch, VIEW_SOFIPOS, rows)
+
+    assert not at.warning
+    page_md = "\n".join(el.value for el in at.markdown)
+    assert "Ninguna SOFIPO de la lista está abajo de 131% en este mes." in page_md
+    assert "Entre las" not in page_md
+
+
+def test_sofipo_not_available_lists_last_verified_before_chosen_month(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rows = [
+        _indicator_row(
+            indicator_code="sofipo_nicap",
+            subject_code="027001",
+            subject_label="CAME",
+            period_end="2025-07-31",
+            indicator_value="-22954.00",
+            verification_status="verified",
+            category="I",
+        ),
+        _indicator_row(
+            indicator_code="sofipo_nicap",
+            subject_code="027001",
+            subject_label="CAME",
+            period_end="2026-06-30",
+            indicator_value=None,
+            verification_status="not_available",
+            category=None,
+            status_reason="net_capital=n.d.;nicap=n.d.",
+        ),
+        _indicator_row(
+            indicator_code="sofipo_nicap",
+            subject_code="027002",
+            subject_label="Otra",
+            period_end="2026-06-30",
+            indicator_value=None,
+            verification_status="not_available",
+            category=None,
+            status_reason="nicap=n.a.",
+        ),
+        _indicator_row(
+            indicator_code="sofipo_nicap",
+            subject_code="027003",
+            subject_label="Alfa",
+            period_end="2026-06-30",
+            indicator_value="150.00",
+            verification_status="verified",
+            category="I",
+        ),
+    ]
+    at, _ = _run_indicator_view(monkeypatch, VIEW_SOFIPOS, rows)
+
+    page_md = "\n".join(el.value for el in at.markdown)
+    assert (
+        "Sin número este mes: CAME (la CNBV dice que no está disponible; "
+        "último número: -22,954.00% en julio 2025), "
+        "Otra (la CNBV dice que no aplica)."
+        in page_md
+    )
+
+
+def test_sofipo_selected_company_left_earlier_and_one_that_returned(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rows = [
+        _indicator_row(
+            indicator_code="sofipo_nicap",
+            subject_code="027001",
+            subject_label="Alfa",
+            period_end=month,
+            indicator_value=value,
+            verification_status="verified",
+            category="I",
+        )
+        for month, value in (
+            ("2026-01-31", "200.00"),
+            ("2026-02-28", "205.00"),
+            ("2026-03-31", "210.00"),
+        )
+    ]
+    rows.append(
+        _indicator_row(
+            indicator_code="sofipo_nicap",
+            subject_code="027002",
+            subject_label="Se Fue",
+            period_end="2026-01-31",
+            indicator_value="-384057.00",
+            verification_status="verified",
+            category="I",
+        )
+    )
+    for month, value in (("2026-01-31", "200.00"), ("2026-03-31", "210.00")):
+        rows.append(
+            _indicator_row(
+                indicator_code="sofipo_nicap",
+                subject_code="027003",
+                subject_label="Volvió",
+                period_end=month,
+                indicator_value=value,
+                verification_status="verified",
+                category="I",
+            )
+        )
+    at, _ = _run_indicator_view(monkeypatch, VIEW_SOFIPOS, rows)
+
+    assert not any(
+        el.value.startswith("Último mes en la lista de la CNBV")
+        for el in at.info
+    )
+    at.selectbox[1].select("Se Fue").run()
+    assert not at.exception
+    assert (
+        "Último mes en la lista de la CNBV: enero 2026. "
+        "Último número comprobado: -384,057.00%, de enero 2026."
+        in [el.value for el in at.info]
+    )
+
+    at.selectbox[1].select("Volvió").run()
+    assert not at.exception
+    assert not any(
+        el.value.startswith("Último mes en la lista de la CNBV")
+        for el in at.info
+    )
+
+
+def test_sofipo_month_names_selector_caption_and_selected_history_end(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rows = [
+        _indicator_row(
+            indicator_code="sofipo_nicap",
+            subject_code="027001",
+            subject_label="Mascaja 2/",
+            period_end="2026-05-31",
+            indicator_value="150.00",
+            verification_status="verified",
+            category="I",
+        ),
+        _indicator_row(
+            indicator_code="sofipo_nicap",
+            subject_code="027001",
+            subject_label="Stori",
+            period_end="2026-06-30",
+            indicator_value="160.00",
+            verification_status="verified",
+            category="I",
+        ),
+        _indicator_row(
+            indicator_code="sofipo_nicap",
+            subject_code="027002",
+            subject_label="Alfa",
+            period_end="2026-05-31",
+            indicator_value="150.00",
+            verification_status="verified",
+            category="I",
+        ),
+        _indicator_row(
+            indicator_code="sofipo_nicap",
+            subject_code="027002",
+            subject_label="Alfa",
+            period_end="2026-06-30",
+            indicator_value="150.00",
+            verification_status="verified",
+            category="I",
+        ),
+    ]
+    for month, code, label, indicator_code, value in (
+        ("2026-04-30", "027001", "Stori", "sofipo_total_assets", "1000000"),
+        ("2026-05-31", "027001", "Stori", "sofipo_total_assets", "1500000"),
+        ("2026-04-30", "027001", "Stori", "sofipo_net_income_ytd", "100"),
+        ("2026-04-30", "027002", "Alfa", "sofipo_total_assets", "2000000"),
+        ("2026-06-30", "027002", "Alfa", "sofipo_total_assets", "2500000"),
+        ("2026-06-30", "027002", "Alfa", "sofipo_net_income_ytd", "300"),
+    ):
+        rows.append(
+            _indicator_row(
+                indicator_code=indicator_code,
+                subject_code=code,
+                subject_label=label,
+                period_end=month,
+                indicator_value=value,
+                unit_code="MXN",
+                verification_status="verified",
+                category=None,
+                file_name="SH_Sofipos.xlsm",
+            )
+        )
+    at, _ = _run_indicator_view(monkeypatch, VIEW_SOFIPOS, rows)
+
+    assert at.selectbox[1].options == ["Alfa", "Stori"]
+    at.selectbox[0].select("mayo 2026").run()
+    assert not at.exception
+    may_table = at.dataframe[0].value
+    assert set(may_table["SOFIPO"]) == {"Alfa", "Mascaja (hoy Stori)"}
+    assert at.selectbox[1].options == ["Alfa", "Stori"]
+
+    at.selectbox[1].select("Stori").run()
+    assert not at.exception
+    assert "Antes: Mascaja." in [el.value for el in at.caption]
+    captions = [el.value for el in at.caption]
+    assert "Esta gráfica termina en mayo 2026." in captions
+
+    at.selectbox[2].select("Resultado del año").run()
+    assert not at.exception
+    captions = [el.value for el in at.caption]
+    assert "Esta gráfica termina en abril 2026." in captions
 
 
 @pytest.mark.parametrize("view", [VIEW_BANK_CAPITAL, VIEW_SOFIPOS, VIEW_CETES])
