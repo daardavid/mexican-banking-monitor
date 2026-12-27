@@ -702,6 +702,7 @@ class DriverDefinition(ContractModel):
 class MinimumAmountMetricSpec(ContractModel):
     metric_code: Identifier
     base_roles: tuple[Identifier, ...]
+    base_divisor: Annotated[StrictInt, Field(ge=1)] = 1
 
     @model_validator(mode="after")
     def validate_base_roles(self) -> Self:

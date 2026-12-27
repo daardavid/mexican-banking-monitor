@@ -313,7 +313,9 @@ not a changelog and does not make the roadmap executable.
   CNBV's own IMOR (evidence in `docs/qa/cnbv-delinquency.md`). `mbm backfill` loads five concepts per bank instead of
   three. It has no migration and is not loaded in production; the same new run of `Load CNBV history` covers it.
 - `feat/minimum-amount` hides a ratio in the dashboard when the amount it divides by is below 250 million pesos
-  (ADR 0023, `minimum_amounts` in `config/analytics.yml`). Stored and published values do not change.
+  (ADR 0023, `minimum_amounts` in `config/analytics.yml`). Stored and published values do not change. It also covers
+  `return_on_assets` and `return_on_equity`, whose base is the average of twelve month-end balances
+  (`base_divisor: 12`, definition version 2).
 - `feat/bank-profitability` adds total assets, equity, and the metrics `return_on_assets` and `return_on_equity`, which
   equal CNBV's own ROA and ROE from January 2024 on (evidence in `docs/qa/cnbv-profitability.md`). `mbm backfill` loads
   seven concepts per bank. It has no migration and is not loaded in production; the same new run covers it.
