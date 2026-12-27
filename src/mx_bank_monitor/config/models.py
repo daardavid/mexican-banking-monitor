@@ -883,6 +883,23 @@ class SaverAlertsDocument(VersionedDocument):
     def unique_saver_rules(self) -> Self:
         _require_unique(self.excluded_subject_codes, "excluded subject code")
         _require_unique(tuple(item.code for item in self.rules), "saver alert rule code")
+        reference = next(
+            (
+                item.minimum_percent
+                for item in self.rules
+                if isinstance(item, IcapBelowMinimumRuleDefinition)
+                and item.indicator == "bank_icap"
+            ),
+            None,
+        )
+        for item in self.rules:
+            if isinstance(item, MonthlySummaryRuleDefinition) and "bank_icap" in item.indicators:
+                if reference is None:
+                    raise ValueError("a digest with bank_icap requires the icap_below_minimum rule")
+                if item.icap_note_below_percent <= reference:
+                    raise ValueError(
+                        "icap_note_below_percent must be greater than minimum_percent"
+                    )
         return self
 
 

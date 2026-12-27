@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import calendar
+import json
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -19,6 +20,7 @@ from mx_bank_monitor.analytics.saver_backtest import (
 )
 from mx_bank_monitor.config import (
     ConfigValidationError,
+    SaverAlertsDocument,
     load_config_bundle,
     load_saver_alerts_document,
 )
@@ -1111,3 +1113,20 @@ def test_missing_data_says_when_the_sofipo_left_the_table() -> None:
     assert "cambió de licencia" in alert.text
     assert "Fuente del último nivel:" in alert.text
     assert "no muestra su nivel" not in alert.text
+
+
+@pytest.mark.parametrize("note_level", ["10", "10.5"])
+def test_config_refuses_a_digest_note_at_or_below_the_reference(note_level: str) -> None:
+    document = yaml.safe_load((REPOSITORY_ROOT / "config" / "saver_alerts.yml").read_text(encoding="utf-8"))
+    for rule in document["rules"]:
+        if rule["kind"] == "monthly_summary":
+            rule["icap_note_below_percent"] = note_level
+    with pytest.raises(ValueError, match="icap_note_below_percent must be greater"):
+        SaverAlertsDocument.model_validate_json(json.dumps(document))
+
+
+def test_config_refuses_a_bank_capital_digest_without_its_rule() -> None:
+    document = yaml.safe_load((REPOSITORY_ROOT / "config" / "saver_alerts.yml").read_text(encoding="utf-8"))
+    document["rules"] = [r for r in document["rules"] if r["kind"] != "icap_below_minimum"]
+    with pytest.raises(ValueError, match="requires the icap_below_minimum rule"):
+        SaverAlertsDocument.model_validate_json(json.dumps(document))
