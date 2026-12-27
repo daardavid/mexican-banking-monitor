@@ -308,7 +308,7 @@ not a changelog and does not make the roadmap executable.
   `docs/qa/cnbv-all-banks.md`). It has no migration. Production still holds the four banks and the system total:
   the other banks need one new run of `Load CNBV history` over the whole window (January 2022 to the last closed
   month), which the owner has not authorized yet. Until that run, `mbm backfill-report` shows the loaded months as
-  incomplete. Before it, the owner must decide how to treat ratios with a divisor close to zero (same evidence).
+  incomplete. The plan of that run, not executed, is in `docs/operations/all-banks-production-load.md`.
 - `feat/bank-delinquency` adds stage 1 and 2 loans, stage 3 loans, and the metric `delinquency_ratio`, which equals
   CNBV's own IMOR (evidence in `docs/qa/cnbv-delinquency.md`). `mbm backfill` loads five concepts per bank instead of
   three. It has no migration and is not loaded in production; the same new run of `Load CNBV history` covers it.
