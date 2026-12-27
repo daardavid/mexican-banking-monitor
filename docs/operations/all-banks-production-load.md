@@ -11,6 +11,9 @@ without finishing, so the workflow could have stopped after loading and before p
 page reads the view once: the whole report takes 4 seconds with the same data, and its 57 months are ready. **This
 change must be merged first.**
 
+Also check that the Supabase project is active (the free plan pauses it after about a week without use) and that no
+database deployment is waiting, because both workflows share one queue.
+
 ## Steps
 
 1. On `main`, run the manual workflow `Load CNBV history` with `from_month=2022-01` and `to_month=2026-09`.
@@ -57,29 +60,39 @@ internal tables are not in the local number. CNBV's file is 68 MB and is stored 
 | Where it stops | What is left | What to do |
 | --- | --- | --- |
 | Download or definitions | No new facts | Run it again |
-| Some month | The earlier months are stored; the failed month is not | Run it again: finished months are skipped or do not change |
+| Connection or database, in some month | The earlier months are stored; that month is not | Run it again: finished months are skipped or do not change |
+| Missing or wrong data in some month | That month is set aside; the others are stored | Fix the cause, run it again, close the blocking issue with `mbm resolve-issue`, and run it again |
+| A definition does not match | The load stops there | The same as the previous row |
 | Quality report | Facts stored, nothing calculated | Read the reason in the report, fix it, and run it again |
 | Some metric | The finished metrics are stored but not published | Run it again |
 | Publication | It is one transaction, so nothing changes | Run it again |
 
-In every case **the public table stays as it was** until the last step.
+In every case the workflow leaves **the public table as it was** until the last step. A manual review between two runs is
+different: it can remove public rows at once (see Risks).
 
 ## How to undo it
 
 Facts and decisions are never deleted (see `operational-contract.md`). To undo the load, revoke the new facts: the
 database then removes from the public table each metric that uses them, and the earlier values stay.
 
-- **Tested on a local copy:** revoking 23,580 facts took 1 second, removed delinquency, ROA, and ROE from the public
-  table, and kept the 12,515 rows that were there before.
+- **Tested on a local copy:** revoking the 39,548 new facts took 3 seconds and left the 1,044 public rows of today.
 - **It must be done in groups of about 2,000 facts.** All of them at once fails with "out of shared memory", because
   each decision takes a lock.
 - There is no command for this yet: `mbm review-fact` decides one fact at a time. A bulk undo would be a reviewed script
   with its own approval.
-- It does not free the space, and loading the same months again later needs new review decisions.
+- **It blocks later loads.** After an undo, neither this workflow nor the monthly update can publish a window with those
+  months until each revoked fact is accepted again. Loading them again does not help, because the values are equal.
+- It does not free the space, and the definitions of the new banks and metrics stay published.
+
+So the undo is for wrong data. If only the public view is a problem, it is better to correct and publish again.
 
 ## Risks
 
 - **No automatic backup is assumed.** Undoing depends on the append-only history, not on a copy.
 - The time of the metrics depends on the distance between GitHub and Supabase. Each stored input is one request.
-- If CNBV corrected an old month, that month waits for a person and nothing is published until it is decided.
+- **CNBV corrected an old month.** The new value waits for a person, and nothing is published until then. Accepting it
+  removes at once the public rows that used the old value; they return with the next calculation and publication.
+  Rejecting it leaves the month blocked.
+- **Publication could reach the time limit of the database.** It took about 15 seconds locally, but more than 120 without
+  planner statistics. Nothing changes if that happens: run `ANALYZE`, with approval, and run the workflow again.
 - The public table can be read by anyone with the project's public key. The dashboard itself is not on the internet.
