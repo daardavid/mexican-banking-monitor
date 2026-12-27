@@ -19,6 +19,7 @@ import zipfile
 from collections.abc import Iterator
 from dataclasses import dataclass
 from decimal import Decimal, localcontext
+from hashlib import sha256
 from pathlib import Path
 from typing import IO, Any, Final, NoReturn
 
@@ -132,6 +133,8 @@ class SofipoSeriesResult:
     companies: tuple[SofipoCompany, ...]
     failed_checks: tuple[SofipoCheckFailure, ...]
     record_count: int
+    source_file: str = ""
+    source_sha256: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -165,6 +168,8 @@ class SofipoCapitalResult:
     rows: tuple[SofipoCapitalRow, ...]
     total_check: SofipoTotalCheck
     failed_checks: tuple[SofipoCheckFailure, ...]
+    source_file: str = ""
+    source_sha256: str = ""
 
 
 def _local_name(tag: str) -> str:
@@ -800,6 +805,8 @@ def parse_sofipo_series(
             companies=tuple(companies),
             failed_checks=tuple(failures),
             record_count=record_count,
+            source_file=filename,
+            source_sha256=sha256(content).hexdigest(),
         )
 
 
@@ -1361,6 +1368,8 @@ def parse_sofipo_capital(content: bytes, filename: str) -> SofipoCapitalResult:
         rows=tuple(all_rows),
         total_check=total_check,
         failed_checks=tuple(failed_checks),
+        source_file=filename,
+        source_sha256=sha256(content).hexdigest(),
     )
 
 

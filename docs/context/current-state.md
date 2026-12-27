@@ -160,8 +160,8 @@ not a changelog and does not make the roadmap executable.
   Semantic effectiveness rules remain those frozen in ADR 0008. The
   definitions publisher that this gate required is implemented by PR21.
 - The deployed PR18 canonical observation view is MERGED / COMPLETE; production deployment
-  is COMPLETE / VERIFIED. Repository migrations: 14. Production migrations: 14.
-  Pending production migrations: none. ADR 0009 is Accepted.
+  is COMPLETE / VERIFIED. Repository migrations: 15. Production migrations: 14.
+  Pending production migrations: one. Pending migration `20261227010000_official_indicators.sql`. ADR 0009 is Accepted.
   Production contains one private ordinary
   `security_invoker` view, `semantic.canonical_observations_v1`, with exactly 21 columns.
   The sole fact input is `serving.current_publishable_facts`. `institution_id` comes from
@@ -325,6 +325,12 @@ not a changelog and does not make the roadmap executable.
   against the other (`docs/qa/cnbv-bank-capital.md`). Nothing is stored or published.
 - `feat/sofipo-readers` reads the SOFIPO history and the monthly NICAP from CNBV files and checks every company and
   month (`docs/qa/cnbv-sofipo.md`). Nothing is stored or published.
+- `feat/official-indicators` adds `reported.official_indicator_values` and
+  `public.official_indicators_v1` (ADR 0024, `docs/operations/official-indicators.md`).
+  `mbm load-official-indicators` stores the verified bank capital, SOFIPO, and Banxico indicators
+  with revisions, and `mbm publish-official-indicators` copies the latest revisions to the public
+  table for anonymous read-only access. This change adds migration
+  `20261227010000_official_indicators.sql`; nothing is loaded in production yet.
 - Production has real facts, calculated metrics, and the public v1 dataset. See "Production data".
 
 ## Architecture status
@@ -407,13 +413,13 @@ parsing contract. This summary does not replace it.
 - Schemas `core`, `ops`, and `analytics` are legacy and frozen for the v1 transition.
 - `public.bank_metrics` is an existing legacy derived surface.
 - The legacy initial migration remains immutable.
-- The repository contains exactly fourteen migrations. They define the seven v1 responsibility
+- The repository contains exactly fifteen migrations. They define the seven v1 responsibility
   schemas, the three deployed PR10 registry primitives, the five deployed PR11 evidence catalog
   relations, the deployed PR13 audit ingestion lifecycle, the deployed PR14 institution
   identity/taxonomy schema, the deployed PR15 reported-fact schema, the deployed PR15a
   review-decision schema, and the deployed PR16 fact current/as-of query surfaces,
   and the deployed PR17 semantic mapping schema, and the deployed PR18 canonical observation
-  view, the deployed PR22 metric engine schema, the deployed PR24 quality schema, the deployed PR26 serving layer, and the deployed PR32 metric input addressing. Production has exactly fourteen migrations.
+  view, the deployed PR22 metric engine schema, the deployed PR24 quality schema, the deployed PR26 serving layer, the deployed PR32 metric input addressing, and the pending official indicators migration. Production has exactly fourteen migrations.
   Production contains `semantic.canonical_observations_v1`. Production contains the five empty
   PR17 semantic tables. There is no dual-write.
 - `public.regulatory_bank_metrics_v1` exists in production since PR26 and holds the 1,044 rows of the first load.
@@ -440,8 +446,8 @@ parsing contract. This summary does not replace it.
   - `20261225233000 / quality_review_workflow`
   - `20261226003000 / serving_query_layer`
   - `20261226120000 / metric_input_addressing`
-- This repository snapshot contains exactly fourteen migrations and production has exactly fourteen
-  migrations. Pending production migrations: none.
+- This repository snapshot contains exactly fifteen migrations and production has exactly fourteen
+  migrations. Pending production migrations: one. Pending migration `20261227010000_official_indicators.sql`.
   Production contains `semantic.canonical_observations_v1`. Production data remained
   unchanged from PR18 to PR19: zero real CNBV artifacts, zero evidence rows, zero reported facts,
   zero review decisions, and zero canonical observations. PR19 required no database
@@ -562,8 +568,8 @@ parsing contract. This summary does not replace it.
   remain present.
 - GitHub PR #32 merged PR19 at `e5d828abc3ad7204f6c5198aa4b6f258795ed4ca`. Post-merge main
   CI run `37190054915` passed. PR19 required no database migration and no production
-  deployment. Repository migrations: 14. Production migrations: 14.
-  Pending production migrations: none. PR19 left production data unchanged.
+  deployment. Repository migrations: 15. Production migrations: 14.
+  Pending production migrations: one. Pending migration `20261227010000_official_indicators.sql`. PR19 left production data unchanged.
 - GitHub PR #36 merged PR22 at `4fe5b181f5fff4fd710ed546d9fc43e6611d0456`. The production project was
   paused by the free plan, so deployment runs `51857601467` and `51860828803` failed before any
   change. Run `51861397947` applied only `20261225210000_versioned_metric_engine_schema.sql`; its

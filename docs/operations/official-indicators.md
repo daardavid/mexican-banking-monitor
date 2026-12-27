@@ -1,0 +1,50 @@
+# Official indicators
+
+Official indicators are values that CNBV or Banxico already calculated. They are stored in the
+private append-only table `reported.official_indicator_values` and published read-only in
+`public.official_indicators_v1`. They do not enter reported facts or the metric engine (ADR 0024).
+
+## Commands
+
+Load one source at a time:
+
+```text
+mbm load-official-indicators --capital-files DIR
+mbm load-official-indicators --sofipo-files DIR
+mbm load-official-indicators --banxico-response FILE.json
+```
+
+`--capital-files DIR` reads `ICAP_BM_*.pdf` and `BE_BM_*.xlsx` files. It stores `bank_ccf`,
+`bank_ccb`, and `bank_icap` in percent.
+
+`--sofipo-files DIR` reads `SH_Sofipos.xlsm` and `ICAP_SOFIPOS_*.pdf` files. It stores the history
+as `sofipo_<concept>` in MXN and the capital rows as `sofipo_nicap` in percent,
+`sofipo_net_capital` in MXN, and `sofipo_capital_requirement` in MXN.
+
+`--banxico-response FILE.json` reads a saved Banxico SIE JSON response without a token. It stores
+`cetes_28d` in percent, `udi` in MXN per UDI, `inpc` as an index, and `annual_inflation` in
+percent.
+
+Publish the latest revisions to the public table:
+
+```text
+mbm publish-official-indicators
+```
+
+## Behavior
+
+- Use exactly one source option per load. The command needs `MBM_DATABASE_URL` and a clean reviewed
+  checkout for the Git commit recorded on each row.
+- If a file has a fatal error, or a bank capital month is in conflict, the command writes nothing
+  and exits with code 1.
+- A reload with equal values is unchanged. A changed value adds a new revision. A value without a
+  number never replaces a stored number. A `single_file` value never replaces a
+  `verified_two_files` value: if it differs by more than 0.005, load both files.
+- Publishing is one transaction. A row whose content did not change keeps its `published_at`.
+- Anonymous clients can read only `public.official_indicators_v1`; they cannot read the private
+  table.
+
+## Status
+
+Nothing is loaded in production by this change. Load and publish only when the owner approves a
+load.

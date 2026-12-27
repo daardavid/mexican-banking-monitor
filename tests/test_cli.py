@@ -88,6 +88,8 @@ def test_doctor_database_connection_failure_is_secret_safe(monkeypatch) -> None:
         ["publish-definitions"],
         ["ingest-cnbv-slice", "--store", "local"],
         ["review-fact", "1", "ACCEPT", "--actor", "reviewer", "--reason", "Checked."],
+        ["load-official-indicators", "--banxico-response", "missing.json"],
+        ["publish-official-indicators"],
     ],
 )
 def test_writing_commands_reject_missing_database(monkeypatch, arguments: list[str]) -> None:

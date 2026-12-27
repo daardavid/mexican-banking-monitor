@@ -180,6 +180,8 @@ def test_migration_smoke_is_present_and_transaction_safe() -> None:
         "scope_versioning_gate",
         "scope_boundary_gate",
         "regulatory_bank_metrics_v1",
+        "official_indicators_v1",
+        "official_indicator_values",
         "regulators",
         "sources",
         "source_definition_versions",
@@ -507,9 +509,9 @@ def test_pr17_repository_configuration_records_mapping_schema() -> None:
     migrations = sorted((REPOSITORY_ROOT / "supabase" / "migrations").glob("*.sql"))
 
     assert "- Status: Accepted" in adr
-    assert len(migrations) == 14
-    assert migrations[-5].name == "20261002140000_canonical_observation_view.sql"
-    assert migrations[-6].name == "20260926093000_semantic_mapping_schema.sql"
+    assert len(migrations) == 15
+    assert migrations[-6].name == "20261002140000_canonical_observation_view.sql"
+    assert migrations[-7].name == "20260926093000_semantic_mapping_schema.sql"
     for required_token in (
         "pr17_inventory_gate",
         "pr17_columns_gate",
@@ -539,8 +541,8 @@ def test_pr18_repository_configuration_records_canonical_observation_view() -> N
     migrations = sorted((REPOSITORY_ROOT / "supabase" / "migrations").glob("*.sql"))
 
     assert "- Status: Accepted" in adr
-    assert len(migrations) == 14
-    assert migrations[-5].name == "20261002140000_canonical_observation_view.sql"
+    assert len(migrations) == 15
+    assert migrations[-6].name == "20261002140000_canonical_observation_view.sql"
     for required_token in (
         "PR18 B1",
         "PR18 ML2",
