@@ -85,5 +85,5 @@ adds a notice that the CNBV adds a note.
 
 ## Status
 
-Nothing is loaded in production by this change. Load and publish only when the owner approves a
-load.
+The migration is deployed. The bank capital and SOFIPO indicators were loaded and published once on 27 December 2026
+(UTC): 9,021 and 19,912 rows. No Banxico indicator is loaded. Load and publish again only when the owner approves it.
