@@ -327,6 +327,8 @@ not a changelog and does not make the roadmap executable.
   seven concepts per bank. It has no migration and is loaded in production since run `52049123996`.
 - `feat/banxico-reader` reads CETES 28 days, INPC, and UDI from Banxico to a CSV file
   (`docs/operations/banxico-reader.md`). It was tested with synthetic responses only; nothing is stored or published.
+- `feat/banxico-card-comparison` (branch `feat/banxico-card-comparison`) reads Banxico credit card comparison PDFs
+  (`docs/qa/banxico-cards.md`); nothing is stored or published.
 - `feat/monthly-update` prepares a manual workflow that finds the last 13 closed CNBV months and loads them
   (`docs/operations/monthly-update.md`). It has no schedule: the owner has not activated a monthly update.
 - `feat/bank-capital-reader` reads the monthly ICAP table of the banks from CNBV PDFs and bulletins and checks one
