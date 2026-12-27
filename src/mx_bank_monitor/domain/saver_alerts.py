@@ -336,13 +336,18 @@ def _icap_alert(
     assert observation.value is not None
     reference = format(rule.general_reference_percent.normalize(), "f")
     threshold = format(rule.threshold_percent.normalize(), "f")
+    reference_tail = (
+        " Ya está por debajo de esa referencia."
+        if observation.value < rule.general_reference_percent
+        else ""
+    )
     text = (
         f"{_label(observation)}: su ICAP bajó a {_format_percent(observation.value)} en "
         f"{format_month_es(observation.period_end)}, desde {_format_percent(previous_value)} "
         f"en {format_month_es(previous_period)}. El ICAP mide cuánto capital propio tiene el "
         "banco frente al riesgo de lo que presta e invierte. La referencia general es "
         f"{reference}%; a los bancos más grandes se les pide más. Este aviso sale cuando "
-        f"baja de {threshold}%."
+        f"baja de {threshold}%.{reference_tail}"
     )
     with localcontext() as context:
         context.prec = _PRECISION
@@ -512,10 +517,10 @@ def _evaluate_delinquency_changes(
     current_change = Fraction(current.value) - Fraction(previous.value)
     if current_change <= 0 or current_change < Fraction(rule.minimum_rise_percentage_points) / 100:
         return None
-    window_start = _add_months(target_period, -(rule.window_months - 1))
+    window_start = _add_months(target_period, -rule.window_months)
     earlier_changes: list[Fraction] = []
     for period in sorted(series):
-        if period <= window_start or period > previous.period_end:
+        if period < window_start or period > previous.period_end:
             continue
         earlier_previous = series.get(_previous_month_end(period))
         earlier = series[period]
@@ -534,6 +539,8 @@ def _evaluate_category(
     last: dict[str, tuple[str, date]] = {}
     alerts: list[SaverAlert] = []
     for event in _events(observations, rule.indicator):
+        if _is_reader_problem(event):
+            continue
         category = _normalize_category(event.category)
         if category not in valid:
             continue
@@ -606,7 +613,6 @@ def _evaluate_missing_data(
     newest: dict[str, date] = {}
     for event in _events(observations, rule.indicator):
         if _is_reader_problem(event):
-            counts["reader_problem_status"] += 1
             reader_months[event.subject_code].add(event.period_end)
             continue
         last_period = newest.get(event.subject_code)
@@ -668,6 +674,7 @@ def evaluate_saver_alerts(
     mode: SaverAlertMode = "data_month",
     backtest: bool = False,
     minimum_bases: Sequence[MinimumBaseRule] = (),
+    excluded_subject_codes: Sequence[str] = (),
 ) -> SaverEvaluationResult:
     if mode not in ("data_month", "public_date"):
         raise ValueError("mode must be data_month or public_date")
@@ -680,10 +687,15 @@ def evaluate_saver_alerts(
     if len(keys) != len(set(keys)):
         raise ValueError("duplicate observation")
     counts: Counter[str] = Counter()
+    excluded = frozenset(excluded_subject_codes)
     visible: list[SaverObservation] = []
     for item in observations:
-        if observation_is_visible(item, minimum_bases):
+        if item.subject_code in excluded:
+            counts["excluded_subject_code"] += 1
+        elif observation_is_visible(item, minimum_bases):
             visible.append(item)
+            if _is_reader_problem(item):
+                counts["reader_problem_status"] += 1
         else:
             counts["hidden_low_base"] += 1
     category_rules = [rule for rule in rules if isinstance(rule, NicapCategoryDropRule)]
@@ -691,7 +703,7 @@ def evaluate_saver_alerts(
         indicators = {rule.indicator for rule in category_rules}
         valid = frozenset(cat for rule in category_rules for cat in rule.valid_categories)
         for item in visible:
-            if item.indicator in indicators:
+            if item.indicator in indicators and not _is_reader_problem(item):
                 reason = _category_reason(item.category, valid)
                 if reason is not None:
                     counts[reason] += 1

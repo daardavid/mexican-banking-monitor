@@ -882,10 +882,12 @@ SaverAlertRuleDefinition = Annotated[
 
 
 class SaverAlertsDocument(VersionedDocument):
+    excluded_subject_codes: tuple[NonEmptyText, ...] = ()
     rules: tuple[SaverAlertRuleDefinition, ...]
 
     @model_validator(mode="after")
     def unique_saver_rules(self) -> Self:
+        _require_unique(self.excluded_subject_codes, "excluded subject code")
         _require_unique(tuple(item.code for item in self.rules), "saver alert rule code")
         return self
 

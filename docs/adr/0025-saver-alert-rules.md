@@ -30,35 +30,58 @@ the database.
   `general_reference_percent`: the ICAP text explains that it is the bank's capital
   against the risk of what it lends and invests, that the general reference is 10.5%
   and larger banks are asked for more, and that the warning fires below the rule's own
-  level (12% by default). `config/analytics.yml` `minimum_amounts` continues to hide
-  low-base IMOR values from alerts and comparisons.
+  level (12% by default). When the new ICAP is below the general reference, the text
+  adds “Ya está por debajo de esa referencia.”; otherwise it adds nothing.
+  `config/analytics.yml` `minimum_amounts` continues to hide low-base IMOR values from
+  alerts and comparisons.
+- `unusual_delinquency_rise` compares the current rise with the 36 earlier monthly
+  changes ending in months T-36 to T-1, inclusive; a bigger rise ending at T-36 blocks
+  the alert and one ending at T-37 does not enter the window. `nicap_category_drop`
+  ignores rows whose status is only a reader problem (`status_reason =
+  nicap_row_check_failed` or `verification_status = not_verified`), neither as the
+  current nor as the previous category; those rows are counted once as
+  `reader_problem_status` and never alert.
 - `sofipo_missing_data` marks the first data month when a SOFIPO that had a valid NICAP
   category (1 to 4) has none, while at least half of the SOFIPOs observed that month
   still have a category. It alerts once per gap, repeats only after a category returns
-  and is lost again, and ignores rows whose status is only a reader problem
-  (`status_reason = nicap_row_check_failed` or `verification_status = not_verified`);
-  those rows are counted as `reader_problem_status` and never alert. The rule uses data
-  months; the CAME section says its January 2025 alert depends on what CNBV showed at
-  that time, which is not proven because old versions were replaced.
+  and is lost again, and ignores rows whose status is only a reader problem. The rule
+  uses data months; the report says that for missing-data alerts from December 2023 to
+  April 2025, CNBV modified its tables on 6 November 2025, so what a saver could see
+  then is not proven. The caveat appears once under the documented closures and counts
+  how many alerts it affects.
+- Subject codes listed in `excluded_subject_codes` in `config/saver_alerts.yml`
+  (currently `banca_multiple_total`) are aggregates, not institutions. They are
+  validated, removed before every rule and monthly digest, and counted in the report
+  as `excluded_subject_code`.
 - Strip trailing PDF footnote marks from labels (`3/`, `12/`, `⁴/`, `/10`) with one
   tested function `clean_subject_label`, without changing names that contain digits
-  internally. NICAP summary values above 1,000% read “más de 1,000%”.
+  internally. NICAP summary values above 1,000% read “más de 1,000%”. Our own CAME
+  label is “Consejo de Asistencia al Microemprendedor (CAME)”; CNBV source labels are
+  not altered.
 - Backtest from CSV exports with `mbm backtest-saver-alerts`; write `alerts.csv` and a
   Spanish `report.md`. The report opens with a 10-line plain Spanish summary covering
   alerts per month, the expected alerts for a person with 3 institutions per year,
-  possible noise, CAME, and what the owner must decide. It then includes per-kind/month
-  counts, the three-month reversal split, sensitivity tables, exclusions, and the CAME
-  public-date section.
-- Use proven public dates only for the CAME section from
-  `config/came_public_dates.csv`, derived from `docs/qa/came-before-closure.md`.
-  Process by public date and ignore older months that arrive after a newer public
-  month. Mark inferred dates and say that printed dates may have been public earlier.
+  possible noise, CAME, and what the owner must decide. The 3-institution rate uses
+  institution-months actually observed: a subject and month with at least one
+  observation of an indicator used by a warning rule, including SOFIPO rows without a
+  value; it is warnings / institution-months × 12 × 3, shown separately for SOFIPOs,
+  banks, and overall, and never divides by codes over the full period. The report then
+  includes per-kind/month counts, the three-month reversal split, sensitivity tables,
+  exclusions, and the CAME public-date section.
+- Use the CAME public dates from `config/came_public_dates.csv`, derived from
+  `docs/qa/came-before-closure.md`, only for the CAME section: all have a printed date
+  or, in two cases, an inferred date (January and December 2024). For those two the
+  earlier inferred date is used because the notice was later replaced only for another
+  company, and the printed notice does not prove the earlier date. Process by public
+  date and ignore older months that arrive after a newer public month. Printed dates
+  may have been public earlier.
 - Add `config/known_closures.csv` with only the closures documented in
   `docs/qa/came-before-closure.md`: CAME, Financiera Auxi, and Acción y Evolución
   (subject code, name, event, date, source URL). In the report, split reversed warnings
   into “institución que después cerró” and “sin cierre documentado (posible ruido)”,
   list the warnings before each documented closure by data month, and state that other
   closures are not listed in the repository, so possible noise can still be overstated.
+  A closure counts only when its date is later than the alert's data month.
 
 ## What a person must approve
 
@@ -74,6 +97,11 @@ the database.
 - The known-closure list and the inferred CAME dates (January 2024 on 2024-04-11 and
   December 2024 on 2025-04-23), and the limitation that public tables do not provide
   publication dates.
+- Whether a second warning should appear when a bank already below 12% crosses 10.5%.
+- Whether “n.c.” and “n.a.” should count as missing like “n.d.”.
+- That institutions which changed licence (Nu México became a bank in August 2026) or
+  closed without being listed (the data of CIBanco ends in September 2025) appear as
+  possible noise.
 
 ## Consequences
 

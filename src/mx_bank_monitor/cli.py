@@ -193,7 +193,9 @@ def backtest_saver_alerts(
     ],
     public_dates: Annotated[
         Path | None,
-        typer.Option("--public-dates", help="CSV with CAME first proven public dates."),
+        typer.Option(
+            "--public-dates", help="CSV with CAME first public dates (printed or inferred)."
+        ),
     ] = None,
     config_dir: Annotated[
         Path, typer.Option("--config-dir", help="Editorial configuration directory.")

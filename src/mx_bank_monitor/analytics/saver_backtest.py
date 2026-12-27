@@ -62,7 +62,7 @@ _PENDING = "sin tiempo para saber"
 _NOT_APPLICABLE = "no aplica"
 _CAME_CLOSURE = date(2025, 6, 13)
 _CAME_CODE = "027038"
-_CAME_LABEL = "Consejo de Asistencia al Microempresario (CAME)"
+_CAME_LABEL = "Consejo de Asistencia al Microemprendedor (CAME)"
 _CAME_SOURCE = "Federación Atlántico Pacífico, aviso NICAP"
 _VALID_CATEGORIES = {"1", "2", "3", "4"}
 
@@ -502,11 +502,13 @@ def _annotate_reversals(
     observations: Sequence[SaverObservation],
     minimum_bases: Sequence[MinimumBaseRule],
     max_month: date,
+    excluded_subject_codes: Sequence[str] = (),
 ) -> list[tuple[SaverAlert, str]]:
     rules_by_code = {rule.code: rule for rule in rules}
+    excluded = frozenset(excluded_subject_codes)
     visible: dict[tuple[str, str], list[SaverObservation]] = defaultdict(list)
     for item in observations:
-        if observation_is_visible(item, minimum_bases):
+        if item.subject_code not in excluded and observation_is_visible(item, minimum_bases):
             visible[(item.indicator, item.subject_code)].append(item)
     ordered = {k: tuple(sorted(v, key=lambda i: i.period_end)) for k, v in visible.items()}
     return [
@@ -530,6 +532,53 @@ def _median_decimal(values: Sequence[int]) -> Decimal:
 
 def _format_decimal_es(value: Decimal, places: int = 1) -> str:
     return f"{value.quantize(Decimal(1).scaleb(-places)):f}"
+
+
+def _three_institution_rates(
+    warnings: Sequence[SaverAlert],
+    observations: Sequence[SaverObservation],
+    rules: Sequence[SaverAlertRule],
+    excluded_subject_codes: Sequence[str],
+) -> tuple[Decimal, Decimal, Decimal, int, int, int]:
+    excluded = frozenset(excluded_subject_codes)
+    sofipo_indicators = {
+        rule.indicator
+        for rule in rules
+        if isinstance(rule, (NicapCategoryDropRule, SofipoMissingDataRule))
+    }
+    bank_indicators = {
+        rule.indicator
+        for rule in rules
+        if isinstance(rule, (IcapNearMinimumRule, UnusualDelinquencyRiseRule))
+    }
+    sofipo_months = {
+        (item.subject_code, item.period_end)
+        for item in observations
+        if item.indicator in sofipo_indicators and item.subject_code not in excluded
+    }
+    bank_months = {
+        (item.subject_code, item.period_end)
+        for item in observations
+        if item.indicator in bank_indicators and item.subject_code not in excluded
+    }
+    overall_months = sofipo_months | bank_months
+    sofipo_warnings = sum(1 for item in warnings if item.indicator in sofipo_indicators)
+    bank_warnings = sum(1 for item in warnings if item.indicator in bank_indicators)
+    overall_warnings = sofipo_warnings + bank_warnings
+
+    def annual_rate(count: int, month_count: int) -> Decimal:
+        if not month_count:
+            return Decimal(0)
+        return Decimal(count) / Decimal(month_count) * 12 * 3
+
+    return (
+        annual_rate(sofipo_warnings, len(sofipo_months)),
+        annual_rate(bank_warnings, len(bank_months)),
+        annual_rate(overall_warnings, len(overall_months)),
+        len(sofipo_months),
+        len(bank_months),
+        len(overall_months),
+    )
 
 
 def _md_escape(value: str) -> str:
@@ -604,6 +653,7 @@ def _build_report(
     came_alerts: Sequence[SaverAlert],
     came_exclusions: Sequence[SaverExclusion],
     closures: Sequence[KnownClosure],
+    excluded_subject_codes: Sequence[str],
     output_paths_note: str,
 ) -> str:
     months = _month_range(
@@ -620,9 +670,14 @@ def _build_report(
     noise = [a for a in reversed_alerts if not _closure_after(a, closures)]
     subjects = {a.subject_code for a in warnings}
     total = len(warnings)
-    inst_count = len({o.subject_code for o in observations})
-    years = Decimal(len(months)) / Decimal(12) if months else Decimal(1)
-    three_year = (Decimal(total) / Decimal(inst_count) / years * 3) if inst_count else Decimal(0)
+    (
+        sofipo_rate,
+        bank_rate,
+        overall_rate,
+        sofipo_months,
+        bank_months,
+        overall_months,
+    ) = _three_institution_rates(warnings, observations, rules, excluded_subject_codes)
     avg_month = Decimal(total) / Decimal(len(months)) if months else Decimal(0)
     monthly_totals = [sum(counts[m][k] for k in _WARNING_KINDS) for m in months]
     missing = [a for a in warnings if a.alert_kind == "sofipo_missing_data"]
@@ -643,13 +698,18 @@ def _build_report(
         f"- **Periodo y avisos:** {len(months)} meses, {total} avisos (sin el resumen mensual).",
         f"- **Avisos por mes:** {_format_decimal_es(avg_month, 2)} promedio; "
         f"máximo {max(monthly_totals, default=0)}/mes.",
-        f"- **3 instituciones:** {_format_decimal_es(three_year, 2)} avisos al año (promedio).",
+        "- **3 instituciones:** si una persona tuviera 3 instituciones durante un año, según "
+        "los meses-institución realmente observados, recibiría en promedio "
+        f"{_format_decimal_es(sofipo_rate, 1)} avisos si las 3 fueran SOFIPOs, "
+        f"{_format_decimal_es(bank_rate, 1)} si las 3 fueran bancos y "
+        f"{_format_decimal_es(overall_rate, 1)} con el promedio de todas.",
         f"- **Posible ruido:** {len(reversed_alerts)} avisos se revirtieron en 3 meses; "
         f"{len(noise)} sin cierre documentado (posible ruido) y "
         f"{len(closed)} de instituciones que después cerraron.",
         "- **Cierres:** solo se listan CAME, Financiera Auxi y Acción y Evolución; otros "
         "cierres fuera del repositorio pueden subir el conteo de ruido.",
-        f"- **CAME:** {len(came_public)} avisos de categoría con fecha pública"
+        f"- **CAME:** {len(came_public)} avisos de categoría con fecha pública impresa o "
+        "inferida"
         + (f" (último, {last_days} días antes de la intervención)" if last_days else "")
         + "; el dato faltante de enero 2025 depende de lo que CNBV mostraba y no está probado.",
         f"- **Dato faltante de SOFIPO:** {len(missing)} avisos y {len(missing_rev)} "
@@ -660,7 +720,7 @@ def _build_report(
         "meses, NICAP 1 a 4, dato faltante) y pasar reglas de borrador a activas; también el "
         "resumen mensual.",
         "- **Límite:** las tablas públicas no guardan la fecha de publicación ni la versión "
-        "de cada mes; solo CAME usa fechas públicas comprobadas.",
+        "de cada mes; solo CAME usa fechas públicas impresas o, en dos casos, inferidas.",
         "",
         "**Aviso de punto en el tiempo:** las tablas públicas no dicen cuándo se hizo público "
         "cada valor y guardan la versión de hoy. Esta retrospectiva usa el **mes del dato**; "
@@ -715,6 +775,13 @@ def _build_report(
         "en porcentaje; 0.50 puntos porcentuales equivalen a 0.005 en la razón. Se aplicó la "
         "regla de monto mínimo de `config/analytics.yml` (`minimum_amounts`); un valor oculto "
         "no se alerta, no se compara y no aparece en el resumen mensual.",
+        "",
+        "**3 instituciones:** el promedio usa meses-institución realmente observados (un sujeto "
+        "y un mes con al menos una observación de un indicador usado por las reglas de aviso, "
+        "aunque la SOFIPO no tenga valor). Hay "
+        f"{sofipo_months} meses-institución de SOFIPOs, {bank_months} de bancos y "
+        f"{overall_months} en total; la tasa es avisos / meses-institución, multiplicado por "
+        "12 y por 3.",
         "",
         "### Alertas por tipo",
     ]
@@ -844,6 +911,18 @@ def _build_report(
                 numeric=(3, 4),
             )
         lines.append("")
+    caveat_start = _month_end(2023, 12)
+    caveat_end = _month_end(2025, 4)
+    caveat_count = sum(1 for alert in missing if caveat_start <= alert.period_end <= caveat_end)
+    caveat_word = "aviso" if caveat_count == 1 else "avisos"
+    lines += [
+        "**Aviso de Acción y Evolución (diciembre de 2023) y de las tablas modificadas:** "
+        "La CNBV modificó sus tablas de diciembre de 2023 a abril de 2025 el 6 de noviembre "
+        "de 2025, así que lo que un ahorrador podía ver entonces no está probado. "
+        f"Afecta a **{caveat_count}** {caveat_word} de dato faltante de SOFIPO con mes del "
+        "dato en ese rango.",
+        "",
+    ]
     lines += ["### Sensibilidad de umbrales (reglas candidatas)", "", "**Nivel ICAP (porcentaje)**"]
     lines += _table(
         ["Nivel ICAP", "Alertas", "Instituciones afectadas", "Se revirtió en 3 meses"],
@@ -866,8 +945,12 @@ def _build_report(
         "hidden_low_base": "Oculto por monto mínimo (ADR 0023); no se alerta ni se compara.",
         "not_exact_comparability": "Métrica con comparabilidad distinta de EXACT; excluida.",
         "reader_problem_status": "Estado not_verified o nicap_row_check_failed; no alerta.",
-        "missing_public_date": "Fila sin fecha pública comprobada en modo fecha pública.",
+        "missing_public_date": "Fila sin fecha pública en modo fecha pública.",
         "out_of_order_ignored": "Mes viejo que llega después de un mes más nuevo.",
+        "excluded_subject_code": (
+            "Código de sujeto excluido por configuración (agregado, no institución); "
+            "se quita antes de reglas y resúmenes."
+        ),
     }
     if all_exclusions:
         lines += _table(
@@ -883,15 +966,18 @@ def _build_report(
     lines += ["", "## Sección CAME: qué se habría sabido por fecha pública"]
     if came_items is None:
         lines.append(
-            "No se proporcionó un archivo de fechas públicas comprobadas "
+            "No se proporcionó un archivo de fechas públicas "
             "(`--public-dates`), así que no se evalúa esta sección."
         )
         return "\n".join(lines) + "\n"
     lines += [
-        "Esta sección usa solo valores de CAME con fecha pública comprobada en "
-        "`config/came_public_dates.csv` (`docs/qa/came-before-closure.md`). Los `inferred` son "
-        "inferidos como ahí; si la fecha impresa es posterior, se usa esa. Un mes viejo que "
-        "llega después de uno más nuevo se ignora.",
+        "Esta sección usa los valores de CAME de `config/came_public_dates.csv` "
+        "(`docs/qa/came-before-closure.md`): todas con fecha impresa o, en dos casos, inferida "
+        "(enero y diciembre de 2024). Para esos dos casos se usa la fecha inferida anterior "
+        "(11 de abril de 2024 y 23 de abril de 2025) porque la versión que existía entonces "
+        "fue reemplazada después solo por otra empresa y un aviso impreso posterior no prueba "
+        "la fecha anterior; el valor pudo haber sido público antes. Un mes viejo que llega "
+        "después de uno más nuevo se ignora.",
         "",
     ]
     came_by_month = {item.month_end: item for item in came_items}
@@ -949,7 +1035,7 @@ def _build_report(
     missing_dates = next((x.count for x in came_exclusions if x.reason == "missing_public_date"), 0)
     lines += [
         f"Valores ignorados por llegar con un mes más viejo que el ya público: **{ignored}**. "
-        f"Valores sin fecha comprobada excluidos: **{missing_dates}**. La cronología completa "
+        f"Valores sin fecha pública excluidos: **{missing_dates}**. La cronología completa "
         "está en `config/came_public_dates.csv`.",
     ]
     return "\n".join(lines) + "\n"
@@ -960,11 +1046,19 @@ def _sensitivity(
     rules: Sequence[SaverAlertRule],
     minimum_bases: Sequence[MinimumBaseRule],
     max_month: date,
+    excluded_subject_codes: Sequence[str] = (),
 ) -> tuple[list[tuple[Decimal, int, int, int]], list[tuple[Decimal, int, int, int]]]:
     def measure(
         selected: list[SaverAlert], modified: Sequence[SaverAlertRule], level: Decimal
     ) -> tuple[Decimal, int, int, int]:
-        annotated = _annotate_reversals(selected, modified, observations, minimum_bases, max_month)
+        annotated = _annotate_reversals(
+            selected,
+            modified,
+            observations,
+            minimum_bases,
+            max_month,
+            excluded_subject_codes,
+        )
         return (
             level,
             len(selected),
@@ -980,7 +1074,12 @@ def _sensitivity(
             for r in rules
         )
         result = evaluate_saver_alerts(
-            observations, mod, mode="data_month", backtest=True, minimum_bases=minimum_bases
+            observations,
+            mod,
+            mode="data_month",
+            backtest=True,
+            minimum_bases=minimum_bases,
+            excluded_subject_codes=excluded_subject_codes,
         )
         icap.append(
             measure([a for a in result.alerts if a.alert_kind == "icap_near_minimum"], mod, level)
@@ -995,7 +1094,12 @@ def _sensitivity(
             for r in rules
         )
         result = evaluate_saver_alerts(
-            observations, mod, mode="data_month", backtest=True, minimum_bases=minimum_bases
+            observations,
+            mod,
+            mode="data_month",
+            backtest=True,
+            minimum_bases=minimum_bases,
+            excluded_subject_codes=excluded_subject_codes,
         )
         imor.append(
             measure(
@@ -1016,18 +1120,35 @@ def run_saver_backtest(
     saver_doc = load_saver_alerts_document(config_dir / "saver_alerts.yml")
     analytics_doc = load_analytics_document(config_dir / "analytics.yml")
     rules = saver_domain_rules(saver_doc)
+    excluded_subject_codes = saver_doc.excluded_subject_codes
     minimum_bases = tuple(i.rule for i in minimum_base_configs(analytics_doc))
     observations, loader_exclusions = load_observations(
         indicators_path, metrics_path, saver_doc, analytics_doc
     )
     evaluation = evaluate_saver_alerts(
-        observations, rules, mode="data_month", backtest=True, minimum_bases=minimum_bases
+        observations,
+        rules,
+        mode="data_month",
+        backtest=True,
+        minimum_bases=minimum_bases,
+        excluded_subject_codes=excluded_subject_codes,
     )
     max_month = max(i.period_end for i in observations)
     annotated = _annotate_reversals(
-        evaluation.alerts, rules, observations, minimum_bases, max_month
+        evaluation.alerts,
+        rules,
+        observations,
+        minimum_bases,
+        max_month,
+        excluded_subject_codes,
     )
-    sens_icap, sens_imor = _sensitivity(observations, rules, minimum_bases, max_month)
+    sens_icap, sens_imor = _sensitivity(
+        observations,
+        rules,
+        minimum_bases,
+        max_month,
+        excluded_subject_codes,
+    )
     closures_file = config_dir / "known_closures.csv"
     closures = load_known_closures(closures_file) if closures_file.is_file() else ()
     if public_dates_path is None:
@@ -1047,7 +1168,13 @@ def run_saver_backtest(
         combined: Counter[str] = Counter(loader_exc)
         combined.update(obs_exc)
         if came_obs and came_rules:
-            result = evaluate_saver_alerts(came_obs, came_rules, mode="public_date", backtest=True)
+            result = evaluate_saver_alerts(
+                came_obs,
+                came_rules,
+                mode="public_date",
+                backtest=True,
+                excluded_subject_codes=excluded_subject_codes,
+            )
             came_alerts = result.alerts
             combined.update({x.reason: x.count for x in result.exclusions})
         came_exclusions = [SaverExclusion(r, n) for r, n in sorted(combined.items()) if n > 0]
@@ -1067,6 +1194,7 @@ def run_saver_backtest(
         came_alerts=came_alerts,
         came_exclusions=came_exclusions,
         closures=closures,
+        excluded_subject_codes=excluded_subject_codes,
         output_paths_note=alerts_path.name,
     )
     report_path.write_text(report, encoding="utf-8")

@@ -1,5 +1,10 @@
 schema_version: 2
 
+# Subject codes that are aggregates, not institutions. They are removed before
+# every rule and monthly digest and are counted as exclusions in the report.
+excluded_subject_codes:
+  - banca_multiple_total
+
 # Draft alert rules for savers. The thresholds are candidates that a person must
 # approve before any non-backtest run is allowed (ADR 0025). These rules are pure
 # editorial definitions and are not stored in PostgreSQL.
@@ -30,7 +35,7 @@ rules:
     window_months: 36
     minimum_changes: 12
     minimum_rise_percentage_points: "0.50"
-    methodology_description: Marks a bank month when its monthly IMOR rise is positive, at least 0.50 percentage points, and strictly larger than every earlier monthly change in the trailing 36 months, with at least 12 earlier consecutive monthly changes. Values hidden by minimum_amounts are not alerted or compared.
+    methodology_description: Marks a bank month when its monthly IMOR rise is positive, at least 0.50 percentage points, and strictly larger than every earlier monthly change in the trailing 36 months, with at least 12 earlier month-to-month changes. Values hidden by minimum_amounts are not alerted or compared.
   - code: sofipo_missing_data
     definition_version: 1
     label: SOFIPO sin dato de capital

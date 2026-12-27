@@ -354,18 +354,11 @@ not a changelog and does not make the roadmap executable.
 - `feat/undo-load` adds `mbm undo-load` and the manual `Undo CNBV load` workflow to undo one CNBV
   load by appending human `REVOKE` decisions in batches, dry run by default
   (`docs/operations/undo-load.md`). No database migration. Not run in production.
-- `feat/saver-alerts-engine` adds the pure saver alert engine in
-  `src/mx_bank_monitor/domain/saver_alerts.py` (NICAP category drop, ICAP threshold
-  crossing, unusual IMOR rise, new draft SOFIPO missing-data rule, monthly summary), one
-  `(known_on, period_end)` evaluator shared by data-month and public-date modes, draft
-  rules in `config/saver_alerts.yml` validated by `mbm validate-config` (ICAP uses
-  `general_reference_percent`), CAME proven public dates in
-  `config/came_public_dates.csv`, known closures in `config/known_closures.csv`, and
-  `mbm backtest-saver-alerts` writing `alerts.csv` and a Spanish `report.md`
-  (`docs/operations/saver-alerts.md`, ADR 0025 Proposed). The report opens with a
-  10-line summary, splits reversed alerts into documented closures and possible noise
-  without documented closure, and counts reader-status problems separately. No emails,
-  storage, accounts, or database migration; draft rules run only in backtest mode.
+- `feat/saver-alerts-engine` adds a pure saver alert engine and `mbm backtest-saver-alerts`
+  (NICAP category drop, ICAP threshold crossing, unusual IMOR rise, SOFIPO missing data, monthly
+  summary). All rules in `config/saver_alerts.yml` are `draft` and run only in backtest mode until
+  the owner approves ADR 0025 (Proposed). No emails, storage, accounts, or database migration
+  (`docs/operations/saver-alerts.md`).
 - `perf/publish-once` makes `mbm publish-metrics` read the publishable view once into a temporary
   table and compare column by column. Same content and transaction; no database migration.
 - Production has real facts, calculated metrics, and the public v1 dataset. See "Production data".

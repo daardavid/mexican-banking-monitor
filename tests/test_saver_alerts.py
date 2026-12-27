@@ -237,6 +237,29 @@ def test_nicap_category_gap_names_the_previous_month() -> None:
     assert alert.period_end == _month_end(2024, 3)
 
 
+def test_nicap_category_drop_ignores_reader_problem_rows() -> None:
+    months = _month_ends(2024, 1, 4)
+    observations = [
+        _obs("sofipo_nicap", "027001", months[0], "120", category="1"),
+        _obs(
+            "sofipo_nicap",
+            "027001",
+            months[1],
+            None,
+            category="4",
+            status="not_verified",
+            status_reason="nicap_row_check_failed",
+        ),
+        _obs("sofipo_nicap", "027001", months[2], "110", category="2"),
+        _obs("sofipo_nicap", "027001", months[3], "100", category="3"),
+    ]
+    result = evaluate_saver_alerts(observations, (_nicap_rule(),), backtest=True)
+    assert [
+        (alert.period_end, alert.previous_category, alert.new_category) for alert in result.alerts
+    ] == [(months[2], "1", "2"), (months[3], "2", "3")]
+    assert result.exclusion_count("reader_problem_status") == 1
+
+
 def test_category_zero_and_none_are_counted_exclusions() -> None:
     months = _month_ends(2024, 1, 4)
     observations = [
@@ -401,6 +424,40 @@ def test_imor_requires_consecutive_months_for_current_change() -> None:
     observations.append(_obs("delinquency_ratio", "bank_a", months[14], "0.20"))
     result = evaluate_saver_alerts(observations, (rule,), backtest=True)
     assert result.alerts == ()
+
+
+def _imor_series_with_big_change_ending_at(index_of_big_change: int) -> list[str]:
+    values = [Decimal("1.000")]
+    for index in range(1, 40):
+        if index == 39:
+            change = Decimal("0.006")
+        elif index == index_of_big_change:
+            change = Decimal("0.008")
+        else:
+            change = Decimal("0.001")
+        values.append(values[-1] + change)
+    return [str(item) for item in values]
+
+
+def test_imor_window_includes_t_minus_36_and_excludes_t_minus_37() -> None:
+    rule = _imor_rule()
+    # Target month is index 39 (change ending there). T-36 is index 3, T-37 is index 2.
+    blocked = _series(
+        "delinquency_ratio",
+        "bank_a",
+        _imor_series_with_big_change_ending_at(3),
+        start=(2022, 1),
+    )
+    assert evaluate_saver_alerts(blocked, (rule,), backtest=True).alerts == ()
+    outside = _series(
+        "delinquency_ratio",
+        "bank_a",
+        _imor_series_with_big_change_ending_at(2),
+        start=(2022, 1),
+    )
+    result = evaluate_saver_alerts(outside, (rule,), backtest=True)
+    assert len(result.alerts) == 1
+    assert result.alerts[0].period_end == _month_end(2025, 4)
 
 
 def test_hidden_minimum_base_is_neither_alerted_nor_compared() -> None:
@@ -579,7 +636,7 @@ def test_public_date_replay_ignores_older_months_arriving_later() -> None:
             category="4",
             public_on=date(2024, 9, 1),
         ),
-        # June 2024 has no proven public date: must not be used.
+        # June 2024 has no public date: must not be used.
         _obs(
             "sofipo_nicap",
             "027038",
@@ -619,6 +676,7 @@ def test_came_public_dates_and_public_replay() -> None:
     config_dir = REPOSITORY_ROOT / "config"
     bundle = load_config_bundle(config_dir)
     assert len(bundle.saver_alerts.rules) == 5
+    assert bundle.saver_alerts.excluded_subject_codes == ("banca_multiple_total",)
     assert all(rule.lifecycle.value == "draft" for rule in bundle.saver_alerts.rules)
     assert [rule.code for rule in bundle.saver_alerts.rules] == [
         "nicap_category_drop",
@@ -653,6 +711,10 @@ def test_came_public_dates_and_public_replay() -> None:
         date(2024, 12, 9),
         date(2025, 4, 23),
     ]
+    assert all(
+        alert.subject_label == "Consejo de Asistencia al Microemprendedor (CAME)"
+        for alert in result.alerts
+    )
     assert [
         (date(2025, 6, 13) - alert.public_on).days
         for alert in result.alerts
@@ -667,8 +729,8 @@ def test_clean_subject_label_strips_pdf_footnotes_only() -> None:
     assert clean_subject_label("CAME3/") == "CAME"
     assert clean_subject_label("Auxi ⁶/") == "Auxi"
     assert (
-        clean_subject_label("Consejo de Asistencia al Microempresario (CAME) 4/")
-        == "Consejo de Asistencia al Microempresario (CAME)"
+        clean_subject_label("Consejo de Asistencia al Microemprendedor (CAME) 4/")
+        == "Consejo de Asistencia al Microemprendedor (CAME)"
     )
     assert clean_subject_label("Financiera del Sector Social /10") == "Financiera del Sector Social"
     assert clean_subject_label("Acción y Evolución *** 3/") == "Acción y Evolución"
@@ -691,6 +753,29 @@ def test_icap_text_uses_rule_level_and_general_reference() -> None:
     assert "nivel candidato" not in alert.text
     assert "referencia grandes bancos" not in alert.text
     _assert_warning_text(alert.text)
+
+
+def test_icap_text_adds_reference_sentence_only_below_general_reference() -> None:
+    rule = _icap_rule()
+    months = _month_ends(2024, 1, 2)
+    below = [
+        _obs("bank_icap", "bank_a", months[0], "13.0"),
+        _obs("bank_icap", "bank_a", months[1], "10.2"),
+    ]
+    below_alert = evaluate_saver_alerts(below, (rule,), backtest=True).alerts[0]
+    assert "Ya está por debajo de esa referencia." in below_alert.text
+    at_reference = [
+        _obs("bank_icap", "bank_a", months[0], "13.0"),
+        _obs("bank_icap", "bank_a", months[1], "10.5"),
+    ]
+    at_reference_alert = evaluate_saver_alerts(at_reference, (rule,), backtest=True).alerts[0]
+    assert "Ya está por debajo de esa referencia." not in at_reference_alert.text
+    above = [
+        _obs("bank_icap", "bank_a", months[0], "13.0"),
+        _obs("bank_icap", "bank_a", months[1], "11.5"),
+    ]
+    above_alert = evaluate_saver_alerts(above, (rule,), backtest=True).alerts[0]
+    assert "Ya está por debajo de esa referencia." not in above_alert.text
 
 
 def test_summary_nicap_above_one_thousand_reads_mas_de() -> None:
@@ -753,6 +838,62 @@ def test_missing_data_requires_at_least_half_of_sofipos_with_category() -> None:
     ]
     result = evaluate_saver_alerts(observations, (_missing_rule(),), backtest=True)
     assert result.alerts == ()
+
+
+def test_missing_data_alerts_when_exactly_half_of_sofipos_have_category() -> None:
+    months = _month_ends(2024, 1, 2)
+    observations = [
+        _obs("sofipo_nicap", code, months[0], "120", category="1", label=code)
+        for code in ("027001", "027002", "027003", "027004")
+    ] + [
+        _obs("sofipo_nicap", "027002", months[1], "120", category="1", label="B"),
+        _obs("sofipo_nicap", "027003", months[1], "120", category="1", label="C"),
+        _obs("sofipo_nicap", "027001", months[1], None, category="", label="A"),
+        _obs("sofipo_nicap", "027004", months[1], None, category="", label="D"),
+    ]
+    result = evaluate_saver_alerts(observations, (_missing_rule(),), backtest=True)
+    assert [(alert.subject_code, alert.period_end) for alert in result.alerts] == [
+        ("027001", months[1]),
+        ("027004", months[1]),
+    ]
+
+
+def test_missing_data_alerts_once_for_multi_month_gap() -> None:
+    months = _month_ends(2024, 1, 5)
+    observations: list[SaverObservation] = []
+    for code in ("027002", "027003"):
+        for month in months:
+            observations.append(_obs("sofipo_nicap", code, month, "120", category="1", label=code))
+    observations.append(_obs("sofipo_nicap", "027001", months[0], "120", category="1"))
+    observations.append(_obs("sofipo_nicap", "027001", months[1], None, category=""))
+    observations.append(_obs("sofipo_nicap", "027001", months[2], None, category=""))
+    observations.append(_obs("sofipo_nicap", "027001", months[3], "120", category="1"))
+    observations.append(_obs("sofipo_nicap", "027001", months[4], None, category=""))
+    result = evaluate_saver_alerts(observations, (_missing_rule(),), backtest=True)
+    assert [(alert.subject_code, alert.period_end) for alert in result.alerts] == [
+        ("027001", months[1]),
+        ("027001", months[4]),
+    ]
+
+
+def test_excluded_subject_codes_are_removed_before_rules_and_digests() -> None:
+    months = _month_ends(2024, 1, 2)
+    observations = [
+        _obs("bank_icap", "bank_a", months[0], "13.0"),
+        _obs("bank_icap", "bank_a", months[1], "11.5"),
+        _obs("bank_icap", "banca_multiple_total", months[0], "13.0"),
+        _obs("bank_icap", "banca_multiple_total", months[1], "11.5"),
+    ]
+    result = evaluate_saver_alerts(
+        observations,
+        (_icap_rule(), _summary_rule(("bank_icap",))),
+        backtest=True,
+        excluded_subject_codes=("banca_multiple_total",),
+    )
+    assert all(alert.subject_code == "bank_a" for alert in result.alerts)
+    assert sum(alert.alert_kind == "icap_near_minimum" for alert in result.alerts) == 1
+    assert sum(alert.alert_kind == "monthly_summary" for alert in result.alerts) == 2
+    assert result.exclusion_count("excluded_subject_code") == 2
 
 
 def test_reader_problem_status_is_counted_and_never_alerts() -> None:
@@ -844,6 +985,21 @@ def test_saver_alerts_config_validation(tmp_path: Path) -> None:
     duplicate["rules"].append(dict(duplicate["rules"][0]))
     path.write_text(yaml.safe_dump(duplicate), encoding="utf-8")
     with pytest.raises(ConfigValidationError, match="duplicate saver alert rule code"):
+        load_saver_alerts_document(path)
+
+    excluded = _valid_saver_documents()
+    excluded["excluded_subject_codes"] = ["banca_multiple_total"]
+    path.write_text(yaml.safe_dump(excluded), encoding="utf-8")
+    loaded_excluded = load_saver_alerts_document(path)
+    assert loaded_excluded.excluded_subject_codes == ("banca_multiple_total",)
+
+    duplicate_excluded = _valid_saver_documents()
+    duplicate_excluded["excluded_subject_codes"] = [
+        "banca_multiple_total",
+        "banca_multiple_total",
+    ]
+    path.write_text(yaml.safe_dump(duplicate_excluded), encoding="utf-8")
+    with pytest.raises(ConfigValidationError, match="duplicate excluded subject code"):
         load_saver_alerts_document(path)
 
 

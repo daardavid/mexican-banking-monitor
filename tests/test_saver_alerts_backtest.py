@@ -9,7 +9,7 @@ from pathlib import Path
 from typer.testing import CliRunner
 
 from mx_bank_monitor import cli
-from mx_bank_monitor.analytics.saver_backtest import load_known_closures
+from mx_bank_monitor.analytics.saver_backtest import load_known_closures, run_saver_backtest
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 CONFIG_DIR = REPOSITORY_ROOT / "config"
@@ -133,6 +133,13 @@ def _metric_row(
         "calculated_at": "2026-12-26 18:57:51-06",
         "published_at": "2026-12-26 18:57:53-06",
     }
+
+
+def _write_csv(path: Path, fields: tuple[str, ...], rows: list[dict[str, str]]) -> None:
+    with path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(fields))
+        writer.writeheader()
+        writer.writerows(rows)
 
 
 def _write_inputs(root: Path) -> tuple[Path, Path]:
@@ -275,14 +282,23 @@ def test_backtest_saver_alerts_cli_writes_alerts_and_spanish_report(
     assert all(line.startswith("- **") for line in summary)
     assert any("Avisos por mes" in line for line in summary)
     assert any("3 instituciones" in line for line in summary)
+    rate_line = next(line for line in summary if "3 instituciones" in line)
+    assert "SOFIPOs" in rate_line and "bancos" in rate_line and "total" in rate_line
     assert any("posible ruido" in line for line in summary)
     assert any("CAME" in line for line in summary)
     assert any("Qué debes decidir" in line for line in summary)
     assert "las tablas públicas no dicen cuándo se hizo público cada valor" in report
     assert "Sección CAME" in report
+    assert "todas con fecha impresa o, en dos casos, inferida (enero y diciembre de 2024)" in report
+    assert "comprobada" not in report
     assert "2024-10-08" in report
     assert "2025-04-23" in report
     assert "51 días" in report
+    caveat = (
+        "La CNBV modificó sus tablas de diciembre de 2023 a abril de 2025 el 6 de noviembre de 2025"
+    )
+    assert caveat in report
+    assert report.count(caveat) == 1
     assert "se revirtió en 3 meses" in report
     assert "sin tiempo para saber" in report
     assert "institución que después cerró" in report
@@ -319,10 +335,136 @@ def test_known_closures_config_documents_only_the_qa_file() -> None:
         ("027028", "2026-09"),
     ]
     by_code = {c.subject_code: c for c in closures}
-    assert by_code["027038"].name == "Consejo de Asistencia al Microempresario (CAME)"
+    assert by_code["027038"].name == "Consejo de Asistencia al Microemprendedor (CAME)"
     assert by_code["027016"].name == "Financiera Auxi"
     assert by_code["027028"].name == "Acción y Evolución"
     assert all(c.source_url.startswith("https://") for c in closures)
+
+
+def test_backtest_reversal_window_includes_month_3_and_excludes_month_4(
+    tmp_path: Path,
+) -> None:
+    indicators = tmp_path / "indicators.csv"
+    metrics = tmp_path / "metrics.csv"
+    rows = [
+        _indicator_row(1, "bank_icap", "bank_three", "Banco Tres", "2023-12-31", "13.0"),
+        _indicator_row(2, "bank_icap", "bank_three", "Banco Tres", "2024-01-31", "11.5"),
+        _indicator_row(3, "bank_icap", "bank_three", "Banco Tres", "2024-04-30", "13.0"),
+        _indicator_row(4, "bank_icap", "bank_four", "Banco Cuatro", "2023-12-31", "13.0"),
+        _indicator_row(5, "bank_icap", "bank_four", "Banco Cuatro", "2024-01-31", "11.5"),
+        _indicator_row(6, "bank_icap", "bank_four", "Banco Cuatro", "2024-05-31", "13.0"),
+    ]
+    _write_csv(indicators, _INDICATOR_FIELDS, rows)
+    _write_csv(metrics, _METRIC_FIELDS, [])
+    output = tmp_path / "out"
+    run_saver_backtest(
+        indicators_path=indicators,
+        metrics_path=metrics,
+        output_dir=output,
+        config_dir=CONFIG_DIR,
+    )
+    with (output / "alerts.csv").open(encoding="utf-8", newline="") as handle:
+        alerts = list(csv.DictReader(handle))
+    icap = {
+        row["subject_code"]: row["reversal_3m"]
+        for row in alerts
+        if row["alert_kind"] == "icap_near_minimum"
+    }
+    assert icap == {
+        "bank_three": "se revirtió en 3 meses",
+        "bank_four": "no se revirtió en 3 meses",
+    }
+
+
+def test_backtest_closure_before_alert_does_not_count_as_closed(tmp_path: Path) -> None:
+    indicators = tmp_path / "indicators.csv"
+    metrics = tmp_path / "metrics.csv"
+    rows = [
+        _indicator_row(1, "sofipo_nicap", "027038", "CAME", "2025-05-31", "120", category="1"),
+        _indicator_row(2, "sofipo_nicap", "027038", "CAME", "2025-07-31", "110", category="2"),
+        _indicator_row(3, "sofipo_nicap", "027038", "CAME", "2025-08-31", "120", category="1"),
+        _indicator_row(4, "sofipo_nicap", "027038", "CAME", "2025-10-31", "120", category="1"),
+    ]
+    _write_csv(indicators, _INDICATOR_FIELDS, rows)
+    _write_csv(metrics, _METRIC_FIELDS, [])
+    output = tmp_path / "out"
+    run_saver_backtest(
+        indicators_path=indicators,
+        metrics_path=metrics,
+        output_dir=output,
+        config_dir=CONFIG_DIR,
+    )
+    report = (output / "report.md").read_text(encoding="utf-8")
+    assert "| Caída de categoría NICAP | 0 | 1 |" in report
+    assert "Sin avisos antes del cierre." in report
+
+
+def test_backtest_missing_data_caveat_counts_only_alerts_in_range(tmp_path: Path) -> None:
+    indicators = tmp_path / "indicators.csv"
+    metrics = tmp_path / "metrics.csv"
+    months = (
+        "2023-11-30",
+        "2023-12-31",
+        "2024-01-31",
+        "2025-04-30",
+        "2025-05-31",
+    )
+    rows: list[dict[str, str]] = []
+    row_id = 1
+    for subject_code, label in (("027002", "Dos"), ("027003", "Tres")):
+        for month in months:
+            rows.append(
+                _indicator_row(
+                    row_id,
+                    "sofipo_nicap",
+                    subject_code,
+                    label,
+                    month,
+                    "120",
+                    category="1",
+                )
+            )
+            row_id += 1
+    for month in months:
+        if month in ("2023-12-31", "2025-05-31"):
+            rows.append(
+                _indicator_row(
+                    row_id,
+                    "sofipo_nicap",
+                    "027001",
+                    "Uno",
+                    month,
+                    "",
+                    category="",
+                    status="not_available",
+                    reason="nicap=n.d.",
+                )
+            )
+        else:
+            rows.append(
+                _indicator_row(
+                    row_id,
+                    "sofipo_nicap",
+                    "027001",
+                    "Uno",
+                    month,
+                    "120",
+                    category="1",
+                )
+            )
+        row_id += 1
+    _write_csv(indicators, _INDICATOR_FIELDS, rows)
+    _write_csv(metrics, _METRIC_FIELDS, [])
+    output = tmp_path / "out"
+    run_saver_backtest(
+        indicators_path=indicators,
+        metrics_path=metrics,
+        output_dir=output,
+        config_dir=CONFIG_DIR,
+    )
+    report = (output / "report.md").read_text(encoding="utf-8")
+    assert "Afecta a **1** aviso" in report
+    assert "Afecta a **2** avisos" not in report
 
 
 def test_backtest_saver_alerts_cli_reports_missing_file(tmp_path: Path) -> None:
