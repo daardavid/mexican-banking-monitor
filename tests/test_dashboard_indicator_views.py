@@ -44,11 +44,13 @@ def _isolated_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[N
         monkeypatch.delenv(name, raising=False)
     get_settings.cache_clear()
     st.cache_data.clear()
+    st.cache_resource.clear()
     try:
         yield
     finally:
         get_settings.cache_clear()
         st.cache_data.clear()
+        st.cache_resource.clear()
 
 
 def _configure(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -363,8 +365,26 @@ def test_default_view_is_unchanged_and_has_the_section_radio(
     assert [el.label for el in at.selectbox] == ["Mes", "Banco"]
     assert "Créditos / depósitos" in [el.value for el in at.subheader]
     assert any("El ICAP compara el capital" in el.value for el in at.markdown) is False
-    assert len(requests_seen) == 1
-    assert requests_seen[0].url.path.endswith("/regulatory_bank_metrics_v1")
+    assert all(
+        request.url.path.endswith("/regulatory_bank_metrics_v1")
+        for request in requests_seen
+    )
+    main_requests = [
+        request
+        for request in requests_seen
+        if "inputs"
+        not in request.url.params.get("select", "").split(",")
+        and "->>" not in request.url.params.get("select", "")
+        and request.url.params.get("select") != "published_at"
+    ]
+    detail_requests = [
+        request
+        for request in requests_seen
+        if request.url.params.get("metric_code") == "eq.loans_to_deposits"
+        and request.url.params.get("institution_code") == "in.(bank_alfa)"
+    ]
+    assert len(main_requests) == 1
+    assert len(detail_requests) == 1
 
 
 def test_bank_capital_view_table_warning_single_file_chart_and_lineage(

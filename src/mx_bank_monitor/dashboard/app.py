@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import replace
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -15,7 +15,7 @@ import pandas as pd
 import plotly.graph_objects as go  # type: ignore[import-untyped]
 import streamlit as st
 
-from mx_bank_monitor.config.models import PercentileDefinition
+from mx_bank_monitor.config.models import AnalyticsDocument, PercentileDefinition
 from mx_bank_monitor.dashboard.data import (
     ALERTS_NEUTRALITY_NOTE_ES,
     DEFAULT_ANALYTICS_PATH,
@@ -26,7 +26,10 @@ from mx_bank_monitor.dashboard.data import (
     DashboardDataError,
     InstitutionSummary,
     LoadedAnalyticsConfig,
+    MetricDetailExpectation,
+    MetricInputAmount,
     PublishedMetric,
+    PublishedMetricRows,
     SeriesPoint,
     active_alert_definitions,
     alert_ratio_driver,
@@ -39,6 +42,7 @@ from mx_bank_monitor.dashboard.data import (
     display_institution_label,
     display_metric_label,
     display_scope_label,
+    driver_spec_for_metric,
     format_alert_sentence_es,
     format_alerts_coverage_es,
     format_alerts_definitions_es,
@@ -61,7 +65,10 @@ from mx_bank_monitor.dashboard.data import (
     growth_nominal_note,
     institution_series,
     institutions_for_metric,
+    light_input_metric_codes,
     load_analytics_config,
+    load_published_metric_details,
+    load_published_metric_light_inputs,
     load_published_metrics,
     market_share_coverage_sentence,
     metric_codes,
@@ -73,7 +80,9 @@ from mx_bank_monitor.dashboard.data import (
     ranking_has_rounded_display_collision,
     rows_for_metric,
     rows_for_month,
+    snapshot_metadata,
     split_low_amounts,
+    with_light_inputs,
     with_unique_labels,
 )
 from mx_bank_monitor.dashboard.indicator_views import (
@@ -88,12 +97,21 @@ from mx_bank_monitor.dashboard.indicators import (
     OfficialIndicator,
     load_official_indicators,
 )
+from mx_bank_monitor.domain.alerts import MissingValueFacts, TriggeredAlert
 from mx_bank_monitor.domain.percentiles import HistoricalPercentileResult
 from mx_bank_monitor.settings import get_settings
 
 _PRIMARY_COLOR = "#2a78d6"
 _GRID_COLOR = "rgba(128,128,128,0.25)"  # Faint on the light and the dark theme.
 _CACHE_TTL_SECONDS = 600
+_LOAD_ERROR_TEXT = (
+    "No fue posible cargar los indicadores publicados en este momento. "
+    "Intenta de nuevo más tarde."
+)
+_MINIMUM_ERROR_TEXT = (
+    "No fue posible revisar los montos mínimos de los indicadores. "
+    "Intenta de nuevo más tarde."
+)
 _LOGGER = logging.getLogger("mx_bank_monitor.dashboard")
 _VIEW_BANK_METRICS = "Indicadores de bancos"
 _VIEW_BANK_CAPITAL = "Capital de los bancos"
@@ -112,13 +130,152 @@ _INDICATOR_CODES_BY_VIEW: dict[str, tuple[str, ...]] = {
 }
 
 
-@st.cache_data(ttl=_CACHE_TTL_SECONDS)
+@st.cache_resource(ttl=_CACHE_TTL_SECONDS)
 def _load_metrics_cached(
     base_url: str, publishable_key: str
 ) -> tuple[tuple[PublishedMetric, ...], datetime]:
     with httpx.Client(follow_redirects=False, timeout=REQUEST_TIMEOUT_SECONDS) as client:
         read_at = datetime.now(UTC)
         return load_published_metrics(client, base_url, publishable_key), read_at
+
+
+type _MetricDetailCacheKey = tuple[str, str, str, str, str, int]
+type _LightInputRow = tuple[tuple[str, str, date], tuple[MetricInputAmount, ...]]
+
+
+@st.cache_data(ttl=_CACHE_TTL_SECONDS)
+def _load_light_inputs_cached(
+    base_url: str,
+    publishable_key: str,
+    metric_code: str,
+    expected_count: int,
+    expected_newest_published_at_text: str | None,
+) -> tuple[_LightInputRow, ...]:
+    expected_newest = (
+        datetime.fromisoformat(expected_newest_published_at_text)
+        if expected_newest_published_at_text is not None
+        else None
+    )
+    with httpx.Client(follow_redirects=False, timeout=REQUEST_TIMEOUT_SECONDS) as client:
+        return load_published_metric_light_inputs(
+            client,
+            base_url,
+            publishable_key,
+            metric_code=metric_code,
+            expected_count=expected_count,
+            expected_newest_published_at=expected_newest,
+        )
+
+
+def _attach_light_inputs(
+    base_url: str,
+    publishable_key: str,
+    metrics: Sequence[PublishedMetric],
+    metric_codes: Sequence[str],
+) -> PublishedMetricRows:
+    merged = (
+        metrics if isinstance(metrics, PublishedMetricRows) else PublishedMetricRows(metrics)
+    )
+    expected_count, expected_newest = snapshot_metadata(metrics)
+    newest_text = expected_newest.isoformat() if expected_newest is not None else None
+    for metric_code in metric_codes:
+        if not rows_for_metric(merged, metric_code):
+            continue
+        light_inputs = _load_light_inputs_cached(
+            base_url,
+            publishable_key,
+            metric_code,
+            expected_count,
+            newest_text,
+        )
+        merged = with_light_inputs(merged, metric_code, light_inputs)
+    return merged
+
+
+def _split_for_loaded_codes(
+    metrics: Sequence[PublishedMetric],
+    document: AnalyticsDocument,
+    loaded_codes: Sequence[str],
+) -> tuple[PublishedMetricRows, PublishedMetricRows]:
+    loaded_set = set(loaded_codes)
+    loaded_rows = [row for row in metrics if row.metric_code in loaded_set]
+    hidden_keys: set[tuple[str, str, date]] = set()
+    if loaded_rows:
+        _, hidden = split_low_amounts(loaded_rows, document)
+        hidden_keys.update(
+            (row.metric_code, row.institution_code, row.period_end) for row in hidden
+        )
+    visible: list[PublishedMetric] = []
+    hidden_rows: list[PublishedMetric] = []
+    for row in metrics:
+        key = (row.metric_code, row.institution_code, row.period_end)
+        if key in hidden_keys:
+            hidden_rows.append(row)
+        else:
+            visible.append(row)
+    metadata = metrics._metadata if isinstance(metrics, PublishedMetricRows) else None
+    return (
+        PublishedMetricRows(visible, metadata=metadata),
+        PublishedMetricRows(hidden_rows, metadata=metadata),
+    )
+
+
+def _detail_cache_key(row: PublishedMetric) -> _MetricDetailCacheKey:
+    return (
+        row.metric_code,
+        row.institution_code,
+        row.period_end.isoformat(),
+        format(row.metric_value, "f"),
+        row.published_at.isoformat(),
+        row.metric_definition_version,
+    )
+
+
+@st.cache_data(ttl=_CACHE_TTL_SECONDS)
+def _load_metric_details_cached(
+    base_url: str,
+    publishable_key: str,
+    expectations: tuple[_MetricDetailCacheKey, ...],
+) -> tuple[PublishedMetric, ...]:
+    parsed = tuple(
+        MetricDetailExpectation(
+            metric_code=metric_code,
+            institution_code=institution_code,
+            period_end=date.fromisoformat(period_end_text),
+            metric_value=Decimal(metric_value_text),
+            published_at=datetime.fromisoformat(published_at_text),
+            metric_definition_version=definition_version,
+        )
+        for (
+            metric_code,
+            institution_code,
+            period_end_text,
+            metric_value_text,
+            published_at_text,
+            definition_version,
+        ) in expectations
+    )
+    with httpx.Client(follow_redirects=False, timeout=REQUEST_TIMEOUT_SECONDS) as client:
+        return load_published_metric_details(
+            client,
+            base_url,
+            publishable_key,
+            parsed,
+        )
+
+
+def _load_metric_details(
+    base_url: str,
+    publishable_key: str,
+    rows: Sequence[PublishedMetric],
+) -> dict[tuple[str, str, date], PublishedMetric]:
+    expectations = tuple(sorted({_detail_cache_key(row) for row in rows}))
+    if not expectations:
+        return {}
+    fetched = _load_metric_details_cached(base_url, publishable_key, expectations)
+    return {
+        (row.metric_code, row.institution_code, row.period_end): row for row in fetched
+    }
 
 
 @st.cache_data(ttl=_CACHE_TTL_SECONDS)
@@ -376,17 +533,19 @@ def _render_month_chart(
 
 
 def _render_alerts_section(
+    all_metrics: Sequence[PublishedMetric],
     visible_metrics: Sequence[PublishedMetric],
     hidden_metrics: Sequence[PublishedMetric],
     selected_month: date,
     analytics_config: LoadedAnalyticsConfig,
-) -> None:
+    base_url: str,
+    publishable_key: str,
+) -> dict[tuple[str, str, date], PublishedMetric]:
     document = analytics_config.document
     if document is None or not active_alert_definitions(document):
-        return
+        return {}
 
     st.subheader("Alertas del mes")
-    all_metrics = (*visible_metrics, *hidden_metrics)
     result = month_alerts(
         visible_metrics,
         selected_month,
@@ -398,15 +557,82 @@ def _render_alerts_section(
         bank.institution_code: _markdown_text(bank.institution_label)
         for bank in covered_banks
     }
-    metric_fallbacks = {row.metric_code: row.metric_label for row in all_metrics}
-    rows_by_key = {
-        (row.metric_code, row.institution_code, row.period_end): row for row in all_metrics
+    metric_fallbacks = {
+        code: rows_for_metric(all_metrics, code)[0].metric_label
+        for code in metric_codes(all_metrics)
     }
+    alert_row_indexes: dict[str, dict[tuple[str, date], PublishedMetric]] = {}
+    visible_row_indexes: dict[str, dict[tuple[str, date], PublishedMetric]] = {}
+
+    def indexed_row(
+        rows: Sequence[PublishedMetric],
+        cache: dict[str, dict[tuple[str, date], PublishedMetric]],
+        metric_code: str,
+        institution_code: str,
+        period_end: date,
+    ) -> PublishedMetric | None:
+        index = cache.get(metric_code)
+        if index is None:
+            index = {
+                (row.institution_code, row.period_end): row
+                for row in rows_for_metric(rows, metric_code)
+            }
+            cache[metric_code] = index
+        return index.get((institution_code, period_end))
+
+    def needs_driver(alert: TriggeredAlert) -> bool:
+        return (
+            not isinstance(alert.facts, MissingValueFacts)
+            and driver_spec_for_metric(document, alert.metric_code) is not None
+        )
+
+    def alert_source_rows(alert: TriggeredAlert) -> list[PublishedMetric]:
+        previous_month = alert.period_end.replace(day=1) - timedelta(days=1)
+        source_rows: list[PublishedMetric] = []
+        for needed_period in (previous_month, alert.period_end):
+            source_row = indexed_row(
+                visible_metrics,
+                visible_row_indexes,
+                alert.metric_code,
+                alert.institution_code,
+                needed_period,
+            )
+            if source_row is not None:
+                source_rows.append(source_row)
+        return source_rows
+
+    needed_rows: dict[tuple[str, str, date], PublishedMetric] = {}
+    for alert in result.alerts:
+        if not needs_driver(alert):
+            continue
+        for source_row in alert_source_rows(alert):
+            key = (
+                source_row.metric_code,
+                source_row.institution_code,
+                source_row.period_end,
+            )
+            needed_rows[key] = source_row
+    details_by_key: dict[tuple[str, str, date], PublishedMetric] = {}
+    batch_failed = False
+    if needed_rows:
+        try:
+            details_by_key = _load_metric_details(
+                base_url, publishable_key, tuple(needed_rows.values())
+            )
+        except DashboardDataError as error:
+            _LOGGER.warning("Published metric detail could not be loaded: %s", error)
+            batch_failed = True
 
     if result.alerts:
         lines: list[str] = []
         for alert in result.alerts:
-            row = rows_by_key.get((alert.metric_code, alert.institution_code, alert.period_end))
+            row = indexed_row(
+                all_metrics,
+                alert_row_indexes,
+                alert.metric_code,
+                alert.institution_code,
+                alert.period_end,
+            )
             display_format = row.display_format if row is not None else "percent"
             decimal_places = row.display_decimal_places if row is not None else 2
             sentence = format_alert_sentence_es(
@@ -416,7 +642,25 @@ def _render_alerts_section(
                 display_format=display_format,
                 display_decimal_places=decimal_places,
             )
-            driver_result = alert_ratio_driver(visible_metrics, alert, document)
+            driver_result = None
+            if needs_driver(alert):
+                source_rows = alert_source_rows(alert)
+                if batch_failed and source_rows:
+                    st.error(_LOAD_ERROR_TEXT)
+                else:
+                    driver_rows = [
+                        details_by_key[
+                            (
+                                source_row.metric_code,
+                                source_row.institution_code,
+                                source_row.period_end,
+                            )
+                        ]
+                        for source_row in source_rows
+                    ]
+                    driver_result = alert_ratio_driver(
+                        tuple(driver_rows), alert, document
+                    )
             driver_sentence = (
                 format_driver_sentence_es(
                     driver_result,
@@ -448,10 +692,12 @@ def _render_alerts_section(
 
     with st.expander("Definiciones de alertas y descomposición"):
         st.markdown(format_alerts_definitions_es(document))
+    return details_by_key
 
 
 def _render_ranking_section(
     selected_code: str,
+    all_metrics: Sequence[PublishedMetric],
     visible_metrics: Sequence[PublishedMetric],
     hidden_metrics: Sequence[PublishedMetric],
     month_rows: Sequence[PublishedMetric],
@@ -466,7 +712,6 @@ def _render_ranking_section(
         st.markdown("Este indicador no tiene un ranking definido.")
         return
 
-    all_metrics = (*visible_metrics, *hidden_metrics)
     result = month_bank_ranking(
         visible_metrics, selected_month, definition, metric_code=selected_code
     )
@@ -681,16 +926,20 @@ def _render_official_indicators_view(
 
 def _render_bank_section(
     selected_code: str,
+    all_metrics: Sequence[PublishedMetric],
     visible_metric_rows: Sequence[PublishedMetric],
     hidden_metric_rows: Sequence[PublishedMetric],
     visible_month_rows: Sequence[PublishedMetric],
     hidden_month_rows: Sequence[PublishedMetric],
     selected_month: date,
     analytics_config: LoadedAnalyticsConfig,
+    base_url: str,
+    publishable_key: str,
+    alert_details: Mapping[tuple[str, str, date], PublishedMetric],
 ) -> None:
     st.subheader("Detalle por banco")
     all_metric_rows = (*visible_metric_rows, *hidden_metric_rows)
-    banks = institutions_for_metric(all_metric_rows)
+    banks = institutions_for_metric(all_metrics, metric_code=selected_code)
     code_by_label = _unique_label_map(
         [(bank.institution_code, bank.institution_label) for bank in banks]
     )
@@ -772,8 +1021,35 @@ def _render_bank_section(
         (row for row in visible_month_rows if row.institution_code == selected_bank_code),
         hidden_selected_row,
     )
+    if selected_row is None:
+        _render_lineage_expander(
+            None,
+            selected_bank_label,
+            selected_month,
+            percentile_definition=percentile_definition,
+            percentile_result=percentile_result,
+            low_amount_months=hidden_periods,
+            low_amount=False,
+        )
+        return
+    selected_key = (
+        selected_row.metric_code,
+        selected_row.institution_code,
+        selected_row.period_end,
+    )
+    detail_row = alert_details.get(selected_key)
+    if detail_row is None:
+        try:
+            detail_row = _load_metric_details(
+                base_url, publishable_key, (selected_row,)
+            )[selected_key]
+        except DashboardDataError as error:
+            _LOGGER.warning("Published metric detail could not be loaded: %s", error)
+            st.error(_LOAD_ERROR_TEXT)
+            return
+    lineage_row = selected_row.model_copy(update={"inputs": detail_row.inputs})
     _render_lineage_expander(
-        selected_row,
+        lineage_row,
         selected_bank_label,
         selected_month,
         percentile_definition=percentile_definition,
@@ -863,10 +1139,7 @@ def main() -> None:
     except DashboardDataError as error:
         # These messages never contain the key, the address, or the response.
         _LOGGER.warning("Published metrics could not be loaded: %s", error)
-        st.error(
-            "No fue posible cargar los indicadores publicados en este momento. "
-            "Intenta de nuevo más tarde."
-        )
+        st.error(_LOAD_ERROR_TEXT)
         return
 
     metrics = with_unique_labels(loaded)
@@ -879,21 +1152,53 @@ def main() -> None:
         "Un cambio puede tardar hasta 10 minutos en verse al recargar."
     )
     analytics_config = _load_analytics_cached(str(DEFAULT_ANALYTICS_PATH))
-    if analytics_config.document is not None:
+    document = analytics_config.document
+    merged_metrics = (
+        metrics if isinstance(metrics, PublishedMetricRows) else PublishedMetricRows(metrics)
+    )
+    loaded_codes: tuple[str, ...] = ()
+    visible_metrics: Sequence[PublishedMetric]
+    hidden_metrics: Sequence[PublishedMetric]
+    if document is not None:
+        plan_codes = set(light_input_metric_codes())
+        alert_codes = {
+            code
+            for definition in active_alert_definitions(document)
+            for code in definition.metric_codes
+        }
+        loaded_codes = tuple(sorted(code for code in alert_codes if code in plan_codes))
         try:
-            visible_metrics, hidden_metrics = split_low_amounts(
-                metrics, analytics_config.document
+            merged_metrics = _attach_light_inputs(
+                supabase_url, publishable_key, metrics, loaded_codes
+            )
+            visible_metrics, hidden_metrics = _split_for_loaded_codes(
+                merged_metrics, document, loaded_codes
             )
         except DashboardDataError as error:
             _LOGGER.warning("The minimum amount could not be applied: %s", error)
-            st.error(
-                "No fue posible revisar los montos mínimos de los indicadores. "
-                "Intenta de nuevo más tarde."
-            )
+            st.error(_MINIMUM_ERROR_TEXT)
             return
     else:
         visible_metrics, hidden_metrics = metrics, ()
     selected_code, all_metric_rows, selected_month = _select_controls(metrics)
+    if (
+        document is not None
+        and selected_code in set(light_input_metric_codes())
+        and selected_code not in loaded_codes
+    ):
+        added_code = (selected_code,)
+        try:
+            merged_metrics = _attach_light_inputs(
+                supabase_url, publishable_key, merged_metrics, added_code
+            )
+            loaded_codes = (*loaded_codes, *added_code)
+            visible_metrics, hidden_metrics = _split_for_loaded_codes(
+                merged_metrics, document, loaded_codes
+            )
+        except DashboardDataError as error:
+            _LOGGER.warning("The minimum amount could not be applied: %s", error)
+            st.error(_MINIMUM_ERROR_TEXT)
+            return
     metric_name = display_metric_label(selected_code, all_metric_rows[0].metric_label)
     st.subheader(metric_name)
     if analytics_config.document is not None:
@@ -926,9 +1231,18 @@ def main() -> None:
     _render_month_chart(selected_code, month_rows, missing_banks, low_amount_banks)
     if analytics_config.error_message is not None:
         st.warning(analytics_config.error_message)
-    _render_alerts_section(visible_metrics, hidden_metrics, selected_month, analytics_config)
+    alert_details = _render_alerts_section(
+        metrics,
+        visible_metrics,
+        hidden_metrics,
+        selected_month,
+        analytics_config,
+        supabase_url,
+        publishable_key,
+    )
     _render_ranking_section(
         selected_code,
+        metrics,
         visible_metrics,
         hidden_metrics,
         month_rows,
@@ -937,12 +1251,16 @@ def main() -> None:
     )
     _render_bank_section(
         selected_code,
+        metrics,
         visible_metric_rows,
         hidden_metric_rows,
         month_rows,
         hidden_month_rows,
         selected_month,
         analytics_config,
+        supabase_url,
+        publishable_key,
+        alert_details,
     )
     _render_month_table(month_rows, hidden_month_rows, selected_code, selected_month)
 

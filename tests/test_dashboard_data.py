@@ -8,6 +8,9 @@ import calendar
 import csv
 import io
 import json
+import re
+import threading
+import time
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from fractions import Fraction
@@ -29,6 +32,7 @@ from mx_bank_monitor.dashboard.data import (
     DEFAULT_ANALYTICS_PATH,
     LOW_AMOUNT_TEXT_ES,
     PUBLIC_METRIC_COLUMNS,
+    PUBLIC_METRIC_LIGHT_COLUMNS,
     RANKING_ROUNDED_DISPLAY_NOTE_ES,
     RANKING_SCOPE_NOTE_ES,
     DashboardDataError,
@@ -69,9 +73,13 @@ from mx_bank_monitor.dashboard.data import (
     institutions_for_metric,
     latest_month,
     load_analytics_config,
+    load_published_metric_detail,
+    load_published_metric_details,
+    load_published_metric_light_inputs,
     load_published_metrics,
     market_share_coverage_sentence,
     metric_codes,
+    metric_detail_expectation,
     metric_display_decimal,
     missing_institutions_for_month,
     month_alerts,
@@ -82,8 +90,10 @@ from mx_bank_monitor.dashboard.data import (
     require_publishable_key,
     rows_for_metric,
     rows_for_month,
+    snapshot_metadata,
     split_low_amounts,
     validate_supabase_url,
+    with_light_inputs,
     with_unique_labels,
 )
 from mx_bank_monitor.domain.alerts import MissingValueFacts
@@ -189,6 +199,186 @@ def _json_array_with_raw_numbers(rows: list[dict[str, Any]]) -> bytes:
         encoded = json.dumps(copy).replace(f'"{placeholder}"', raw_num)
         rendered_items.append(encoded)
     return ("[" + ",".join(rendered_items) + "]").encode("utf-8")
+
+
+def _sorted_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return sorted(
+        rows,
+        key=lambda row: (row["metric_code"], row["institution_code"], row["period_end"]),
+    )
+
+
+def _light_select_indices(select: str) -> list[int]:
+    return sorted({int(match) for match in re.findall(r"i(\d+)[rvu]:", select)})
+
+
+def _filter_values(param: str | None) -> set[str] | None:
+    if param is None:
+        return None
+    if param.startswith("eq."):
+        return {param[3:]}
+    if param.startswith("in.(") and param.endswith(")"):
+        inner = param[4:-1]
+        return set(inner.split(",")) if inner else set()
+    return None
+
+
+def _postgrest_metrics_response(
+    dataset: list[dict[str, Any]],
+    request: httpx.Request,
+) -> httpx.Response:
+    select = request.url.params.get("select", "")
+    limit = int(request.url.params.get("limit", "1000"))
+    offset = int(request.url.params.get("offset", "0"))
+    if select == "published_at":
+        total = len(dataset)
+        if total == 0:
+            return httpx.Response(
+                200,
+                content=b"[]",
+                headers={"Content-Range": "*/0"},
+                request=request,
+            )
+        newest = max(
+            datetime.fromisoformat(row["published_at"]) for row in dataset
+        )
+        return httpx.Response(
+            200,
+            content=json.dumps([{"published_at": newest.isoformat()}]).encode(),
+            headers={"Content-Range": f"0-0/{total}"},
+            request=request,
+        )
+    if "->>" in select:
+        metric_code = request.url.params["metric_code"].removeprefix("eq.")
+        scoped = _sorted_rows(
+            [row for row in dataset if row["metric_code"] == metric_code]
+        )
+        total = len(scoped)
+        if offset >= total and offset > 0:
+            return httpx.Response(
+                416,
+                content=b"{}",
+                headers={"Content-Range": f"*/{total}"},
+                request=request,
+            )
+        chunk = scoped[offset : offset + limit]
+        indices = _light_select_indices(select)
+        items: list[dict[str, Any]] = []
+        for row in chunk:
+            item: dict[str, Any] = {
+                "metric_code": row["metric_code"],
+                "institution_code": row["institution_code"],
+                "period_end": row["period_end"],
+            }
+            raw_inputs = row.get("inputs", [])
+            for index in indices:
+                if index < len(raw_inputs):
+                    raw_input = raw_inputs[index]
+                    item[f"i{index}r"] = raw_input.get("role")
+                    item[f"i{index}v"] = raw_input.get("value")
+                    item[f"i{index}u"] = raw_input.get("unit_code")
+                else:
+                    item[f"i{index}r"] = None
+                    item[f"i{index}v"] = None
+                    item[f"i{index}u"] = None
+            items.append(item)
+        end = offset + len(chunk) - 1
+        return httpx.Response(
+            206 if end < total - 1 else 200,
+            content=json.dumps(items).encode(),
+            headers={"Content-Range": f"{offset}-{end}/{total}"},
+            request=request,
+        )
+    metric_filter = _filter_values(request.url.params.get("metric_code"))
+    institution_filter = _filter_values(request.url.params.get("institution_code"))
+    period_filter = _filter_values(request.url.params.get("period_end"))
+    if metric_filter is not None and institution_filter is not None and period_filter is not None:
+        matched = [
+            row
+            for row in _sorted_rows(dataset)
+            if row["metric_code"] in metric_filter
+            and row["institution_code"] in institution_filter
+            and row["period_end"] in period_filter
+        ]
+        total = len(matched)
+        if total == 0:
+            return httpx.Response(
+                200,
+                content=b"[]",
+                headers={"Content-Range": "*/0"},
+                request=request,
+            )
+        if offset >= total and offset > 0:
+            return httpx.Response(
+                416,
+                content=b"{}",
+                headers={"Content-Range": f"*/{total}"},
+                request=request,
+            )
+        chunk = matched[offset : offset + limit]
+        end = offset + len(chunk) - 1
+        return httpx.Response(
+            206 if end < total - 1 else 200,
+            content=_json_array_with_raw_numbers(chunk),
+            headers={"Content-Range": f"{offset}-{end}/{total}"},
+            request=request,
+        )
+    scoped = _sorted_rows(dataset)
+    total = len(scoped)
+    if offset >= total and offset > 0:
+        return httpx.Response(
+            416,
+            content=b"{}",
+            headers={"Content-Range": f"*/{total}"},
+            request=request,
+        )
+    chunk = [
+        {key: value for key, value in row.items() if key != "inputs"}
+        for row in scoped[offset : offset + limit]
+    ]
+    end = offset + len(chunk) - 1
+    return httpx.Response(
+        206 if end < total - 1 else 200,
+        content=_json_array_with_raw_numbers(chunk),
+        headers={"Content-Range": f"{offset}-{end}/{total}"},
+        request=request,
+    )
+
+
+def _mock_metrics_handler(
+    dataset: list[dict[str, Any]],
+) -> Any:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return _postgrest_metrics_response(dataset, request)
+
+    return handler
+
+
+def _load_with_light_inputs(
+    dataset: list[dict[str, Any]],
+    metric_codes: tuple[str, ...] = ("loans_to_deposits",),
+    *,
+    page_size: int = 1000,
+) -> tuple[PublishedMetric, ...]:
+    with httpx.Client(
+        transport=httpx.MockTransport(_mock_metrics_handler(dataset))
+    ) as client:
+        loaded = load_published_metrics(
+            client, BASE_URL, PUBLISHABLE_KEY, page_size=page_size
+        )
+        expected_count, expected_newest = snapshot_metadata(loaded)
+        for metric_code in metric_codes:
+            light_inputs = load_published_metric_light_inputs(
+                client,
+                BASE_URL,
+                PUBLISHABLE_KEY,
+                metric_code=metric_code,
+                expected_count=expected_count,
+                expected_newest_published_at=expected_newest,
+                page_size=page_size,
+            )
+            loaded = with_light_inputs(loaded, metric_code, light_inputs)
+        return loaded
 
 
 def _month_end(year: int, month: int) -> date:
@@ -317,7 +507,7 @@ def test_validate_supabase_url_rules() -> None:
             validate_supabase_url(bad)
 
 
-def test_load_published_metrics_exact_decimals_and_request_contract() -> None:
+def test_load_published_metrics_exact_decimals_and_light_request_contract() -> None:
     seen_requests: list[httpx.Request] = []
     rows_payload = [
         _raw_row(observation_id=1, metric_value="0.986299289879092689"),
@@ -328,37 +518,102 @@ def test_load_published_metrics_exact_decimals_and_request_contract() -> None:
             metric_value="1",
         ),
     ]
+    base_handler = _mock_metrics_handler(rows_payload)
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen_requests.append(request)
-        return httpx.Response(
-            200,
-            content=_json_array_with_raw_numbers(rows_payload),
-            headers={"Content-Range": "0-1/2", "Content-Type": "application/json"},
-            request=request,
-        )
+        return base_handler(request)
 
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
         loaded = load_published_metrics(client, f"{BASE_URL}/", PUBLISHABLE_KEY)
 
-    assert len(seen_requests) == 1
-    req = seen_requests[0]
-    assert req.method == "GET"
-    assert req.url.path == "/rest/v1/regulatory_bank_metrics_v1"
-    assert req.url.params["select"] == ",".join(PUBLIC_METRIC_COLUMNS)
-    assert req.url.params["order"] == "metric_code,institution_code,period_end"
-    assert req.url.params["limit"] == "1000"
-    assert req.url.params["offset"] == "0"
-    assert req.headers["apikey"] == PUBLISHABLE_KEY
-    assert req.headers["prefer"] == "count=exact"
-    assert "authorization" not in req.headers
+    assert len(seen_requests) == 3
+    metadata_requests = [req for req in seen_requests if req.url.params["select"] == "published_at"]
+    main_requests = [
+        req
+        for req in seen_requests
+        if req.url.params["select"] == ",".join(PUBLIC_METRIC_LIGHT_COLUMNS)
+    ]
+    light_requests = [req for req in seen_requests if "->>" in req.url.params["select"]]
+    assert len(metadata_requests) == 2
+    assert len(main_requests) == 1
+    assert len(light_requests) == 0
+    main = main_requests[0]
+    assert main.method == "GET"
+    assert main.url.path == "/rest/v1/regulatory_bank_metrics_v1"
+    assert "inputs" not in main.url.params["select"].split(",")
+    assert set(main.url.params["select"].split(",")) == set(PUBLIC_METRIC_COLUMNS) - {"inputs"}
+    assert main.url.params["order"] == "metric_code,institution_code,period_end"
+    assert main.url.params["limit"] == "1000"
+    assert main.url.params["offset"] == "0"
+    for req in seen_requests:
+        assert req.headers["apikey"] == PUBLISHABLE_KEY
+        assert "authorization" not in req.headers
+    for req in metadata_requests + main_requests:
+        assert req.headers["prefer"] == "count=exact"
 
     assert len(loaded) == 2
     assert type(loaded[0].metric_value) is Decimal
     assert loaded[0].metric_value == Decimal("0.986299289879092689")
     assert type(loaded[0].metric_observation_id) is int
     assert loaded[1].metric_value == Decimal("1")
-    assert loaded[0].inputs[0].source_locator["member"] == "sh_datos_40.csv"
+    assert loaded[0].inputs == ()
+    assert loaded[0].input_amounts == ()
+    assert loaded[0].light_inputs_loaded is False
+
+
+def test_load_published_metric_light_inputs_request_contract_and_exact_decimals() -> None:
+    raw = _raw_row()
+    raw["inputs"][0]["value"] = "250000000.000000000000000001"
+    raw["inputs"][1]["value"] = "123456789012345678901234567890.123456789012345678"
+    seen: list[httpx.Request] = []
+    base_handler = _mock_metrics_handler([raw])
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return base_handler(request)
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        loaded = load_published_metrics(client, BASE_URL, PUBLISHABLE_KEY)
+        expected_count, expected_newest = snapshot_metadata(loaded)
+        light = load_published_metric_light_inputs(
+            client,
+            BASE_URL,
+            PUBLISHABLE_KEY,
+            metric_code="loans_to_deposits",
+            expected_count=expected_count,
+            expected_newest_published_at=expected_newest,
+        )
+        merged = with_light_inputs(loaded, "loans_to_deposits", light)
+
+    light_requests = [request for request in seen if "->>" in request.url.params.get("select", "")]
+    assert len(light_requests) == 1
+    request = light_requests[0]
+    assert request.url.params["metric_code"] == "eq.loans_to_deposits"
+    assert request.headers["prefer"] == "count=exact"
+    for expected in (
+        "i0r:inputs->0->>role",
+        "i0v:inputs->0->>value",
+        "i0u:inputs->0->>unit_code",
+        "i1r:inputs->1->>role",
+        "i1v:inputs->1->>value",
+        "i1u:inputs->1->>unit_code",
+        "i2r:inputs->2->>role",
+        "i2v:inputs->2->>value",
+        "i2u:inputs->2->>unit_code",
+    ):
+        assert expected in request.url.params["select"]
+    assert len(merged) == 1
+    assert merged[0].inputs == ()
+    assert merged[0].light_inputs_loaded is True
+    amounts = merged[0].input_amounts
+    assert [item.role for item in amounts] == ["denominator", "numerator"]
+    assert all(type(item.value) is Decimal for item in amounts)
+    assert amounts[0].value == Decimal("250000000.000000000000000001")
+    assert format(amounts[0].value, "f") == "250000000.000000000000000001"
+    assert amounts[1].value == Decimal(
+        "123456789012345678901234567890.123456789012345678"
+    )
 
 
 def test_load_published_metrics_empty_table() -> None:
@@ -378,6 +633,7 @@ def test_load_published_metrics_empty_table() -> None:
 def test_load_published_metrics_pages_until_total_reached() -> None:
     all_rows = [
         _raw_row(
+            metric_code="loans_market_share",
             institution_code=f"bank_{idx}",
             institution_label=f"Banco {idx}",
             observation_id=idx + 1,
@@ -385,100 +641,103 @@ def test_load_published_metrics_pages_until_total_reached() -> None:
         )
         for idx in range(5)
     ]
-    offsets: list[str] = []
+    main_offsets: list[int] = []
+    metadata_requests: list[httpx.Request] = []
+    base_handler = _mock_metrics_handler(all_rows)
 
     def handler(request: httpx.Request) -> httpx.Response:
-        offset = int(request.url.params["offset"])
-        limit = int(request.url.params["limit"])
-        offsets.append(str(offset))
-        chunk = all_rows[offset : offset + limit]
-        end = offset + len(chunk) - 1
-        status = 206 if end < len(all_rows) - 1 else 200
-        return httpx.Response(
-            status,
-            content=_json_array_with_raw_numbers(chunk),
-            headers={"Content-Range": f"{offset}-{end}/{len(all_rows)}"},
-            request=request,
-        )
+        if request.url.params.get("select") == "published_at":
+            metadata_requests.append(request)
+        else:
+            main_offsets.append(int(request.url.params["offset"]))
+        return base_handler(request)
 
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
         loaded = load_published_metrics(client, BASE_URL, PUBLISHABLE_KEY, page_size=2)
 
-    # Several pages are read twice, and both reads must agree.
-    assert offsets == ["0", "2", "4", "0", "2", "4"]
+    assert sorted(main_offsets) == [0, 2, 4]
+    assert len(metadata_requests) == 2
     assert [row.institution_code for row in loaded] == [f"bank_{idx}" for idx in range(5)]
 
 
 def test_load_published_metrics_restarts_when_total_changes_and_recovers() -> None:
     initial_rows = [
-        _raw_row(institution_code=f"bank_{idx}", observation_id=idx + 1) for idx in range(3)
+        _raw_row(
+            metric_code="loans_market_share",
+            institution_code=f"bank_{idx}",
+            observation_id=idx + 1,
+        )
+        for idx in range(3)
     ]
     updated_rows = [
         *initial_rows,
-        _raw_row(institution_code="bank_3", observation_id=4),
+        _raw_row(
+            metric_code="loans_market_share",
+            institution_code="bank_3",
+            observation_id=4,
+        ),
     ]
-    calls = 0
+    metadata_calls = 0
 
     def handler(request: httpx.Request) -> httpx.Response:
-        nonlocal calls
-        calls += 1
-        offset = int(request.url.params["offset"])
-        limit = int(request.url.params["limit"])
-        dataset = initial_rows if calls == 1 else updated_rows
-        chunk = dataset[offset : offset + limit]
-        end = offset + len(chunk) - 1
-        return httpx.Response(
-            200,
-            content=_json_array_with_raw_numbers(chunk),
-            headers={"Content-Range": f"{offset}-{end}/{len(dataset)}"},
-            request=request,
-        )
+        nonlocal metadata_calls
+        if request.url.params.get("select") == "published_at":
+            metadata_calls += 1
+            # First before-read sees 3; after paging the table has 4.
+            dataset = initial_rows if metadata_calls == 1 else updated_rows
+            return _postgrest_metrics_response(dataset, request)
+        dataset = initial_rows if metadata_calls == 1 else updated_rows
+        return _postgrest_metrics_response(dataset, request)
 
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
         loaded = load_published_metrics(client, BASE_URL, PUBLISHABLE_KEY, page_size=2)
 
-    # Call 1: 0-1/3, Call 2: 2-3/4 (changed -> restart), Call 3: 0-1/4, Call 4: 2-3/4.
-    # The last read is repeated to confirm it.
-    assert calls == 6
-    assert len(loaded) == 4
-
-
-def _paged(dataset: list[dict[str, Any]], request: httpx.Request) -> httpx.Response:
-    offset = int(request.url.params["offset"])
-    chunk = dataset[offset : offset + int(request.url.params["limit"])]
-    if not chunk:
-        return httpx.Response(
-            416, content=b"{}", headers={"Content-Range": f"*/{len(dataset)}"}, request=request
-        )
-    return httpx.Response(
-        206,
-        content=_json_array_with_raw_numbers(chunk),
-        headers={"Content-Range": f"{offset}-{offset + len(chunk) - 1}/{len(dataset)}"},
-        request=request,
-    )
+    assert metadata_calls == 4
+    assert [row.institution_code for row in loaded] == [
+        "bank_0",
+        "bank_1",
+        "bank_2",
+        "bank_3",
+    ]
 
 
 @pytest.mark.parametrize(
     ("before", "after"),
     [
-        pytest.param([0, 1, 2, 3, 4], [1, 2, 3, 4, 9], id="same-total"),
+        pytest.param([0, 1, 2, 3, 4], [1, 2, 3, 4, 9], id="same-total-published-at"),
         pytest.param([0, 1, 2, 3], [0, 1], id="shrinks-below-offset"),
     ],
 )
 def test_load_published_metrics_never_mixes_two_states(before: list[int], after: list[int]) -> None:
-    def rows(numbers: list[int]) -> list[dict[str, Any]]:
-        return [_raw_row(institution_code=f"bank_{n}", observation_id=n + 1) for n in numbers]
+    def rows(numbers: list[int], *, published_at: str) -> list[dict[str, Any]]:
+        result = []
+        for number in numbers:
+            raw = _raw_row(
+                metric_code="loans_market_share",
+                institution_code=f"bank_{number}",
+                observation_id=number + 1,
+            )
+            raw["published_at"] = published_at
+            result.append(raw)
+        return result
 
-    calls = 0
+    before_rows = rows(before, published_at="2026-06-30T18:30:00+00:00")
+    after_rows = rows(after, published_at="2026-06-30T19:00:00+00:00")
+    metadata_calls = 0
 
     def handler(request: httpx.Request) -> httpx.Response:
-        nonlocal calls
-        calls += 1
-        return _paged(rows(before if calls == 1 else after), request)
+        nonlocal metadata_calls
+        if request.url.params.get("select") == "published_at":
+            metadata_calls += 1
+            dataset = before_rows if metadata_calls == 1 else after_rows
+            return _postgrest_metrics_response(dataset, request)
+        dataset = before_rows if metadata_calls == 1 else after_rows
+        return _postgrest_metrics_response(dataset, request)
 
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
         loaded = load_published_metrics(client, BASE_URL, PUBLISHABLE_KEY, page_size=2)
 
+    assert metadata_calls == 4
     assert [row.institution_code for row in loaded] == [f"bank_{n}" for n in after]
 
 
@@ -502,24 +761,27 @@ def test_csv_label_cannot_run_as_a_formula() -> None:
     assert next(csv.DictReader(io.StringIO(text)))["institution_label"] == "'=1+1"
 
 
-def test_load_published_metrics_fails_after_three_changed_total_attempts() -> None:
-    calls = 0
+def test_load_published_metrics_fails_after_three_changed_attempts() -> None:
+    dataset = [
+        _raw_row(
+            metric_code="loans_market_share",
+            institution_code=f"bank_{idx}",
+            observation_id=idx + 1,
+        )
+        for idx in range(3)
+    ]
+    metadata_calls = 0
 
     def handler(request: httpx.Request) -> httpx.Response:
-        nonlocal calls
-        calls += 1
-        offset = int(request.url.params["offset"])
-        total = 4 + calls
-        chunk = [
-            _raw_row(institution_code=f"bank_{offset}", observation_id=offset + 1),
-            _raw_row(institution_code=f"bank_{offset + 1}", observation_id=offset + 2),
-        ]
-        return httpx.Response(
-            200,
-            content=_json_array_with_raw_numbers(chunk),
-            headers={"Content-Range": f"{offset}-{offset + 1}/{total}"},
-            request=request,
-        )
+        nonlocal metadata_calls
+        if request.url.params.get("select") == "published_at":
+            metadata_calls += 1
+            dataset_copy = [
+                {**row, "published_at": f"2026-06-30T18:{metadata_calls:02d}:00+00:00"}
+                for row in dataset
+            ]
+            return _postgrest_metrics_response(dataset_copy, request)
+        return _postgrest_metrics_response(dataset, request)
 
     with (
         httpx.Client(transport=httpx.MockTransport(handler)) as client,
@@ -527,7 +789,8 @@ def test_load_published_metrics_fails_after_three_changed_total_attempts() -> No
     ):
         load_published_metrics(client, BASE_URL, PUBLISHABLE_KEY, page_size=2)
 
-    assert calls == 6
+    assert metadata_calls == 6
+    assert "changed repeatedly" in str(raised.value)
     assert PUBLISHABLE_KEY not in str(raised.value)
 
 
@@ -1817,3 +2080,426 @@ def test_month_csv_keeps_a_hidden_bank_without_its_value() -> None:
     lines = list(csv.DictReader(io.StringIO(build_month_csv((), (row,)))))
     assert [(line["institution_code"], line["metric_value"]) for line in lines] == [("bank_b", "")]
     assert lines[0]["display_value"] == "monto muy bajo para calcular"
+
+
+def test_load_published_metric_light_inputs_rejects_more_inputs_than_expected() -> None:
+    raw = _raw_row()
+    raw["inputs"] = [
+        *raw["inputs"],
+        {
+            **_raw_input(role="extra_role", value="1"),
+        },
+    ]
+
+    with httpx.Client(transport=httpx.MockTransport(_mock_metrics_handler([raw]))) as client:
+        loaded = load_published_metrics(client, BASE_URL, PUBLISHABLE_KEY)
+        expected_count, expected_newest = snapshot_metadata(loaded)
+        with pytest.raises(DashboardDataError, match="more inputs than expected"):
+            load_published_metric_light_inputs(
+                client,
+                BASE_URL,
+                PUBLISHABLE_KEY,
+                metric_code="loans_to_deposits",
+                expected_count=expected_count,
+                expected_newest_published_at=expected_newest,
+            )
+
+
+def test_split_low_amounts_uses_exact_light_inputs_and_keeps_checks() -> None:
+    document = load_analytics_config(DEFAULT_ANALYTICS_PATH).document
+    assert document is not None
+    raw = _raw_row(
+        metric_code="loans_to_deposits",
+        institution_code="bank_alpha",
+        observation_id=1,
+        metric_value="0.9",
+    )
+    raw["inputs"] = [
+        {**_raw_input(role="denominator", value="249999999.99"), "unit_code": "MXN"},
+        {**_raw_input(role="numerator", value="224999999.99"), "unit_code": "MXN"},
+    ]
+    loaded = _load_with_light_inputs([raw])
+    visible, hidden = split_low_amounts(loaded, document)
+    assert visible == ()
+    assert hidden == loaded
+
+    raw["inputs"][0]["value"] = "250000000.00"
+    loaded_equal = _load_with_light_inputs([raw])
+    visible, hidden = split_low_amounts(loaded_equal, document)
+    assert visible == loaded_equal
+    assert hidden == ()
+
+    raw["inputs"][0]["unit_code"] = "USD"
+    loaded_wrong_unit = _load_with_light_inputs([raw])
+    with pytest.raises(DashboardDataError, match="must use MXN"):
+        split_low_amounts(loaded_wrong_unit, document)
+
+    duplicate = _raw_row(observation_id=2, metric_value="0.9")
+    duplicate["inputs"] = [
+        {**_raw_input(role="denominator", value="250000000"), "unit_code": "MXN"},
+        {**_raw_input(role="denominator", value="250000000"), "unit_code": "MXN"},
+    ]
+    loaded_duplicate = _load_with_light_inputs([duplicate])
+    with pytest.raises(DashboardDataError, match="Duplicate base role denominator"):
+        split_low_amounts(loaded_duplicate, document)
+
+    missing = _raw_row(observation_id=3, metric_value="0.9")
+    missing["inputs"] = [
+        {**_raw_input(role="numerator", value="250000000"), "unit_code": "MXN"},
+    ]
+    loaded_missing = _load_with_light_inputs([missing])
+    with pytest.raises(DashboardDataError, match="Missing base role denominator"):
+        split_low_amounts(loaded_missing, document)
+
+
+def test_load_published_metric_detail_requests_exact_key_and_validates() -> None:
+    raw = _raw_row(observation_id=7, metric_value="0.986299289879092689")
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return _postgrest_metrics_response([raw], request)
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        row = load_published_metric_detail(
+            client,
+            BASE_URL,
+            PUBLISHABLE_KEY,
+            metric_code="loans_to_deposits",
+            institution_code="bank_alpha",
+            period_end=date(2026, 6, 30),
+            expected_metric_value=Decimal("0.986299289879092689"),
+            expected_published_at=datetime(2026, 6, 30, 18, 30, tzinfo=UTC),
+            expected_metric_definition_version=1,
+        )
+
+    assert len(seen) == 1
+    request = seen[0]
+    assert request.url.params["select"] == ",".join(PUBLIC_METRIC_COLUMNS)
+    assert request.url.params["metric_code"] == "eq.loans_to_deposits"
+    assert request.url.params["institution_code"] == "eq.bank_alpha"
+    assert request.url.params["period_end"] == "eq.2026-06-30"
+    assert request.url.params["limit"] == "2"
+    assert request.headers["apikey"] == PUBLISHABLE_KEY
+    assert "authorization" not in request.headers
+    assert row.inputs[0].source_locator["member"] == "sh_datos_40.csv"
+    assert row.metric_value == Decimal("0.986299289879092689")
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("metric_value", "0.986299289879092690"),
+        ("published_at", "2026-06-30T19:30:00+00:00"),
+        ("metric_definition_version", 2),
+    ],
+)
+def test_load_published_metric_detail_rejects_a_changed_publication(
+    field: str, value: Any
+) -> None:
+    raw = _raw_row()
+    raw[field] = value
+
+    with (
+        httpx.Client(
+            transport=httpx.MockTransport(_mock_metrics_handler([raw]))
+        ) as client,
+        pytest.raises(DashboardDataError, match="changed repeatedly during loading"),
+    ):
+        load_published_metric_detail(
+            client,
+            BASE_URL,
+            PUBLISHABLE_KEY,
+            metric_code="loans_to_deposits",
+            institution_code="bank_alpha",
+            period_end=date(2026, 6, 30),
+            expected_metric_value=Decimal("0.986299289879092689"),
+            expected_published_at=datetime(2026, 6, 30, 18, 30, tzinfo=UTC),
+            expected_metric_definition_version=1,
+        )
+
+
+def test_load_published_metric_detail_missing_row_is_a_changed_publication() -> None:
+    with (
+        httpx.Client(transport=httpx.MockTransport(_mock_metrics_handler([]))) as client,
+        pytest.raises(DashboardDataError, match="changed repeatedly during loading"),
+    ):
+        load_published_metric_detail(
+            client,
+            BASE_URL,
+            PUBLISHABLE_KEY,
+            metric_code="loans_to_deposits",
+            institution_code="bank_alpha",
+            period_end=date(2026, 6, 30),
+            expected_metric_value=Decimal("0.986299289879092689"),
+            expected_published_at=datetime(2026, 6, 30, 18, 30, tzinfo=UTC),
+            expected_metric_definition_version=1,
+        )
+
+
+def test_load_published_metrics_parallel_pages_are_deterministic_and_bounded() -> None:
+    all_rows = [
+        _raw_row(
+            metric_code="loans_market_share",
+            institution_code=f"bank_{idx:02d}",
+            institution_label=f"Banco {idx}",
+            observation_id=idx + 1,
+            metric_value=f"0.{idx + 1}23456789012345678",
+        )
+        for idx in range(11)
+    ]
+    lock = threading.Lock()
+    active = 0
+    max_active = 0
+    main_calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal active, max_active, main_calls
+        if request.url.params.get("select") == "published_at":
+            return _postgrest_metrics_response(all_rows, request)
+        with lock:
+            active += 1
+            max_active = max(max_active, active)
+            main_calls += 1
+            offset = int(request.url.params["offset"])
+        try:
+            # Make the first page slower; reading in order must still be deterministic.
+            time.sleep(0.03 if offset == 0 else 0.005)
+            return _postgrest_metrics_response(all_rows, request)
+        finally:
+            with lock:
+                active -= 1
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        loaded = load_published_metrics(client, BASE_URL, PUBLISHABLE_KEY, page_size=2)
+
+    assert main_calls == 6
+    assert 1 < max_active <= 4
+    assert [row.institution_code for row in loaded] == [
+        f"bank_{idx:02d}" for idx in range(11)
+    ]
+
+def _detail_expectations(
+    raws: list[dict[str, Any]],
+) -> tuple[Any, ...]:
+    return tuple(
+        metric_detail_expectation(PublishedMetric.model_validate(raw)) for raw in raws
+    )
+
+
+def test_load_published_metric_details_one_request_per_metric_and_drops_unasked() -> None:
+    def metric_rows(metric_code: str, start_id: int) -> list[dict[str, Any]]:
+        rows: list[dict[str, Any]] = []
+        for institution in ("bank_a", "bank_b", "bank_c"):
+            for period in ("2026-04-30", "2026-05-31"):
+                raw = _raw_row(
+                    metric_code=metric_code,
+                    institution_code=institution,
+                    institution_label=f"Banco {institution[-1].upper()}",
+                    period_end=period,
+                    observation_id=start_id,
+                    metric_value=f"0.{start_id + 100}",
+                )
+                rows.append(raw)
+                start_id += 1
+        return rows
+
+    dataset = [
+        *metric_rows("loans_to_deposits", 1),
+        *metric_rows("loans_market_share", 20),
+    ]
+    # Asked rows are a subset of the cross product matched by institution_code and period_end.
+    asked = [
+        dataset[0],  # bank_a / 2026-04-30
+        dataset[3],  # bank_b / 2026-05-31
+        dataset[5],  # bank_c / 2026-05-31
+        dataset[6],  # loans_market_share bank_a / 2026-04-30
+        dataset[11],  # loans_market_share bank_c / 2026-05-31
+    ]
+    # Unasked cross-product rows must be dropped even if their values differ.
+    for raw in dataset:
+        if raw not in asked:
+            raw["metric_value"] = "0.999999999999999999"
+            raw["published_at"] = "2026-06-30T19:30:00+00:00"
+            raw["metric_definition_version"] = 9
+    seen: list[httpx.Request] = []
+    base_handler = _mock_metrics_handler(dataset)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return base_handler(request)
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        loaded = load_published_metric_details(
+            client, BASE_URL, PUBLISHABLE_KEY, _detail_expectations(asked)
+        )
+
+    detail_requests = [
+        request
+        for request in seen
+        if request.url.params.get("select") == ",".join(PUBLIC_METRIC_COLUMNS)
+    ]
+    assert len(detail_requests) == 2
+    by_metric = {request.url.params["metric_code"]: request for request in detail_requests}
+    assert set(by_metric) == {"eq.loans_to_deposits", "eq.loans_market_share"}
+    assert by_metric["eq.loans_to_deposits"].url.params["institution_code"] == (
+        "in.(bank_a,bank_b,bank_c)"
+    )
+    assert by_metric["eq.loans_market_share"].url.params["institution_code"] == (
+        "in.(bank_a,bank_c)"
+    )
+    for request in detail_requests:
+        assert request.url.params["period_end"] == "in.(2026-04-30,2026-05-31)"
+        assert request.url.params["limit"] == "1000"
+        assert request.url.params["offset"] == "0"
+        assert request.headers["prefer"] == "count=exact"
+    assert [
+        (row.metric_code, row.institution_code, row.period_end.isoformat())
+        for row in loaded
+    ] == [
+        (raw["metric_code"], raw["institution_code"], raw["period_end"]) for raw in asked
+    ]
+    assert all(row.inputs and row.inputs[0].source_locator for row in loaded)
+
+
+@pytest.mark.parametrize("case", ["missing", "duplicated"])
+def test_load_published_metric_details_requires_each_asked_key_once(case: str) -> None:
+    raw = _raw_row()
+    expectation = metric_detail_expectation(PublishedMetric.model_validate(raw))
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if case == "missing":
+            return httpx.Response(
+                200,
+                content=b"[]",
+                headers={"Content-Range": "*/0"},
+                request=request,
+            )
+        return httpx.Response(
+            200,
+            content=_json_array_with_raw_numbers([raw, raw]),
+            headers={"Content-Range": "0-1/2"},
+            request=request,
+        )
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(handler)) as client,
+        pytest.raises(DashboardDataError, match="changed repeatedly during loading"),
+    ):
+        load_published_metric_details(client, BASE_URL, PUBLISHABLE_KEY, (expectation,))
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("metric_value", "0.986299289879092690"),
+        ("published_at", "2026-06-30T19:30:00+00:00"),
+        ("metric_definition_version", 2),
+    ],
+)
+def test_load_published_metric_details_rejects_a_changed_row_in_the_batch(
+    field: str, value: Any
+) -> None:
+    raw = _raw_row()
+    expectation = metric_detail_expectation(PublishedMetric.model_validate(raw))
+    changed = {**raw, field: value}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            content=_json_array_with_raw_numbers([changed]),
+            headers={"Content-Range": "0-0/1"},
+            request=request,
+        )
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(handler)) as client,
+        pytest.raises(DashboardDataError, match="changed repeatedly during loading"),
+    ):
+        load_published_metric_details(client, BASE_URL, PUBLISHABLE_KEY, (expectation,))
+
+
+def test_load_published_metric_details_pages_and_bounds_parallel_requests() -> None:
+    dataset = [
+        _raw_row(
+            metric_code="loans_to_deposits",
+            institution_code=f"bank_{index:02d}",
+            institution_label=f"Banco {index}",
+            observation_id=index + 1,
+            metric_value=f"0.{index + 1}",
+        )
+        for index in range(9)
+    ]
+    expectations = _detail_expectations(dataset)
+    lock = threading.Lock()
+    active = 0
+    max_active = 0
+    offsets: list[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal active, max_active
+        with lock:
+            active += 1
+            max_active = max(max_active, active)
+            offsets.append(int(request.url.params.get("offset", "0")))
+        try:
+            time.sleep(0.01)
+            return _postgrest_metrics_response(dataset, request)
+        finally:
+            with lock:
+                active -= 1
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        loaded = load_published_metric_details(
+            client, BASE_URL, PUBLISHABLE_KEY, expectations, page_size=2
+        )
+
+    assert sorted(offsets) == [0, 2, 4, 6, 8]
+    assert 1 < max_active <= 4
+    assert [row.metric_observation_id for row in loaded] == list(range(1, 10))
+
+
+def test_load_published_metric_light_inputs_rejects_dataset_metadata_drift() -> None:
+    raw = _raw_row()
+    with httpx.Client(
+        transport=httpx.MockTransport(_mock_metrics_handler([raw]))
+    ) as client:
+        loaded = load_published_metrics(client, BASE_URL, PUBLISHABLE_KEY)
+        expected_count, expected_newest = snapshot_metadata(loaded)
+        with pytest.raises(DashboardDataError, match="changed repeatedly during loading"):
+            load_published_metric_light_inputs(
+                client,
+                BASE_URL,
+                PUBLISHABLE_KEY,
+                metric_code="loans_to_deposits",
+                expected_count=expected_count + 1,
+                expected_newest_published_at=expected_newest,
+            )
+        with pytest.raises(DashboardDataError, match="changed repeatedly during loading"):
+            load_published_metric_light_inputs(
+                client,
+                BASE_URL,
+                PUBLISHABLE_KEY,
+                metric_code="loans_to_deposits",
+                expected_count=expected_count,
+                expected_newest_published_at=datetime(
+                    2026, 6, 30, 19, 30, tzinfo=UTC
+                ),
+            )
+
+
+@pytest.mark.parametrize("metric_code", ["loans_to_deposits", "return_on_assets"])
+def test_split_low_amounts_rejects_a_metric_without_loaded_light_inputs(
+    metric_code: str,
+) -> None:
+    document = load_analytics_config(DEFAULT_ANALYTICS_PATH).document
+    assert document is not None
+    raw = _raw_row(metric_code=metric_code)
+    with httpx.Client(
+        transport=httpx.MockTransport(_mock_metrics_handler([raw]))
+    ) as client:
+        loaded = load_published_metrics(client, BASE_URL, PUBLISHABLE_KEY)
+    assert loaded[0].light_inputs_loaded is False
+    with pytest.raises(DashboardDataError, match=f"Light inputs for {metric_code} were not loaded"):
+        split_low_amounts(loaded, document)
+
