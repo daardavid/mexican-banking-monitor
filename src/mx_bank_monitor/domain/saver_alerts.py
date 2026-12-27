@@ -86,6 +86,10 @@ def _format_percent(value: Decimal) -> str:
     return f"{_format_decimal(value)}%"
 
 
+def _format_plain_decimal(value: Decimal) -> str:
+    return format(value.normalize(), "f")
+
+
 def _format_fraction(value: Fraction, places: int = 2) -> str:
     with localcontext() as context:
         context.prec = _PRECISION
@@ -137,12 +141,11 @@ class NicapCategoryDropRule:
 
 
 @dataclass(frozen=True, slots=True)
-class IcapNearMinimumRule:
+class IcapBelowMinimumRule:
     code: str
     definition_version: int
     indicator: str
-    threshold_percent: Decimal = Decimal("12.00")
-    general_reference_percent: Decimal = Decimal("10.5")
+    minimum_percent: Decimal = Decimal("10.5")
     lifecycle: SaverLifecycle = "draft"
 
 
@@ -170,12 +173,14 @@ class MonthlySummaryRule:
     code: str
     definition_version: int
     indicators: tuple[str, ...]
+    icap_note_below_percent: Decimal
+    icap_reference_percent: Decimal | None = None
     lifecycle: SaverLifecycle = "draft"
 
 
 type SaverAlertRule = (
     NicapCategoryDropRule
-    | IcapNearMinimumRule
+    | IcapBelowMinimumRule
     | UnusualDelinquencyRiseRule
     | SofipoMissingDataRule
     | MonthlySummaryRule
@@ -328,33 +333,26 @@ def _category_alert(
 
 
 def _icap_alert(
-    rule: IcapNearMinimumRule,
+    rule: IcapBelowMinimumRule,
     observation: SaverObservation,
     previous_value: Decimal,
     previous_period: date,
 ) -> SaverAlert:
     assert observation.value is not None
-    reference = format(rule.general_reference_percent.normalize(), "f")
-    threshold = format(rule.threshold_percent.normalize(), "f")
-    reference_tail = (
-        " Ya está por debajo de esa referencia."
-        if observation.value < rule.general_reference_percent
-        else ""
-    )
+    reference = _format_plain_decimal(rule.minimum_percent)
     text = (
         f"{_label(observation)}: su ICAP bajó a {_format_percent(observation.value)} en "
         f"{format_month_es(observation.period_end)}, desde {_format_percent(previous_value)} "
         f"en {format_month_es(previous_period)}. El ICAP mide cuánto capital propio tiene el "
-        "banco frente al riesgo de lo que presta e invierte. La referencia general es "
-        f"{reference}%; a los bancos más grandes se les pide más. Este aviso sale cuando "
-        f"baja de {threshold}%.{reference_tail}"
+        "banco frente al riesgo de lo que presta e invierte. Quedó por debajo de la "
+        f"referencia general de {reference}%; a los bancos más grandes se les pide más."
     )
     with localcontext() as context:
         context.prec = _PRECISION
         change = observation.value - previous_value
     return _alert(
         rule,
-        "icap_near_minimum",
+        "icap_below_minimum",
         observation,
         text,
         previous_value=previous_value,
@@ -446,6 +444,32 @@ def _missing_alert(
     )
 
 
+def summary_icap_notes(
+    rule: MonthlySummaryRule,
+) -> dict[str, str]:
+    if rule.icap_reference_percent is None:
+        return {}
+    reference = _format_plain_decimal(rule.icap_reference_percent)
+    note_level = _format_plain_decimal(rule.icap_note_below_percent)
+    return {
+        "below_note": (
+            f"Está por debajo de {note_level}%, cerca de la referencia general de "
+            f"{reference}%."
+        ),
+        "below_reference": f"Está por debajo de la referencia general de {reference}%.",
+    }
+
+
+def summary_icap_note_kind(rule: MonthlySummaryRule, value: Decimal) -> str | None:
+    if rule.icap_reference_percent is None:
+        return None
+    if value < rule.icap_reference_percent:
+        return "below_reference"
+    if value < rule.icap_note_below_percent:
+        return "below_note"
+    return None
+
+
 def _summary_alert(
     rule: MonthlySummaryRule,
     observation: SaverObservation,
@@ -465,6 +489,10 @@ def _summary_alert(
             f"{head}fue {new_text}. Antes fue {previous_text} en "
             f"{format_month_es(previous.period_end)}."
         )
+    if observation.indicator == "bank_icap":
+        note_kind = summary_icap_note_kind(rule, observation.value)
+        if note_kind is not None:
+            text = f"{text} {summary_icap_notes(rule)[note_kind]}"
     is_nicap = observation.indicator == "sofipo_nicap"
     category = _normalize_category(observation.category) if is_nicap else None
     if category in _VALID_CATEGORIES:
@@ -555,7 +583,7 @@ def _evaluate_category(
 
 
 def _evaluate_icap(
-    rule: IcapNearMinimumRule, observations: Sequence[SaverObservation], counts: Counter[str]
+    rule: IcapBelowMinimumRule, observations: Sequence[SaverObservation], counts: Counter[str]
 ) -> list[SaverAlert]:
     previous_by_subject: dict[str, SaverObservation] = {}
     alerts: list[SaverAlert] = []
@@ -569,8 +597,8 @@ def _evaluate_icap(
         if (
             previous is not None
             and previous.value is not None
-            and previous.value >= rule.threshold_percent
-            and event.value < rule.threshold_percent
+            and previous.value >= rule.minimum_percent
+            and event.value < rule.minimum_percent
         ):
             alerts.append(_icap_alert(rule, event, previous.value, previous.period_end))
         previous_by_subject[event.subject_code] = event
@@ -720,7 +748,7 @@ def evaluate_saver_alerts(
     for rule in rules:
         if isinstance(rule, NicapCategoryDropRule):
             alerts.extend(_evaluate_category(rule, evaluated, counts))
-        elif isinstance(rule, IcapNearMinimumRule):
+        elif isinstance(rule, IcapBelowMinimumRule):
             alerts.extend(_evaluate_icap(rule, evaluated, counts))
         elif isinstance(rule, UnusualDelinquencyRiseRule):
             alerts.extend(_evaluate_delinquency(rule, evaluated, counts))

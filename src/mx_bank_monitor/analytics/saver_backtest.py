@@ -17,7 +17,7 @@ from mx_bank_monitor.config import load_analytics_document, load_saver_alerts_do
 from mx_bank_monitor.config.models import (
     AnalyticsDocument,
     DefinitionLifecycle,
-    IcapNearMinimumRuleDefinition,
+    IcapBelowMinimumRuleDefinition,
     MonthlySummaryRuleDefinition,
     NicapCategoryDropRuleDefinition,
     SaverAlertsDocument,
@@ -25,7 +25,7 @@ from mx_bank_monitor.config.models import (
     UnusualDelinquencyRiseRuleDefinition,
 )
 from mx_bank_monitor.domain.saver_alerts import (
-    IcapNearMinimumRule,
+    IcapBelowMinimumRule,
     MinimumBaseRule,
     MonthlySummaryRule,
     NicapCategoryDropRule,
@@ -40,18 +40,19 @@ from mx_bank_monitor.domain.saver_alerts import (
     evaluate_saver_alerts,
     format_month_es,
     observation_is_visible,
+    summary_icap_notes,
 )
 
 _WARNING_KINDS = (
     "nicap_category_drop",
-    "icap_near_minimum",
+    "icap_below_minimum",
     "unusual_delinquency_rise",
     "sofipo_missing_data",
 )
 _ALL_KINDS = (*_WARNING_KINDS, "monthly_summary")
 _LABELS = {
     "nicap_category_drop": "Caída de categoría NICAP",
-    "icap_near_minimum": "ICAP cerca del mínimo",
+    "icap_below_minimum": "ICAP por debajo de 10.5%",
     "unusual_delinquency_rise": "Alza inusual de morosidad (IMOR)",
     "sofipo_missing_data": "SOFIPO sin dato de capital",
     "monthly_summary": "Resumen mensual (digest)",
@@ -197,6 +198,15 @@ def _metric_source(inputs: list[Any]) -> str:
 
 def saver_domain_rules(document: SaverAlertsDocument) -> tuple[SaverAlertRule, ...]:
     rules: list[SaverAlertRule] = []
+    icap_reference = next(
+        (
+            item.minimum_percent
+            for item in document.rules
+            if isinstance(item, IcapBelowMinimumRuleDefinition)
+            and item.indicator == "bank_icap"
+        ),
+        None,
+    )
     for item in document.rules:
         code, version = item.code, item.definition_version
         lifecycle: SaverLifecycle = item.lifecycle.value
@@ -206,14 +216,13 @@ def saver_domain_rules(document: SaverAlertsDocument) -> tuple[SaverAlertRule, .
                     code, version, item.indicator, tuple(item.valid_categories), lifecycle
                 )
             )
-        elif isinstance(item, IcapNearMinimumRuleDefinition):
+        elif isinstance(item, IcapBelowMinimumRuleDefinition):
             rules.append(
-                IcapNearMinimumRule(
+                IcapBelowMinimumRule(
                     code,
                     version,
                     item.indicator,
-                    item.threshold_percent,
-                    item.general_reference_percent,
+                    item.minimum_percent,
                     lifecycle,
                 )
             )
@@ -232,7 +241,16 @@ def saver_domain_rules(document: SaverAlertsDocument) -> tuple[SaverAlertRule, .
         elif isinstance(item, SofipoMissingDataRuleDefinition):
             rules.append(SofipoMissingDataRule(code, version, item.indicator, lifecycle))
         elif isinstance(item, MonthlySummaryRuleDefinition):
-            rules.append(MonthlySummaryRule(code, version, tuple(item.indicators), lifecycle))
+            rules.append(
+                MonthlySummaryRule(
+                    code,
+                    version,
+                    tuple(item.indicators),
+                    item.icap_note_below_percent,
+                    icap_reference,
+                    lifecycle,
+                )
+            )
         else:
             raise SaverBacktestError(f"unsupported saver alert kind for {item.code}")
     return tuple(rules)
@@ -485,10 +503,10 @@ def _reversal_status(
         hit = any(c in _VALID_CATEGORIES and int(c) <= int(alert.previous_category) for c in cats)
     elif alert.alert_kind == "sofipo_missing_data":
         hit = any(c in _VALID_CATEGORIES for c in cats)
-    elif alert.alert_kind == "icap_near_minimum":
-        if not isinstance(rule, IcapNearMinimumRule):
+    elif alert.alert_kind == "icap_below_minimum":
+        if not isinstance(rule, IcapBelowMinimumRule):
             raise SaverBacktestError(f"missing ICAP rule for alert {alert.rule_code}")
-        hit = any(i.value is not None and i.value >= rule.threshold_percent for i in later)
+        hit = any(i.value is not None and i.value >= rule.minimum_percent for i in later)
     else:
         hit = alert.previous_value is not None and any(
             i.value is not None and i.value <= alert.previous_value for i in later
@@ -549,7 +567,7 @@ def _three_institution_rates(
     bank_indicators = {
         rule.indicator
         for rule in rules
-        if isinstance(rule, (IcapNearMinimumRule, UnusualDelinquencyRiseRule))
+        if isinstance(rule, (IcapBelowMinimumRule, UnusualDelinquencyRiseRule))
     }
     sofipo_months = {
         (item.subject_code, item.period_end)
@@ -662,6 +680,26 @@ def _build_report(
     alerts = [a for a, _ in annotated]
     warning_pairs = [(a, s) for a, s in annotated if a.alert_kind != "monthly_summary"]
     warnings = [a for a, _ in warning_pairs]
+    summary_rule = next(
+        (rule for rule in rules if isinstance(rule, MonthlySummaryRule)), None
+    )
+    summary_note_labels = (
+        summary_icap_notes(summary_rule) if summary_rule is not None else {}
+    )
+    summary_note_rows: Counter[str] = Counter()
+    summary_note_banks: dict[str, set[str]] = defaultdict(set)
+    for alert in alerts:
+        if (
+            alert.alert_kind != "monthly_summary"
+            or alert.indicator != "bank_icap"
+            or summary_rule is None
+            or alert.rule_code != summary_rule.code
+        ):
+            continue
+        for note_kind, note_text in summary_note_labels.items():
+            if alert.text.endswith(note_text):
+                summary_note_rows[note_kind] += 1
+                summary_note_banks[note_kind].add(alert.subject_code)
     counts: dict[date, Counter[str]] = {
         m: Counter(a.alert_kind for a in alerts if a.period_end == m) for m in months
     }
@@ -716,9 +754,9 @@ def _build_report(
         "reversiones en 3 meses.",
         f"- **Estado del lector:** {reader} filas not_verified o nicap_row_check_failed; no "
         "alertan (problema del lector, no dato faltante).",
-        "- **Qué debes decidir:** aprobar o cambiar los umbrales (ICAP 12%, IMOR 0.50 en 36 "
-        "meses, NICAP 1 a 4, dato faltante) y pasar reglas de borrador a activas; también el "
-        "resumen mensual.",
+        "- **Qué debes decidir:** aprobar o cambiar los umbrales (aviso de ICAP 10.5%, nota del "
+        "resumen de ICAP 12%, IMOR 0.50 en 36 meses, NICAP 1 a 4, dato faltante) y pasar reglas "
+        "de borrador a activas; también el resumen mensual.",
         "- **Límite:** las tablas públicas no guardan la fecha de publicación ni la versión "
         "de cada mes; solo CAME usa fechas públicas impresas o, en dos casos, inferidas.",
         "",
@@ -740,11 +778,11 @@ def _build_report(
                 f"Indicador `{rule.indicator}`; categorías válidas "
                 f"{', '.join(rule.valid_categories)}."
             )
-        elif isinstance(rule, IcapNearMinimumRule):
+        elif isinstance(rule, IcapBelowMinimumRule):
+            level = format(rule.minimum_percent.normalize(), "f")
             detail = (
-                f"Indicador `{rule.indicator}`; aviso cuando baja de "
-                f"{rule.threshold_percent.normalize()}% (referencia general "
-                f"{rule.general_reference_percent}%)."
+                f"Indicador `{rule.indicator}`; aviso cuando cruza de {level}% o más a menos "
+                f"de {level}% (referencia general)."
             )
         elif isinstance(rule, UnusualDelinquencyRiseRule):
             detail = (
@@ -759,6 +797,16 @@ def _build_report(
             )
         else:
             detail = "Indicadores: " + ", ".join(f"`{x}`" for x in rule.indicators)
+            if (
+                isinstance(rule, MonthlySummaryRule)
+                and rule.icap_reference_percent is not None
+            ):
+                note = format(rule.icap_note_below_percent.normalize(), "f")
+                reference = format(rule.icap_reference_percent.normalize(), "f")
+                detail += (
+                    f". Nota ICAP por debajo de {note}% (referencia general {reference}%); "
+                    "no es aviso."
+                )
         rule_rows.append(
             [
                 f"`{rule.code}`",
@@ -769,6 +817,26 @@ def _build_report(
             ]
         )
     lines += _table(["Regla", "Versión", "Ciclo", "Tipo", "Detalle"], rule_rows)
+    if summary_note_labels:
+        lines += [
+            "",
+            "### Notas de ICAP en el resumen mensual",
+            "Las notas del resumen mensual no son avisos y no se cuentan como avisos.",
+            "",
+        ]
+        lines += _table(
+            ["Nota", "Filas del resumen", "Bancos"],
+            [
+                [
+                    _md_escape(summary_note_labels[kind]),
+                    str(summary_note_rows[kind]),
+                    str(len(summary_note_banks[kind])),
+                ]
+                for kind in ("below_note", "below_reference")
+                if kind in summary_note_labels
+            ],
+            numeric=(1, 2),
+        )
     lines += [
         "",
         "Los valores de `delinquency_ratio` (IMOR) se publican como razón y aquí se muestran "
@@ -1067,10 +1135,10 @@ def _sensitivity(
         )
 
     icap: list[tuple[Decimal, int, int, int]] = []
-    for text in ("11", "11.5", "12", "13"):
+    for text in ("10.5", "11", "12", "13"):
         level = Decimal(text)
         mod = tuple(
-            replace(r, threshold_percent=level) if isinstance(r, IcapNearMinimumRule) else r
+            replace(r, minimum_percent=level) if isinstance(r, IcapBelowMinimumRule) else r
             for r in rules
         )
         result = evaluate_saver_alerts(
@@ -1082,7 +1150,7 @@ def _sensitivity(
             excluded_subject_codes=excluded_subject_codes,
         )
         icap.append(
-            measure([a for a in result.alerts if a.alert_kind == "icap_near_minimum"], mod, level)
+            measure([a for a in result.alerts if a.alert_kind == "icap_below_minimum"], mod, level)
         )
     imor: list[tuple[Decimal, int, int, int]] = []
     for text in ("0.25", "0.5", "1.0"):

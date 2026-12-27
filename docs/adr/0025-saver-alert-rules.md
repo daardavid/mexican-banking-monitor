@@ -14,7 +14,7 @@ the database.
 ## Decision
 
 - Implement five pure rules in `src/mx_bank_monitor/domain/saver_alerts.py`:
-  `nicap_category_drop`, `icap_near_minimum`, `unusual_delinquency_rise`,
+  `nicap_category_drop`, `icap_below_minimum`, `unusual_delinquency_rise`,
   `sofipo_missing_data`, and the digest `monthly_summary`. All outputs carry
   previous/new value and month, source, rule code and version, and plain Spanish text
   using “tú”, without recommendations or claims that an institution is safe or will
@@ -26,12 +26,20 @@ the database.
   without `public_on` are excluded as `missing_public_date`; an older month arriving
   after a newer accepted month is ignored as `out_of_order_ignored`.
 - Keep the rules and thresholds in `config/saver_alerts.yml` with lifecycle `draft`.
-  The engine refuses draft rules outside backtest mode. The ICAP reference field is
-  `general_reference_percent`: the ICAP text explains that it is the bank's capital
-  against the risk of what it lends and invests, that the general reference is 10.5%
-  and larger banks are asked for more, and that the warning fires below the rule's own
-  level (12% by default). When the new ICAP is below the general reference, the text
-  adds “Ya está por debajo de esa referencia.”; otherwise it adds nothing.
+  The engine refuses draft rules outside backtest mode. The ICAP rule
+  `icap_below_minimum` has one level field, `minimum_percent: "10.5"` (the general
+  reference). It warns only when a bank's ICAP crosses from at or above 10.5% to below
+  10.5%. Its text explains that ICAP is the bank's capital against the risk of what it
+  lends and invests and that it fell below the general reference of 10.5%, and that
+  larger banks are asked for more. Claude chose this level because 7 of the 8 crossings
+  below 12% reversed within 3 months in the backtest; the owner can change it.
+  The digest `monthly_summary` has `icap_note_below_percent: "12.00"` and takes the
+  general reference from the ICAP rule's `minimum_percent` in configuration. For a bank
+  with ICAP below 12% the digest row adds “Está por debajo de 12%, cerca de la
+  referencia general de 10.5%.”; when it is below 10.5% it instead adds “Está por debajo
+  de la referencia general de 10.5%.”. Exactly 12.00 gets no note and exactly 10.5 gets
+  the first note. The note is not a warning and is not counted as one. The report states
+  how many digest rows and banks carry each note.
   `config/analytics.yml` `minimum_amounts` continues to hide low-base IMOR values from
   alerts and comparisons.
 - `unusual_delinquency_rise` compares the current rise with the 36 earlier monthly
@@ -85,8 +93,12 @@ the database.
 
 ## What a person must approve
 
-- The ICAP draft level **12.00%** (general reference 10.5% plus 1.5 points) and the wording
-  that the general reference is 10.5% and larger banks are asked for more.
+- The ICAP warning level **10.5%** (the general reference) and the wording that the
+  general reference is 10.5% and larger banks are asked for more. Claude chose this
+  level because 7 of the 8 crossings below 12% reversed within 3 months in the
+  backtest; the owner can change it. Also the digest note below **12.00%** (and its
+  wording below 10.5%), which is not a warning, and that the report counts digest rows
+  and banks carrying each note.
 - The IMOR rise threshold **0.50 percentage points**, trailing window **36 months**, and
   minimum **12 earlier monthly changes**.
 - The valid NICAP categories 1 to 4 and excluding category `0` as undefined.
@@ -97,7 +109,6 @@ the database.
 - The known-closure list and the inferred CAME dates (January 2024 on 2024-04-11 and
   December 2024 on 2025-04-23), and the limitation that public tables do not provide
   publication dates.
-- Whether a second warning should appear when a bank already below 12% crosses 10.5%.
 - Whether “n.c.” and “n.a.” should count as missing like “n.d.”.
 - That institutions which changed licence (Nu México became a bank in August 2026) or
   closed without being listed (the data of CIBanco ends in September 2025) appear as

@@ -130,7 +130,7 @@ class AlertKind(StrEnum):
 
 class SaverAlertRuleKind(StrEnum):
     NICAP_CATEGORY_DROP = "nicap_category_drop"
-    ICAP_NEAR_MINIMUM = "icap_near_minimum"
+    ICAP_BELOW_MINIMUM = "icap_below_minimum"
     UNUSUAL_DELINQUENCY_RISE = "unusual_delinquency_rise"
     SOFIPO_MISSING_DATA = "sofipo_missing_data"
     MONTHLY_SUMMARY = "monthly_summary"
@@ -827,17 +827,10 @@ class NicapCategoryDropRuleDefinition(_SaverAlertRuleBase):
         return self
 
 
-class IcapNearMinimumRuleDefinition(_SaverAlertRuleBase):
-    kind: Literal["icap_near_minimum"]
+class IcapBelowMinimumRuleDefinition(_SaverAlertRuleBase):
+    kind: Literal["icap_below_minimum"]
     indicator: Identifier
-    threshold_percent: PositiveExactDecimal
-    general_reference_percent: PositiveExactDecimal
-
-    @model_validator(mode="after")
-    def validate_thresholds(self) -> Self:
-        if self.threshold_percent <= self.general_reference_percent:
-            raise ValueError("threshold_percent must be greater than general_reference_percent")
-        return self
+    minimum_percent: PositiveExactDecimal
 
 
 class UnusualDelinquencyRiseRuleDefinition(_SaverAlertRuleBase):
@@ -862,6 +855,7 @@ class SofipoMissingDataRuleDefinition(_SaverAlertRuleBase):
 class MonthlySummaryRuleDefinition(_SaverAlertRuleBase):
     kind: Literal["monthly_summary"]
     indicators: tuple[Identifier, ...]
+    icap_note_below_percent: PositiveExactDecimal
 
     @model_validator(mode="after")
     def validate_indicators(self) -> Self:
@@ -873,7 +867,7 @@ class MonthlySummaryRuleDefinition(_SaverAlertRuleBase):
 
 SaverAlertRuleDefinition = Annotated[
     NicapCategoryDropRuleDefinition
-    | IcapNearMinimumRuleDefinition
+    | IcapBelowMinimumRuleDefinition
     | UnusualDelinquencyRiseRuleDefinition
     | SofipoMissingDataRuleDefinition
     | MonthlySummaryRuleDefinition,

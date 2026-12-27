@@ -23,7 +23,7 @@ from mx_bank_monitor.config import (
     load_saver_alerts_document,
 )
 from mx_bank_monitor.domain.saver_alerts import (
-    IcapNearMinimumRule,
+    IcapBelowMinimumRule,
     MinimumBaseRule,
     MonthlySummaryRule,
     NicapCategoryDropRule,
@@ -110,13 +110,12 @@ def _nicap_rule() -> NicapCategoryDropRule:
     )
 
 
-def _icap_rule(threshold: str = "12.00", reference: str = "10.5") -> IcapNearMinimumRule:
-    return IcapNearMinimumRule(
-        code="icap_near_minimum",
+def _icap_rule(minimum: str = "10.5") -> IcapBelowMinimumRule:
+    return IcapBelowMinimumRule(
+        code="icap_below_minimum",
         definition_version=1,
         indicator="bank_icap",
-        threshold_percent=Decimal(threshold),
-        general_reference_percent=Decimal(reference),
+        minimum_percent=Decimal(minimum),
     )
 
 
@@ -135,11 +134,18 @@ def _imor_rule(
 
 def _summary_rule(
     indicators: tuple[str, ...] = ("bank_icap", "sofipo_nicap", "delinquency_ratio"),
+    *,
+    icap_note_below_percent: str = "12.00",
+    icap_reference_percent: str | None = "10.5",
 ) -> MonthlySummaryRule:
     return MonthlySummaryRule(
         code="monthly_summary",
         definition_version=1,
         indicators=indicators,
+        icap_note_below_percent=Decimal(icap_note_below_percent),
+        icap_reference_percent=(
+            None if icap_reference_percent is None else Decimal(icap_reference_percent)
+        ),
     )
 
 
@@ -283,47 +289,59 @@ def test_icap_crossing_limits_and_gap() -> None:
     rule = _icap_rule()
     months = _month_ends(2024, 1, 3)
     at_limit_then_below = [
-        _obs("bank_icap", "bank_a", months[0], "12.00"),
-        _obs("bank_icap", "bank_a", months[1], "11.999"),
+        _obs("bank_icap", "bank_a", months[0], "10.50"),
+        _obs("bank_icap", "bank_a", months[1], "10.499"),
     ]
     result = evaluate_saver_alerts(at_limit_then_below, (rule,), backtest=True)
     assert len(result.alerts) == 1
     alert = result.alerts[0]
-    assert alert.previous_value == Decimal("12.00")
-    assert alert.new_value == Decimal("11.999")
+    assert alert.alert_kind == "icap_below_minimum"
+    assert alert.rule_code == "icap_below_minimum"
+    assert alert.previous_value == Decimal("10.50")
+    assert alert.new_value == Decimal("10.499")
     assert alert.previous_period == months[0]
     assert alert.text.startswith("Institución de prueba: su ICAP bajó")
     assert (
         "El ICAP mide cuánto capital propio tiene el banco frente al riesgo de lo que "
-        "presta e invierte. La referencia general es 10.5%; a los bancos más grandes se "
-        "les pide más. Este aviso sale cuando baja de 12%."
+        "presta e invierte. Quedó por debajo de la referencia general de 10.5%; a los "
+        "bancos más grandes se les pide más."
     ) in alert.text
+    assert "Este aviso sale" not in alert.text
     assert "nivel candidato" not in alert.text
     assert "segura" not in alert.text.lower()
     assert "fall" not in alert.text.lower()
     _assert_warning_text(alert.text)
 
-    exactly_12 = [
-        _obs("bank_icap", "bank_a", months[0], "12.00"),
-        _obs("bank_icap", "bank_a", months[1], "12.00"),
+    exactly_limit = [
+        _obs("bank_icap", "bank_a", months[0], "10.50"),
+        _obs("bank_icap", "bank_a", months[1], "10.50"),
     ]
-    assert evaluate_saver_alerts(exactly_12, (rule,), backtest=True).alerts == ()
+    assert evaluate_saver_alerts(exactly_limit, (rule,), backtest=True).alerts == ()
 
     above_to_exact = [
-        _obs("bank_icap", "bank_a", months[0], "12.50"),
-        _obs("bank_icap", "bank_a", months[1], "12.00"),
+        _obs("bank_icap", "bank_a", months[0], "10.75"),
+        _obs("bank_icap", "bank_a", months[1], "10.50"),
     ]
     assert evaluate_saver_alerts(above_to_exact, (rule,), backtest=True).alerts == ()
 
     below_to_below = [
-        _obs("bank_icap", "bank_a", months[0], "11.90"),
-        _obs("bank_icap", "bank_a", months[1], "11.00"),
+        _obs("bank_icap", "bank_a", months[0], "10.40"),
+        _obs("bank_icap", "bank_a", months[1], "10.20"),
+        _obs("bank_icap", "bank_a", months[2], "10.00"),
     ]
     assert evaluate_saver_alerts(below_to_below, (rule,), backtest=True).alerts == ()
 
+    cross_then_stay_below = [
+        _obs("bank_icap", "bank_a", months[0], "10.50"),
+        _obs("bank_icap", "bank_a", months[1], "10.40"),
+        _obs("bank_icap", "bank_a", months[2], "10.30"),
+    ]
+    cross_result = evaluate_saver_alerts(cross_then_stay_below, (rule,), backtest=True)
+    assert [alert.period_end for alert in cross_result.alerts] == [months[1]]
+
     gap = [
-        _obs("bank_icap", "bank_a", _month_end(2024, 1), "12.50"),
-        _obs("bank_icap", "bank_a", _month_end(2024, 3), "11.90"),
+        _obs("bank_icap", "bank_a", _month_end(2024, 1), "10.75"),
+        _obs("bank_icap", "bank_a", _month_end(2024, 3), "10.40"),
     ]
     gap_result = evaluate_saver_alerts(gap, (rule,), backtest=True)
     assert len(gap_result.alerts) == 1
@@ -572,11 +590,11 @@ def test_truncation_invariance_up_to_month_t() -> None:
     icap_values = [
         "13",
         "12.5",
-        "11.5",
+        "10.4",
         "12.2",
         "13",
         "12",
-        "11.9",
+        "10.2",
         "12.4",
         "13",
         "13",
@@ -680,7 +698,7 @@ def test_came_public_dates_and_public_replay() -> None:
     assert all(rule.lifecycle.value == "draft" for rule in bundle.saver_alerts.rules)
     assert [rule.code for rule in bundle.saver_alerts.rules] == [
         "nicap_category_drop",
-        "icap_near_minimum",
+        "icap_below_minimum",
         "unusual_delinquency_rise",
         "sofipo_missing_data",
         "monthly_summary",
@@ -739,43 +757,60 @@ def test_clean_subject_label_strips_pdf_footnotes_only() -> None:
     assert clean_subject_label("Banco 3") == "Banco 3"
 
 
-def test_icap_text_uses_rule_level_and_general_reference() -> None:
-    rule = _icap_rule(threshold="11.50", reference="10.0")
+def test_icap_text_uses_rule_minimum_level() -> None:
+    rule = _icap_rule(minimum="10.0")
     observations = [
-        _obs("bank_icap", "bank_a", _month_end(2024, 1), "12", label="Auxi 5/"),
-        _obs("bank_icap", "bank_a", _month_end(2024, 2), "11.4", label="Auxi 5/"),
+        _obs("bank_icap", "bank_a", _month_end(2024, 1), "10", label="Auxi 5/"),
+        _obs("bank_icap", "bank_a", _month_end(2024, 2), "9.4", label="Auxi 5/"),
     ]
     alert = evaluate_saver_alerts(observations, (rule,), backtest=True).alerts[0]
     assert alert.subject_label == "Auxi"
     assert alert.text.startswith("Auxi: su ICAP bajó")
-    assert "La referencia general es 10%;" in alert.text
-    assert "Este aviso sale cuando baja de 11.5%." in alert.text
+    assert "Quedó por debajo de la referencia general de 10%;" in alert.text
+    assert "Este aviso sale" not in alert.text
     assert "nivel candidato" not in alert.text
     assert "referencia grandes bancos" not in alert.text
     _assert_warning_text(alert.text)
 
 
-def test_icap_text_adds_reference_sentence_only_below_general_reference() -> None:
-    rule = _icap_rule()
-    months = _month_ends(2024, 1, 2)
-    below = [
-        _obs("bank_icap", "bank_a", months[0], "13.0"),
-        _obs("bank_icap", "bank_a", months[1], "10.2"),
+def test_monthly_summary_icap_notes_limits_and_config_reference() -> None:
+    rule = _summary_rule(("bank_icap",))
+    months = _month_ends(2024, 1, 4)
+    observations = [
+        _obs("bank_icap", "bank_a", months[0], "12.00"),
+        _obs("bank_icap", "bank_a", months[1], "11.99"),
+        _obs("bank_icap", "bank_a", months[2], "10.50"),
+        _obs("bank_icap", "bank_a", months[3], "10.49"),
     ]
-    below_alert = evaluate_saver_alerts(below, (rule,), backtest=True).alerts[0]
-    assert "Ya está por debajo de esa referencia." in below_alert.text
-    at_reference = [
-        _obs("bank_icap", "bank_a", months[0], "13.0"),
-        _obs("bank_icap", "bank_a", months[1], "10.5"),
+    result = evaluate_saver_alerts(observations, (rule,), backtest=True)
+    assert len(result.alerts) == 4
+    exact_12, below_12, exact_reference, below_reference = result.alerts
+    assert all(alert.alert_kind == "monthly_summary" for alert in result.alerts)
+    assert "Está por debajo" not in exact_12.text
+    note_below_12 = "Está por debajo de 12%, cerca de la referencia general de 10.5%."
+    note_below_reference = "Está por debajo de la referencia general de 10.5%."
+    assert below_12.text.endswith(note_below_12)
+    assert exact_reference.text.endswith(note_below_12)
+    assert below_reference.text.endswith(note_below_reference)
+    assert note_below_12 not in below_reference.text
+    assert all("Es un dato para revisar" not in alert.text for alert in result.alerts)
+
+    custom = _summary_rule(
+        ("bank_icap",),
+        icap_note_below_percent="11.50",
+        icap_reference_percent="9.5",
+    )
+    custom_observations = [
+        _obs("bank_icap", "bank_b", months[0], "11.50"),
+        _obs("bank_icap", "bank_b", months[1], "11.49"),
+        _obs("bank_icap", "bank_b", months[2], "9.49"),
     ]
-    at_reference_alert = evaluate_saver_alerts(at_reference, (rule,), backtest=True).alerts[0]
-    assert "Ya está por debajo de esa referencia." not in at_reference_alert.text
-    above = [
-        _obs("bank_icap", "bank_a", months[0], "13.0"),
-        _obs("bank_icap", "bank_a", months[1], "11.5"),
-    ]
-    above_alert = evaluate_saver_alerts(above, (rule,), backtest=True).alerts[0]
-    assert "Ya está por debajo de esa referencia." not in above_alert.text
+    custom_alerts = evaluate_saver_alerts(custom_observations, (custom,), backtest=True).alerts
+    assert "Está por debajo de 11%" not in custom_alerts[0].text
+    assert custom_alerts[1].text.endswith(
+        "Está por debajo de 11.5%, cerca de la referencia general de 9.5%."
+    )
+    assert custom_alerts[2].text.endswith("Está por debajo de la referencia general de 9.5%.")
 
 
 def test_summary_nicap_above_one_thousand_reads_mas_de() -> None:
@@ -879,10 +914,10 @@ def test_missing_data_alerts_once_for_multi_month_gap() -> None:
 def test_excluded_subject_codes_are_removed_before_rules_and_digests() -> None:
     months = _month_ends(2024, 1, 2)
     observations = [
-        _obs("bank_icap", "bank_a", months[0], "13.0"),
-        _obs("bank_icap", "bank_a", months[1], "11.5"),
-        _obs("bank_icap", "banca_multiple_total", months[0], "13.0"),
-        _obs("bank_icap", "banca_multiple_total", months[1], "11.5"),
+        _obs("bank_icap", "bank_a", months[0], "11.0"),
+        _obs("bank_icap", "bank_a", months[1], "10.4"),
+        _obs("bank_icap", "banca_multiple_total", months[0], "11.0"),
+        _obs("bank_icap", "banca_multiple_total", months[1], "10.4"),
     ]
     result = evaluate_saver_alerts(
         observations,
@@ -891,7 +926,7 @@ def test_excluded_subject_codes_are_removed_before_rules_and_digests() -> None:
         excluded_subject_codes=("banca_multiple_total",),
     )
     assert all(alert.subject_code == "bank_a" for alert in result.alerts)
-    assert sum(alert.alert_kind == "icap_near_minimum" for alert in result.alerts) == 1
+    assert sum(alert.alert_kind == "icap_below_minimum" for alert in result.alerts) == 1
     assert sum(alert.alert_kind == "monthly_summary" for alert in result.alerts) == 2
     assert result.exclusion_count("excluded_subject_code") == 2
 
@@ -965,20 +1000,78 @@ def test_saver_alerts_config_validation(tmp_path: Path) -> None:
     with pytest.raises(ConfigValidationError, match="Extra inputs are not permitted"):
         load_saver_alerts_document(path)
 
-    invalid_threshold = _valid_saver_documents()
-    invalid_threshold["rules"][0] = {
-        "code": "icap_near_minimum",
+    icap_rule = {
+        "code": "icap_below_minimum",
         "definition_version": 1,
-        "label": "ICAP",
+        "label": "ICAP por debajo de 10.5%",
         "lifecycle": "draft",
-        "kind": "icap_near_minimum",
+        "kind": "icap_below_minimum",
         "indicator": "bank_icap",
-        "threshold_percent": "10",
-        "general_reference_percent": "10.5",
+        "minimum_percent": "10.5",
         "methodology_description": "Prueba.",
     }
-    path.write_text(yaml.safe_dump(invalid_threshold), encoding="utf-8")
+    summary_rule = {
+        "code": "monthly_summary",
+        "definition_version": 1,
+        "label": "Resumen mensual",
+        "lifecycle": "draft",
+        "kind": "monthly_summary",
+        "indicators": ["bank_icap"],
+        "icap_note_below_percent": "12.00",
+        "methodology_description": "Prueba.",
+    }
+    valid_new_rules = _valid_saver_documents()
+    valid_new_rules["rules"] = [icap_rule, summary_rule]
+    path.write_text(yaml.safe_dump(valid_new_rules), encoding="utf-8")
+    loaded_new = load_saver_alerts_document(path)
+    assert [rule.code for rule in loaded_new.rules] == ["icap_below_minimum", "monthly_summary"]
+    assert loaded_new.rules[0].minimum_percent == Decimal("10.5")
+    assert loaded_new.rules[1].icap_note_below_percent == Decimal("12.00")
+
+    old_icap_fields = _valid_saver_documents()
+    old_icap_fields["rules"] = [
+        {
+            **icap_rule,
+            "threshold_percent": "12.00",
+            "general_reference_percent": "10.5",
+        }
+    ]
+    path.write_text(yaml.safe_dump(old_icap_fields), encoding="utf-8")
     with pytest.raises(ConfigValidationError, match="threshold_percent"):
+        load_saver_alerts_document(path)
+
+    missing_icap_minimum = _valid_saver_documents()
+    missing_icap_minimum["rules"] = [
+        {key: value for key, value in icap_rule.items() if key != "minimum_percent"}
+    ]
+    path.write_text(yaml.safe_dump(missing_icap_minimum), encoding="utf-8")
+    with pytest.raises(ConfigValidationError, match="minimum_percent"):
+        load_saver_alerts_document(path)
+
+    invalid_icap_minimum = _valid_saver_documents()
+    invalid_icap_minimum["rules"] = [{**icap_rule, "minimum_percent": "0"}]
+    path.write_text(yaml.safe_dump(invalid_icap_minimum), encoding="utf-8")
+    with pytest.raises(ConfigValidationError, match="minimum_percent"):
+        load_saver_alerts_document(path)
+
+    missing_summary_note = _valid_saver_documents()
+    missing_summary_note["rules"] = [
+        {key: value for key, value in summary_rule.items() if key != "icap_note_below_percent"}
+    ]
+    path.write_text(yaml.safe_dump(missing_summary_note), encoding="utf-8")
+    with pytest.raises(ConfigValidationError, match="icap_note_below_percent"):
+        load_saver_alerts_document(path)
+
+    invalid_summary_note = _valid_saver_documents()
+    invalid_summary_note["rules"] = [{**summary_rule, "icap_note_below_percent": "0"}]
+    path.write_text(yaml.safe_dump(invalid_summary_note), encoding="utf-8")
+    with pytest.raises(ConfigValidationError, match="icap_note_below_percent"):
+        load_saver_alerts_document(path)
+
+    extra_summary_field = _valid_saver_documents()
+    extra_summary_field["rules"] = [{**summary_rule, "threshold_percent": "12.00"}]
+    path.write_text(yaml.safe_dump(extra_summary_field), encoding="utf-8")
+    with pytest.raises(ConfigValidationError, match="Extra inputs are not permitted"):
         load_saver_alerts_document(path)
 
     duplicate = _valid_saver_documents()

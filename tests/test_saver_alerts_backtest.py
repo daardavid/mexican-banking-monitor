@@ -149,9 +149,9 @@ def _write_inputs(root: Path) -> tuple[Path, Path]:
     row_id = 1
     for period, value in (
         ("2024-01-31", "13.0"),
-        ("2024-02-29", "11.5"),
-        ("2024-03-31", "12.2"),
-        ("2024-07-31", "11.0"),
+        ("2024-02-29", "10.4"),
+        ("2024-03-31", "11.8"),
+        ("2024-07-31", "10.4"),
     ):
         indicator_rows.append(
             _indicator_row(
@@ -251,7 +251,7 @@ def test_backtest_saver_alerts_cli_writes_alerts_and_spanish_report(
     assert report_path.is_file()
     with alerts_path.open(encoding="utf-8", newline="") as handle:
         rows = list(csv.DictReader(handle))
-    icap_rows = [row for row in rows if row["alert_kind"] == "icap_near_minimum"]
+    icap_rows = [row for row in rows if row["alert_kind"] == "icap_below_minimum"]
     assert len(icap_rows) == 2
     february = next(row for row in icap_rows if row["period_end"] == "2024-02-29")
     assert february["reversal_3m"] == "se revirtió en 3 meses"
@@ -260,9 +260,11 @@ def test_backtest_saver_alerts_cli_writes_alerts_and_spanish_report(
     assert july["previous_period"] == "2024-03-31"
     assert february["text"].startswith("Banco A: su ICAP bajó")
     assert (
-        "La referencia general es 10.5%; a los bancos más grandes se les pide más. "
-        "Este aviso sale cuando baja de 12%."
+        "El ICAP mide cuánto capital propio tiene el banco frente al riesgo de lo que "
+        "presta e invierte. Quedó por debajo de la referencia general de 10.5%; a los "
+        "bancos más grandes se les pide más."
     ) in february["text"]
+    assert "Este aviso sale" not in february["text"]
     assert "nivel candidato" not in february["text"]
     assert february["text"].endswith("Fuente: CNBV ICAP_BM_202401.pdf.")
     category_rows = [row for row in rows if row["alert_kind"] == "nicap_category_drop"]
@@ -311,6 +313,15 @@ def test_backtest_saver_alerts_cli_writes_alerts_and_spanish_report(
     assert "Subida mínima de IMOR" in report
     assert "0.25" in report and "1.0" in report
     assert "Nivel ICAP" in report
+    assert "| 10.5% |" in report
+    assert "| 11% |" in report
+    assert "| 12% |" in report
+    assert "| 13% |" in report
+    assert "Notas de ICAP en el resumen mensual" in report
+    assert (
+        "| Está por debajo de 12%, cerca de la referencia general de 10.5%. | 1 | 1 |"
+    ) in report
+    assert "| Está por debajo de la referencia general de 10.5%. | 2 | 1 |" in report
     assert "3 instituciones" in report
     assert "category_0_undefined" in report
     assert "hidden_low_base" in report
@@ -322,7 +333,7 @@ def test_backtest_saver_alerts_cli_writes_alerts_and_spanish_report(
         assert "fall" not in lowered
         assert "Si tú tienes dinero en" not in row["text"]
         assert "nivel candidato" not in row["text"]
-    for kind in ("nicap_category_drop", "icap_near_minimum", "unusual_delinquency_rise"):
+    for kind in ("nicap_category_drop", "icap_below_minimum", "unusual_delinquency_rise"):
         for row in rows:
             if row["alert_kind"] == kind:
                 assert "Es un dato para revisar: por sí solo no dice qué va a pasar." in row["text"]
@@ -350,10 +361,10 @@ def test_backtest_reversal_window_includes_month_3_and_excludes_month_4(
     metrics = tmp_path / "metrics.csv"
     rows = [
         _indicator_row(1, "bank_icap", "bank_three", "Banco Tres", "2023-12-31", "13.0"),
-        _indicator_row(2, "bank_icap", "bank_three", "Banco Tres", "2024-01-31", "11.5"),
+        _indicator_row(2, "bank_icap", "bank_three", "Banco Tres", "2024-01-31", "10.4"),
         _indicator_row(3, "bank_icap", "bank_three", "Banco Tres", "2024-04-30", "13.0"),
         _indicator_row(4, "bank_icap", "bank_four", "Banco Cuatro", "2023-12-31", "13.0"),
-        _indicator_row(5, "bank_icap", "bank_four", "Banco Cuatro", "2024-01-31", "11.5"),
+        _indicator_row(5, "bank_icap", "bank_four", "Banco Cuatro", "2024-01-31", "10.4"),
         _indicator_row(6, "bank_icap", "bank_four", "Banco Cuatro", "2024-05-31", "13.0"),
     ]
     _write_csv(indicators, _INDICATOR_FIELDS, rows)
@@ -370,7 +381,7 @@ def test_backtest_reversal_window_includes_month_3_and_excludes_month_4(
     icap = {
         row["subject_code"]: row["reversal_3m"]
         for row in alerts
-        if row["alert_kind"] == "icap_near_minimum"
+        if row["alert_kind"] == "icap_below_minimum"
     }
     assert icap == {
         "bank_three": "se revirtió en 3 meses",

@@ -17,15 +17,14 @@ rules:
     indicator: sofipo_nicap
     valid_categories: ["1", "2", "3", "4"]
     methodology_description: Marks a SOFIPO month when its NICAP category number is higher (worse) than the last earlier month with a valid category in the data. Categories are 1 to 4; category 0 is excluded because its meaning is not documented.
-  - code: icap_near_minimum
+  - code: icap_below_minimum
     definition_version: 1
-    label: ICAP cerca del mínimo
+    label: ICAP por debajo de 10.5%
     lifecycle: draft
-    kind: icap_near_minimum
+    kind: icap_below_minimum
     indicator: bank_icap
-    threshold_percent: "12.00"
-    general_reference_percent: "10.5"
-    methodology_description: Draft threshold 12.00 percent (10.5 percent general reference plus 1.5 percentage points). Marks a bank month when ICAP crosses from at or above the level to below it compared with the last earlier known month.
+    minimum_percent: "10.5"
+    methodology_description: General reference 10.5 percent. Marks a bank month when ICAP crosses from at or above the general reference to below it compared with the last earlier known month.
   - code: unusual_delinquency_rise
     definition_version: 1
     label: Alza inusual de morosidad
@@ -49,4 +48,5 @@ rules:
     lifecycle: draft
     kind: monthly_summary
     indicators: [bank_icap, sofipo_nicap, delinquency_ratio]
-    methodology_description: Monthly digest, not a warning. For each institution and month lists each available value together with its previous value and month. Values hidden by minimum_amounts are omitted.
+    icap_note_below_percent: "12.00"
+    methodology_description: Monthly digest, not a warning. For each institution and month lists each available value together with its previous value and month. Values hidden by minimum_amounts are omitted. For bank ICAP below 12 percent it adds a note near the general reference; below 10.5 percent it instead says it is below the general reference. Exactly 12.00 gets no note and exactly 10.5 gets the first note.

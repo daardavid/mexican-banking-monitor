@@ -34,11 +34,12 @@ both data-month and public-date modes.
   (`status_reason = nicap_row_check_failed` or `verification_status = not_verified`)
   are ignored as neither the current nor the previous category and counted once as
   `reader_problem_status`.
-- `icap_near_minimum`: a bank's ICAP crosses from at or above the draft 12% level
-  (general reference 10.5% plus 1.5 points) to below it. The configuration field is
-  `general_reference_percent`; the warning explains the ICAP, the general reference,
-  and the rule's own trigger level. When the new value is below the general reference,
-  the text adds “Ya está por debajo de esa referencia.”; otherwise it adds nothing.
+- `icap_below_minimum`: a bank's ICAP crosses from at or above the general reference
+  `minimum_percent` (10.5%) to below it. Exactly 10.5% does not warn, crossing below
+  warns once, and a bank already below does not repeat. The warning explains the ICAP
+  and says it fell below the general reference of 10.5%, and that larger banks are
+  asked for more. Claude chose this level because 7 of the 8 crossings below 12%
+  reversed within 3 months in the backtest; the owner can change it.
 - `unusual_delinquency_rise`: a monthly IMOR rise is strictly larger than every monthly
   change in the trailing 36 months (the 36 earlier changes ending in months T-36 to
   T-1), has at least 12 earlier month-to-month changes, and is at least 0.50
@@ -53,7 +54,12 @@ both data-month and public-date modes.
   would have alerted in January 2025, but that depends on what CNBV showed then, which
   is not proven.
 - `monthly_summary`: digest of available values with the previous value and month of
-  each. It is not a warning. NICAP values above 1,000% show as “más de 1,000%”.
+  each. It is not a warning. NICAP values above 1,000% show as “más de 1,000%”. Its
+  `icap_note_below_percent` (12.00%) adds “Está por debajo de 12%, cerca de la
+  referencia general de 10.5%.” to a bank row below 12%, or “Está por debajo de la
+  referencia general de 10.5%.” below 10.5%; the reference comes from the ICAP rule's
+  `minimum_percent` in configuration. Exactly 12.00 gets no note and exactly 10.5 gets
+  the first note. The note is not a warning and is not counted as one.
 
 Our own CAME label is “Consejo de Asistencia al Microemprendedor (CAME)”; labels that
 come from CNBV are not altered.
@@ -101,9 +107,9 @@ period. The report includes alerts per kind and data month (median, maximum, mon
 with none), reversed warnings split into “institución que después cerró” and “sin
 cierre documentado (posible ruido)”, the alerts before each documented closure by data
 month, the December 2023 to April 2025 modification caveat once under the closures with
-its affected alert count, three-month reversal status (`se revirtió en 3 meses` — a
-return in month 3 counts and in month 4 does not — and `sin tiempo para saber` in the
-last three months), sensitivity tables for ICAP levels 11, 11.5, 12, 13 and IMOR
-minimum rises 0.25, 0.5, 1.0, exclusion counts, and the CAME public-date section with
-the note that the missing-data alert depends on what CNBV showed then, which is not
-proven.
+its affected alert count, how many digest rows and banks carry each ICAP digest note,
+three-month reversal status (`se revirtió en 3 meses` — a return in month 3 counts and
+in month 4 does not — and `sin tiempo para saber` in the last three months), sensitivity
+tables for ICAP levels 10.5, 11, 12, 13 and IMOR minimum rises 0.25, 0.5, 1.0, exclusion
+counts, and the CAME public-date section with the note that the missing-data alert
+depends on what CNBV showed then, which is not proven.
