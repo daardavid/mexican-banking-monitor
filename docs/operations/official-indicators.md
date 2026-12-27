@@ -69,6 +69,20 @@ Local load of all the files from January 2022 to October 2026:
 - **Banxico is checked only with test responses.** There was no `MBM_BANXICO_TOKEN`, so no real value was compared with
   Banxico's public page yet.
 
+## Dashboard
+
+The local Streamlit dashboard reads only `public.official_indicators_v1` for its three
+official indicator views: bank capital (ICAP, CCB, and CCF), SOFIPOs (NICAP and history),
+and Banxico (CETES 28 days, annual inflation, and UDI). It uses the publishable key only,
+shows missing or unverified values without numbers, marks single-file bank capital months,
+shows source files and locators, and treats a missing table (HTTP 404 with code `PGRST205`
+on the first page) as an empty section. Nothing is published by the dashboard. Month tables
+show the CNBV name of that month, with the current name in parentheses when it is a
+different name; selectors keep the newest name and list earlier different names under the
+selector. SOFIPO states explain the CNBV marker or verification result, and a footnote mark
+adds a notice that the CNBV adds a note.
+
+
 ## Status
 
 Nothing is loaded in production by this change. Load and publish only when the owner approves a

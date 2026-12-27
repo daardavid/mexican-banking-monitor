@@ -76,6 +76,18 @@ from mx_bank_monitor.dashboard.data import (
     split_low_amounts,
     with_unique_labels,
 )
+from mx_bank_monitor.dashboard.indicator_views import (
+    render_bank_capital,
+    render_cetes_inflation_udi,
+    render_sofipos,
+)
+from mx_bank_monitor.dashboard.indicators import (
+    BANK_CAPITAL_INDICATOR_CODES,
+    BANXICO_INDICATOR_CODES,
+    SOFIPO_INDICATOR_CODES,
+    OfficialIndicator,
+    load_official_indicators,
+)
 from mx_bank_monitor.domain.percentiles import HistoricalPercentileResult
 from mx_bank_monitor.settings import get_settings
 
@@ -83,6 +95,21 @@ _PRIMARY_COLOR = "#2a78d6"
 _GRID_COLOR = "rgba(128,128,128,0.25)"  # Faint on the light and the dark theme.
 _CACHE_TTL_SECONDS = 600
 _LOGGER = logging.getLogger("mx_bank_monitor.dashboard")
+_VIEW_BANK_METRICS = "Indicadores de bancos"
+_VIEW_BANK_CAPITAL = "Capital de los bancos"
+_VIEW_SOFIPOS = "SOFIPOs"
+_VIEW_BANXICO = "CETES, inflación y UDI"
+_VIEW_OPTIONS = (
+    _VIEW_BANK_METRICS,
+    _VIEW_BANK_CAPITAL,
+    _VIEW_SOFIPOS,
+    _VIEW_BANXICO,
+)
+_INDICATOR_CODES_BY_VIEW: dict[str, tuple[str, ...]] = {
+    _VIEW_BANK_CAPITAL: BANK_CAPITAL_INDICATOR_CODES,
+    _VIEW_SOFIPOS: SOFIPO_INDICATOR_CODES,
+    _VIEW_BANXICO: BANXICO_INDICATOR_CODES,
+}
 
 
 @st.cache_data(ttl=_CACHE_TTL_SECONDS)
@@ -92,6 +119,23 @@ def _load_metrics_cached(
     with httpx.Client(follow_redirects=False, timeout=REQUEST_TIMEOUT_SECONDS) as client:
         read_at = datetime.now(UTC)
         return load_published_metrics(client, base_url, publishable_key), read_at
+
+
+@st.cache_data(ttl=_CACHE_TTL_SECONDS)
+def _load_indicators_cached(
+    base_url: str, publishable_key: str, indicator_codes: tuple[str, ...]
+) -> tuple[tuple[OfficialIndicator, ...], datetime]:
+    with httpx.Client(follow_redirects=False, timeout=REQUEST_TIMEOUT_SECONDS) as client:
+        read_at = datetime.now(UTC)
+        return (
+            load_official_indicators(
+                client,
+                base_url,
+                publishable_key,
+                indicator_codes=indicator_codes,
+            ),
+            read_at,
+        )
 
 
 @st.cache_data
@@ -608,6 +652,33 @@ def _render_lineage_expander(
         )
 
 
+def _render_official_indicators_view(
+    view: str, base_url: str, publishable_key: str
+) -> None:
+    codes = _INDICATOR_CODES_BY_VIEW[view]
+    try:
+        rows, read_at = _load_indicators_cached(base_url, publishable_key, codes)
+    except DashboardDataError as error:
+        # These messages never contain the key, the address, or the response.
+        _LOGGER.warning("Official indicators could not be loaded: %s", error)
+        st.error(
+            "No fue posible cargar los indicadores publicados en este momento. "
+            "Intenta de nuevo más tarde."
+        )
+        return
+    if rows:
+        st.caption(
+            f"Datos consultados: {format_mexico_city_time(read_at)}. "
+            "Un cambio puede tardar hasta 10 minutos en verse al recargar."
+        )
+    if view == _VIEW_BANK_CAPITAL:
+        render_bank_capital(rows)
+    elif view == _VIEW_SOFIPOS:
+        render_sofipos(rows)
+    else:
+        render_cetes_inflation_udi(rows)
+
+
 def _render_bank_section(
     selected_code: str,
     visible_metric_rows: Sequence[PublishedMetric],
@@ -763,8 +834,8 @@ def main() -> None:
     st.set_page_config(page_title="Monitor Bancario", layout="wide")
     st.title("Monitor Bancario")
     st.caption(
-        "Indicadores calculados con datos públicos de la CNBV. "
-        "No es una publicación oficial de la CNBV."
+        "Indicadores con datos públicos de la CNBV y del Banco de México. "
+        "No es una publicación oficial de la CNBV ni del Banco de México."
     )
 
     settings = get_settings()
@@ -775,6 +846,16 @@ def main() -> None:
             "El tablero aún no está configurado. Configura la URL pública y la llave "
             "publicable de Supabase para consultar los indicadores."
         )
+        return
+
+    view = st.radio(
+        "Qué quieres ver",
+        options=_VIEW_OPTIONS,
+        index=0,
+        horizontal=True,
+    )
+    if view != _VIEW_BANK_METRICS:
+        _render_official_indicators_view(view, supabase_url, publishable_key)
         return
 
     try:

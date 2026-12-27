@@ -230,8 +230,8 @@ def test_app_not_configured_state(monkeypatch: pytest.MonkeyPatch) -> None:
     assert not at.exception
     assert [el.value for el in at.title] == ["Monitor Bancario"]
     assert [el.value for el in at.caption] == [
-        "Indicadores calculados con datos públicos de la CNBV. "
-        "No es una publicación oficial de la CNBV."
+        "Indicadores con datos públicos de la CNBV y del Banco de México. "
+        "No es una publicación oficial de la CNBV ni del Banco de México."
     ]
     assert len(at.info) == 1
     assert "configurado" in at.info[0].value.lower()
@@ -375,8 +375,8 @@ def test_app_normal_data_with_missing_bank_proxy_and_gap(monkeypatch: pytest.Mon
     assert [el.value for el in at.title] == ["Monitor Bancario"]
     captions = [el.value for el in at.caption]
     assert captions[0] == (
-        "Indicadores calculados con datos públicos de la CNBV. "
-        "No es una publicación oficial de la CNBV."
+        "Indicadores con datos públicos de la CNBV y del Banco de México. "
+        "No es una publicación oficial de la CNBV ni del Banco de México."
     )
     assert captions[1].startswith("Datos consultados: ")
     assert "sin ningún valor publicado no aparece" in captions[2]

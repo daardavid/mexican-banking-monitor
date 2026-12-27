@@ -333,6 +333,8 @@ not a changelog and does not make the roadmap executable.
   with revisions, and `mbm publish-official-indicators` copies the latest revisions to the public
   table for anonymous read-only access. This change adds migration
   `20261227010000_official_indicators.sql`; nothing is loaded in production yet.
+- `feat/official-indicators-dashboard` adds the bank capital, SOFIPO, and CETES/inflation/UDI
+  views to the local dashboard only; nothing is published.
 - `feat/undo-load` adds `mbm undo-load` and the manual `Undo CNBV load` workflow to undo one CNBV
   load by appending human `REVOKE` decisions in batches, dry run by default
   (`docs/operations/undo-load.md`). No database migration. Not run in production.
