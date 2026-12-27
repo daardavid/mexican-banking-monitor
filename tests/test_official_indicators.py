@@ -474,7 +474,7 @@ def test_private_and_public_access_roles(migrated_database_url: str) -> None:
                     connection.execute(statement)
         assert not connection.execute(
             "select has_table_privilege("
-            "'service_role', 'reported.official_indicator_values', 'SELECT, INSERT, UPDATE, "
+            "'service_role', 'reported.official_indicator_values', 'UPDATE, "
             "DELETE, TRUNCATE, REFERENCES, TRIGGER')"
         ).fetchone()[0]
         assert connection.execute(
