@@ -343,6 +343,8 @@ not a changelog and does not make the roadmap executable.
   the bank capital and SOFIPO indicators are loaded; no Banxico indicator is (see "Production data").
 - `feat/official-indicators-dashboard` adds the bank capital, SOFIPO, and CETES/inflation/UDI
   views to the local dashboard only; nothing is published.
+- `perf/publish-once` makes `mbm publish-metrics` read the publishable view once into a temporary
+  table and compare column by column. Same content and transaction; no database migration.
 - `feat/undo-load` adds `mbm undo-load` and the manual `Undo CNBV load` workflow to undo one CNBV
   load by appending human `REVOKE` decisions in batches, dry run by default
   (`docs/operations/undo-load.md`). No database migration. Not run in production.
