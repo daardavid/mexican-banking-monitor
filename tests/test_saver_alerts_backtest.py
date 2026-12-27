@@ -283,7 +283,9 @@ def test_backtest_saver_alerts_cli_writes_alerts_and_spanish_report(
     assert any("Avisos por mes" in line for line in summary)
     assert any("3 instituciones" in line for line in summary)
     rate_line = next(line for line in summary if "3 instituciones" in line)
-    assert "SOFIPOs" in rate_line and "bancos" in rate_line and "total" in rate_line
+    assert "avisos si las 3 fueran SOFIPOs" in rate_line
+    assert "si las 3 fueran bancos" in rate_line
+    assert "con el promedio de todas" in rate_line
     assert any("posible ruido" in line for line in summary)
     assert any("CAME" in line for line in summary)
     assert any("Qué debes decidir" in line for line in summary)
