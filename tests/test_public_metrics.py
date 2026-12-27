@@ -1679,3 +1679,17 @@ def test_a_changed_base_month_withdraws_the_growth_of_the_later_leap_year_months
         "where institution_code = 'bbva_mexico'",
     ) == []
     assert _public_count(migrated_database_url) == 6
+
+
+def test_publish_refreshes_the_statistics_of_every_v1_table(migrated_database_url: str) -> None:
+    unknown = (
+        "select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace "
+        "where c.relkind = 'r' and c.reltuples < 0 and n.nspname in "
+        "('audit', 'evidence', 'metrics', 'registry', 'reported', 'semantic')"
+    )
+    with psycopg.connect(migrated_database_url, autocommit=True) as connection:
+        before = connection.execute(unknown).fetchone()
+        publish_bank_metrics(connection)
+        after = connection.execute(unknown).fetchone()
+    assert before is not None and before[0] > 0
+    assert after == (0,)

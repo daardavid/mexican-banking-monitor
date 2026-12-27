@@ -20,6 +20,8 @@ deposits of thousands of percent. The value is exact and says nothing about the 
   | `delinquency_ratio` | stage 1, 2 and 3 loans of the month |
   | `loans_yoy_growth` | loans of twelve months before |
   | `deposits_yoy_growth` | deposits of twelve months before |
+  | `return_on_assets` | average of the last twelve month-end balances of total assets |
+  | `return_on_equity` | average of the last twelve month-end balances of equity |
 
 - The rule is a versioned definition in `config/analytics.yml` (`minimum_amounts`). A new limit is a new
   `definition_version`; no code or data changes.
@@ -51,6 +53,11 @@ Real CNBV data, January 2022 to September 2026, individual banks:
   and Hey Banco.
 - High values above the limit stay visible, because they equal CNBV's: 24 delinquency ratios above 50% (Ualá and
   Intercam) and 7 deposit growths above 500% (Citi México and Openbank).
+- Return on assets and return on equity: with 250 million nothing is hidden among the 1,644 values of each metric
+  from January 2024 to September 2026, because the smallest averages are above the limit. With 500 million,
+  Pagatodo would be hidden (17 ROA and 33 ROE values). The extreme values (Ualá ROE about -179% in November 2024,
+  Bineo ROA about -31% in May 2025) are real losses and equal CNBV's own ratios, so they stay visible.
+- The rule protects banks that start later. The 250 million value was chosen by the assistant, not by the owner.
 
 ## Rejected alternatives
 
@@ -59,4 +66,4 @@ Real CNBV data, January 2022 to September 2026, individual banks:
 
 ## Consequences
 
-Return on assets and return on equity have no minimum yet. Adding one is a new entry in the same definition.
+Return on assets and return on equity use the same rule with `base_divisor: 12`, because they divide by the average of twelve month-end balances. Adding a minimum for another metric is a new entry in the same definition.
