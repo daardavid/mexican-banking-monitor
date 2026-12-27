@@ -44,6 +44,21 @@ mbm publish-official-indicators
 - Anonymous clients can read only `public.official_indicators_v1`; they cannot read the private
   table.
 
+## Checked with the real files
+
+Local load of all the files from January 2022 to October 2026:
+
+| Source | Rows | Reading | Storing and publishing |
+| --- | --- | --- | --- |
+| Bank capital (CCF, CCB, ICAP) | 9,021 | 74 s | 1 s |
+| SOFIPOs (NICAP and history) | 19,912 | 28 s | 1 s |
+
+- The 28,933 published values equal the CSV files of the readers. Loading twice adds nothing.
+- 24 months of bank capital come from one single file and keep the status `single_file`.
+- Both tables use 25 MB.
+- **Banxico is checked only with test responses.** There was no `MBM_BANXICO_TOKEN`, so no real value was compared with
+  Banxico's public page yet.
+
 ## Status
 
 Nothing is loaded in production by this change. Load and publish only when the owner approves a
