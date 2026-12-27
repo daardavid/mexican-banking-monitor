@@ -31,9 +31,9 @@ class PublicationReport:
 def _refresh_statistics(connection: DatabaseConnection) -> None:
     """Analyze the v1 tables, so PostgreSQL plans the publication with their real size.
 
-    Autovacuum never analyzes the small tables, and it may not have reached the large ones right
-    after a load. Without statistics each publication statement took over 30 seconds with all the
-    banks, close to the statement time limit; with them, about 3.
+    Autovacuum skips tables with only a few dozen changed rows, and it may not have reached the
+    large ones right after a load. Without statistics each publication statement took over 30
+    seconds locally with all the banks; with them, about 3.
     """
     with connection.transaction():
         tables = connection.execute(
