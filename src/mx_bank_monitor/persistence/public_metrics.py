@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import psycopg
-from psycopg import pq
+from psycopg import pq, sql
 
 type DatabaseConnection = psycopg.Connection[tuple[object, ...]]
 
@@ -28,6 +28,26 @@ class PublicationReport:
     unchanged: int
 
 
+def _refresh_statistics(connection: DatabaseConnection) -> None:
+    """Analyze the v1 tables, so PostgreSQL plans the publication with their real size.
+
+    Autovacuum never analyzes the small tables, and it may not have reached the large ones right
+    after a load. Without statistics each publication statement took over 30 seconds with all the
+    banks, close to the statement time limit; with them, about 3.
+    """
+    with connection.transaction():
+        tables = connection.execute(
+            "select n.nspname, c.relname from pg_catalog.pg_class c "
+            "join pg_catalog.pg_namespace n on n.oid = c.relnamespace "
+            "where c.relkind = 'r' and n.nspname = any(%s) order by 1, 2",
+            (["audit", "evidence", "metrics", "registry", "reported", "semantic"],),
+        ).fetchall()
+        for schema, table in tables:
+            connection.execute(
+                sql.SQL("analyze {}").format(sql.Identifier(str(schema), str(table)))
+            )
+
+
 def publish_bank_metrics(connection: DatabaseConnection) -> PublicationReport:
     """Make ``public.regulatory_bank_metrics_v1`` equal to the current publishable metrics.
 
@@ -37,6 +57,7 @@ def publish_bank_metrics(connection: DatabaseConnection) -> PublicationReport:
     if connection.info.transaction_status != pq.TransactionStatus.IDLE:
         raise PublicMetricsError("publishing needs a connection without an open transaction")
     try:
+        _refresh_statistics(connection)
         with connection.transaction():
             connection.execute("set transaction isolation level read committed")
             connection.execute("set local role service_role")
