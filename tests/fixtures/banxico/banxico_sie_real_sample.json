@@ -1,0 +1,56 @@
+{
+  "bmx": {
+    "series": [
+      {
+        "idSerie": "SP68257",
+        "titulo": "Valor de UDIS",
+        "datos": [
+          {
+            "fecha": "01/01/2022",
+            "dato": "7.108676"
+          },
+          {
+            "fecha": "26/12/2026",
+            "dato": "8.994510"
+          }
+        ]
+      },
+      {
+        "idSerie": "SP1",
+        "titulo": "IPC Por objeto del gasto                                                         Nacional I n d i c e   G e n e r a l",
+        "datos": [
+          {
+            "fecha": "01/01/2021",
+            "dato": "110.210000000000"
+          },
+          {
+            "fecha": "01/01/2022",
+            "dato": "118.002000000000"
+          },
+          {
+            "fecha": "01/11/2025",
+            "dato": "142.645000000000"
+          },
+          {
+            "fecha": "01/11/2026",
+            "dato": "148.176000000000"
+          }
+        ]
+      },
+      {
+        "idSerie": "SF43936",
+        "titulo": "Valores gubernamentales                        Resultados de la subasta semanal Tasa de rendimiento                            Cetes a 28 días",
+        "datos": [
+          {
+            "fecha": "06/01/2022",
+            "dato": "5.51"
+          },
+          {
+            "fecha": "24/12/2026",
+            "dato": "6.35"
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -24,7 +24,11 @@ as `sofipo_<concept>` in MXN and the capital rows as `sofipo_nicap` in percent,
 
 `--banxico-response FILE.json` reads a saved Banxico SIE JSON response without a token. It stores
 `cetes_28d` in percent, `udi` in MXN per UDI, `inpc` as an index, and `annual_inflation` in
-percent.
+percent. Get that file with `mbm read-banxico ... --save-response FILE.json`, which preserves the
+exact bytes returned by the API. The loader itself does not call Banxico and does not accept a
+token: only the reviewed three-series response with accepted titles is read. Values without a
+number (`N/E`) are skipped. UDI dates come as published and may include days after today; the
+dashboard shows the latest UDI that is today or earlier without deleting future rows.
 
 Publish the latest revisions to the public table:
 
@@ -66,8 +70,11 @@ Local load of all the files from January 2022 to October 2026:
 - The 28,933 published values equal the CSV files of the readers. Loading twice adds nothing.
 - 24 months of bank capital come from one single file and keep the status `single_file`.
 - Both tables use 25 MB.
-- **Banxico is checked only with test responses.** There was no `MBM_BANXICO_TOKEN`, so no real value was compared with
-  Banxico's public page yet.
+- **Banxico was checked locally with a real response of 27 December 2026, not loaded in
+  production.** The reader and the official-indicator loader use the saved response; the saved
+  response contains the three reviewed titles and the values listed in
+  `docs/operations/banxico-reader.md`. CETES, inflation, and UDI are still not stored or published
+  in production, and no live API call was made as part of this local check.
 
 ## Dashboard
 
@@ -86,4 +93,5 @@ adds a notice that the CNBV adds a note.
 ## Status
 
 The migration is deployed. The bank capital and SOFIPO indicators were loaded and published once on 27 December 2026
-(UTC): 9,021 and 19,912 rows. No Banxico indicator is loaded. Load and publish again only when the owner approves it.
+(UTC): 9,021 and 19,912 rows. No Banxico indicator is loaded in production; a real response was
+checked locally only. Load and publish again only when the owner approves it.

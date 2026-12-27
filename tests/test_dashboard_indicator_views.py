@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Iterator
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -809,6 +810,113 @@ def test_cetes_inflation_udi_view_tiles_selector_chart_and_lineage(
     assert list(lineage_table["Archivo"]) == ["banxico.json"]
     assert list(lineage_table["Posición"]) == ["2026-06-02"]
     _assert_no_secrets(at)
+
+
+def test_banxico_view_shows_udi_current_day_not_a_future_day(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rows = [
+        _indicator_row(
+            indicator_code="udi",
+            subject_code="mexico",
+            subject_label="México",
+            period_end="2026-12-26",
+            indicator_value="8.994510",
+            unit_code="MXN_per_UDI",
+            verification_status="reported",
+            category=None,
+            file_name="banxico.json",
+            locator="2026-12-26",
+        ),
+        _indicator_row(
+            indicator_code="udi",
+            subject_code="mexico",
+            subject_label="México",
+            period_end="2026-12-28",
+            indicator_value="9.011640",
+            unit_code="MXN_per_UDI",
+            verification_status="reported",
+            category=None,
+            file_name="banxico.json",
+            locator="2026-12-28",
+        ),
+        _indicator_row(
+            indicator_code="udi",
+            subject_code="mexico",
+            subject_label="México",
+            period_end="2027-01-10",
+            indicator_value="9.123456",
+            unit_code="MXN_per_UDI",
+            verification_status="reported",
+            category=None,
+            file_name="banxico.json",
+            locator="2027-01-10",
+        ),
+    ]
+    monkeypatch.setattr(
+        "mx_bank_monitor.dashboard.indicator_views._today_in_mexico_city",
+        lambda: date(2026, 12, 27),
+    )
+
+    at, _ = _run_indicator_view(monkeypatch, VIEW_CETES, rows)
+
+    udi_metric = next(metric for metric in at.metric if metric.label == "UDI")
+    assert udi_metric.value == "8.994510 pesos"
+    page_text = _page_text(at)
+    assert "Al 26 de diciembre de 2026" in page_text
+    assert "Al 28 de diciembre de 2026" not in page_text
+    assert "Al 10 de enero de 2027" not in page_text
+
+    at.selectbox[0].select("UDI").run()
+    assert not at.exception
+    udi_metric = next(metric for metric in at.metric if metric.label == "UDI")
+    assert udi_metric.value == "8.994510 pesos"
+    lineage = _expander(at, "De dónde sale")
+    assert list(lineage.dataframe[0].value["Posición"]) == ["2026-12-26"]
+    _assert_no_secrets(at)
+
+
+def test_banxico_view_shows_todays_udi_when_published(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rows = [
+        _indicator_row(
+            indicator_code="udi",
+            subject_code="mexico",
+            subject_label="México",
+            period_end="2026-12-27",
+            indicator_value="9.000000",
+            unit_code="MXN_per_UDI",
+            verification_status="reported",
+            category=None,
+            file_name="banxico.json",
+            locator="2026-12-27",
+        ),
+        _indicator_row(
+            indicator_code="udi",
+            subject_code="mexico",
+            subject_label="México",
+            period_end="2027-01-10",
+            indicator_value="9.123456",
+            unit_code="MXN_per_UDI",
+            verification_status="reported",
+            category=None,
+            file_name="banxico.json",
+            locator="2027-01-10",
+        ),
+    ]
+    monkeypatch.setattr(
+        "mx_bank_monitor.dashboard.indicator_views._today_in_mexico_city",
+        lambda: date(2026, 12, 27),
+    )
+
+    at, _ = _run_indicator_view(monkeypatch, VIEW_CETES, rows)
+
+    udi_metric = next(metric for metric in at.metric if metric.label == "UDI")
+    assert udi_metric.value == "9.000000 pesos"
+    page_text = _page_text(at)
+    assert "Al 27 de diciembre de 2026" in page_text
+    assert "Al 10 de enero de 2027" not in page_text
 
 
 def test_bank_capital_month_names_former_names_and_total_last(

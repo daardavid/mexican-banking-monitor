@@ -326,7 +326,8 @@ not a changelog and does not make the roadmap executable.
   equal CNBV's own ROA and ROE from January 2024 on (evidence in `docs/qa/cnbv-profitability.md`). `mbm backfill` loads
   seven concepts per bank. It has no migration and is loaded in production since run `52049123996`.
 - `feat/banxico-reader` reads CETES 28 days, INPC, and UDI from Banxico to a CSV file
-  (`docs/operations/banxico-reader.md`). It was tested with synthetic responses only; nothing is stored or published.
+  (`docs/operations/banxico-reader.md`). It was checked locally with a real response of
+  27 December 2026; nothing is stored or published.
 - `feat/banxico-card-comparison` (branch `feat/banxico-card-comparison`) reads Banxico credit card comparison PDFs
   (`docs/qa/banxico-cards.md`); nothing is stored or published.
 - `feat/monthly-update` prepares a manual workflow that finds the last 13 closed CNBV months and loads them
@@ -343,6 +344,8 @@ not a changelog and does not make the roadmap executable.
   the bank capital and SOFIPO indicators are loaded; no Banxico indicator is (see "Production data").
 - `feat/official-indicators-dashboard` adds the bank capital, SOFIPO, and CETES/inflation/UDI
   views to the local dashboard only; nothing is published.
+- The Banxico reader and official-indicator loader were checked locally with a real Banxico
+  response of 27 December 2026; not loaded in production.
 - `perf/dashboard-loading` keeps every displayed value, text, and order of the “Indicadores de
   bancos” screen unchanged while loading light rows without `inputs`; it loads each metric's
   light inputs only when needed (active-alert metrics at load and the selected metric on demand)
