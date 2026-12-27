@@ -56,7 +56,7 @@ Real CNBV data, January 2022 to September 2026, individual banks:
 - Return on assets and return on equity: with 250 million nothing is hidden among the 1,644 values of each metric
   from January 2024 to September 2026, because the smallest averages are above the limit. With 500 million,
   Pagatodo would be hidden (17 ROA and 33 ROE values). The extreme values (Ualá ROE about -179% in November 2024,
-  Bineo ROA about -31% in February 2025) are real losses and equal CNBV's own ratios, so they stay visible.
+  Bineo ROA about -31% in May 2025) are real losses and equal CNBV's own ratios, so they stay visible.
 - The rule protects banks that start later. The 250 million value was chosen by the assistant, not by the owner.
 
 ## Rejected alternatives
