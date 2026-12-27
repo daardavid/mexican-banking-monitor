@@ -60,8 +60,8 @@ earlier concepts for every bank. The window was split in four, one copy of the d
 
 ## Limits
 
-- Banks with few loans show extreme but correct values: 27 of the 2,610 are above 50%. No minimum amount is
-  applied. That is a separate methodology decision.
+- Banks with few loans show extreme but correct values: 27 of the 2,610 are above 50%. The dashboard
+  hides those that divide by less than 250 million pesos (ADR 0023).
 - The ratio does not include write-offs. A bank that writes off its bad loans shows a lower IMOR. CNBV also
   publishes an adjusted ratio, which this metric is not.
 - The metric is not in percentiles, rankings, drivers, or alerts. Adding it there needs new versions of those

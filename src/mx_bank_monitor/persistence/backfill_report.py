@@ -323,6 +323,16 @@ def _load_observed_facts(
 ) -> dict[str, list[_ObservedFact]]:
     rows = connection.execute(
         """
+        -- Read the view once. Joined directly, PostgreSQL can rebuild its recursive ancestry
+        -- for every row, and the report does not finish with all the banks.
+        with fact as materialized (
+            select *
+            from serving.current_observed_facts
+            where source_id = %s
+              and period_end = any(%s::date[])
+              and unit_code = %s
+              and dimensions = '{}'::jsonb
+        )
         select
             fact.reported_fact_id,
             fact.period_end,
@@ -333,7 +343,7 @@ def _load_observed_facts(
             rs.scope_code,
             fact.raw_value,
             fact.parsed_value
-        from serving.current_observed_facts as fact
+        from fact
         join registry.regulatory_registrations as reg
           on reg.regulatory_registration_id = fact.regulatory_registration_id
         join registry.institutions as inst
@@ -342,11 +352,7 @@ def _load_observed_facts(
           on rc.regulatory_concept_id = fact.regulatory_concept_id
         join registry.reporting_scopes as rs
           on rs.reporting_scope_id = fact.reporting_scope_id
-        where fact.source_id = %s
-          and fact.period_end = any(%s::date[])
-          and fact.unit_code = %s
-          and fact.dimensions = '{}'::jsonb
-          and reg.registration_type = any(%s::text[])
+        where reg.registration_type = any(%s::text[])
           and reg.registration_code = any(%s::text[])
           and rc.external_code = any(%s::text[])
           and rs.scope_code = any(%s::text[])

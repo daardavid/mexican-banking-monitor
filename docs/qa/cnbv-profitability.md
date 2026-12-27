@@ -66,7 +66,7 @@ Bajío for the first quarter of 2025.
 ## Limits
 
 - A bank with little equity can show an extreme return: the ROE goes from -179% to 37%, and the ROA from -31% to 10%.
-  No minimum amount is applied.
+  The dashboard hides a bank whose twelve-month average is below 250 million pesos (ADR 0023); none is today.
 - Net income of 2022 is still not used, so there is no return for 2022 and 2023.
 - Each value publishes its 25 inputs. We estimate about 40 MB more in the public table for the whole history.
 - The metrics are not in percentiles, rankings, drivers, or alerts.

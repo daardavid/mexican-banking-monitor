@@ -308,12 +308,14 @@ not a changelog and does not make the roadmap executable.
   `docs/qa/cnbv-all-banks.md`). It has no migration. Production still holds the four banks and the system total:
   the other banks need one new run of `Load CNBV history` over the whole window (January 2022 to the last closed
   month), which the owner has not authorized yet. Until that run, `mbm backfill-report` shows the loaded months as
-  incomplete. Before it, the owner must decide how to treat ratios with a divisor close to zero (same evidence).
+  incomplete. The plan of that run, not executed, is in `docs/operations/all-banks-production-load.md`.
 - `feat/bank-delinquency` adds stage 1 and 2 loans, stage 3 loans, and the metric `delinquency_ratio`, which equals
   CNBV's own IMOR (evidence in `docs/qa/cnbv-delinquency.md`). `mbm backfill` loads five concepts per bank instead of
   three. It has no migration and is not loaded in production; the same new run of `Load CNBV history` covers it.
 - `feat/minimum-amount` hides a ratio in the dashboard when the amount it divides by is below 250 million pesos
-  (ADR 0023, `minimum_amounts` in `config/analytics.yml`). Stored and published values do not change.
+  (ADR 0023, `minimum_amounts` in `config/analytics.yml`). Stored and published values do not change. It also covers
+  `return_on_assets` and `return_on_equity`, whose base is the average of twelve month-end balances
+  (`base_divisor: 12`, definition version 2).
 - `feat/bank-profitability` adds total assets, equity, and the metrics `return_on_assets` and `return_on_equity`, which
   equal CNBV's own ROA and ROE from January 2024 on (evidence in `docs/qa/cnbv-profitability.md`). `mbm backfill` loads
   seven concepts per bank. It has no migration and is not loaded in production; the same new run covers it.
@@ -333,6 +335,9 @@ not a changelog and does not make the roadmap executable.
   `20261227010000_official_indicators.sql`; nothing is loaded in production yet.
 - `feat/official-indicators-dashboard` adds the bank capital, SOFIPO, and CETES/inflation/UDI
   views to the local dashboard only; nothing is published.
+- `feat/undo-load` adds `mbm undo-load` and the manual `Undo CNBV load` workflow to undo one CNBV
+  load by appending human `REVOKE` decisions in batches, dry run by default
+  (`docs/operations/undo-load.md`). No database migration. Not run in production.
 - Production has real facts, calculated metrics, and the public v1 dataset. See "Production data".
 
 ## Architecture status

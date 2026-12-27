@@ -108,12 +108,12 @@ alerts:
 
 minimum_amounts:
   - code: minimum_ratio_base
-    definition_version: 1
+    definition_version: 2
     label: Minimum ratio base
     lifecycle: active
     minimum_amount: "250000000"
     unit_code: MXN
-    methodology_description: Do not show a ratio for a bank when the exact sum of the configured base-role amounts is below the minimum amount in the configured unit. The stored and published values are unchanged.
+    methodology_description: Do not show a ratio for a bank when the exact sum of the configured base-role amounts divided by the base divisor is below the minimum amount in the configured unit. The stored and published values are unchanged.
     metrics:
       - metric_code: loans_to_deposits
         base_roles: [denominator]
@@ -123,3 +123,33 @@ minimum_amounts:
         base_roles: [base]
       - metric_code: deposits_yoy_growth
         base_roles: [base]
+      - metric_code: return_on_assets
+        base_roles:
+          - balance_m00
+          - balance_m01
+          - balance_m02
+          - balance_m03
+          - balance_m04
+          - balance_m05
+          - balance_m06
+          - balance_m07
+          - balance_m08
+          - balance_m09
+          - balance_m10
+          - balance_m11
+        base_divisor: 12
+      - metric_code: return_on_equity
+        base_roles:
+          - balance_m00
+          - balance_m01
+          - balance_m02
+          - balance_m03
+          - balance_m04
+          - balance_m05
+          - balance_m06
+          - balance_m07
+          - balance_m08
+          - balance_m09
+          - balance_m10
+          - balance_m11
+        base_divisor: 12
