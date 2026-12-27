@@ -1,4 +1,4 @@
-"""Undo one CNBV load by appending human REVOKE decisions in batches."""
+"""Undo one CNBV load by appending human REVOKE decisions in batches, or restore that undo."""
 
 from __future__ import annotations
 
@@ -60,6 +60,9 @@ class LoadSelection:
 
 @dataclass(frozen=True, slots=True)
 class LoadSummary:
+    window_run: UUID
+    first_period: str
+    last_period: str
     runs: int
     first_run_started_at: datetime
     last_run_started_at: datetime
@@ -83,6 +86,9 @@ class LoadSummary:
 
 @dataclass(frozen=True, slots=True)
 class UndoReport:
+    window_run: UUID
+    first_period: str
+    last_period: str
     runs: int
     first_run_started_at: datetime
     last_run_started_at: datetime
@@ -95,12 +101,16 @@ class UndoReport:
     public_rows_affected: int
     public_rows_total: int
     revoked: int
+    restored: int
     batches: int
     public_rows_remaining: int
 
     @property
     def summary(self) -> LoadSummary:
         return LoadSummary(
+            window_run=self.window_run,
+            first_period=self.first_period,
+            last_period=self.last_period,
             runs=self.runs,
             first_run_started_at=self.first_run_started_at,
             last_run_started_at=self.last_run_started_at,
@@ -162,8 +172,11 @@ def _fact_ids_sha256(fact_ids: Sequence[int]) -> str:
 
 
 def _inspect(
-    connection: DatabaseConnection, selection: LoadSelection
-) -> tuple[LoadSummary, tuple[int, ...]]:
+    connection: DatabaseConnection,
+    selection: LoadSelection,
+    undone_by: tuple[str, str] | None = None,
+) -> tuple[LoadSummary, tuple[int, ...], tuple[int, ...]]:
+    """Summarize the load and list its automatic accepts and the facts of one earlier undo."""
     try:
         with connection.transaction():
             connection.execute("set transaction isolation level repeatable read, read only")
@@ -183,7 +196,11 @@ def _inspect(
                     run.git_sha,
                     run.trigger_kind,
                     run.status,
-                    run.started_at
+                    run.started_at,
+                    run.parameters ->> 'kind',
+                    run.parameters ->> 'window_ingestion_run_id',
+                    run.parameters ->> 'first_period',
+                    run.parameters ->> 'last_period'
                 from audit.ingestion_runs as run
                 join evidence.sources as source
                   on source.source_id = run.source_id
@@ -200,6 +217,8 @@ def _inspect(
                     "No ingestion run started in the selected window.",
                 )
 
+            window_runs: list[tuple[UUID, str, str]] = []
+            parents: set[str | None] = set()
             run_ids: list[UUID] = []
             starts: list[datetime] = []
             for row in run_rows:
@@ -223,15 +242,43 @@ def _inspect(
                         "run_running",
                         "An ingestion run in the selected window is still running.",
                     )
+                if row[5] == "backfill_window":
+                    window_runs.append((run_id, _as_str(row[7]), _as_str(row[8])))
+                else:
+                    parents.add(_as_optional_str(row[6]))
                 run_ids.append(run_id)
                 starts.append(started_at)
+
+            if len(window_runs) != 1 or parents - {str(window_runs[0][0])}:
+                raise UndoLoadError(
+                    "not_one_load",
+                    "The selected window must contain exactly one load, from its first run. "
+                    f"It contains the start of {len(window_runs)}.",
+                )
+            window_run, first_period, last_period = window_runs[0]
+            outside = connection.execute(
+                """
+                select count(*)
+                from audit.ingestion_runs as run
+                where run.parameters ->> 'window_ingestion_run_id' = %s
+                  and run.ingestion_run_id <> all(%s::uuid[])
+                """,
+                (str(window_run), run_ids),
+            ).fetchone()
+            if outside is None or _as_int(outside[0]) > 0:
+                raise UndoLoadError(
+                    "partial_load",
+                    "The selected window leaves out some runs of the load. Use a later until.",
+                )
 
             fact_rows = connection.execute(
                 """
                 select
                     fact.reported_fact_id,
                     head.decision,
-                    head.actor_kind
+                    head.actor_kind,
+                    head.human_actor_key,
+                    head.reason
                 from reported.reported_facts as fact
                 left join audit.effective_review_decisions as effective
                   on effective.reported_fact_id = fact.reported_fact_id
@@ -245,6 +292,7 @@ def _inspect(
 
             fact_ids: list[int] = []
             accepted_system_ids: list[int] = []
+            undone_ids: list[int] = []
             accepted_by_system = 0
             accepted_by_person = 0
             already_revoked = 0
@@ -261,6 +309,8 @@ def _inspect(
                     accepted_by_person += 1
                 elif decision == "REVOKE":
                     already_revoked += 1
+                    if undone_by is not None and (row[3], row[4]) == undone_by:
+                        undone_ids.append(fact_id)
                 else:
                     other += 1
 
@@ -302,6 +352,9 @@ def _inspect(
         ) from None
 
     summary = LoadSummary(
+        window_run=window_run,
+        first_period=first_period,
+        last_period=last_period,
         runs=len(run_ids),
         first_run_started_at=starts[0],
         last_run_started_at=starts[-1],
@@ -314,13 +367,13 @@ def _inspect(
         public_rows_affected=public_rows_affected,
         public_rows_total=public_rows_total,
     )
-    return summary, tuple(sorted(accepted_system_ids))
+    return summary, tuple(sorted(accepted_system_ids)), tuple(sorted(undone_ids))
 
 
 def inspect_load(connection: DatabaseConnection, selection: LoadSelection) -> LoadSummary:
     """Inspect a load in a read-only transaction without changing anything."""
     _require_idle_connection(connection)
-    summary, _ = _inspect(connection, selection)
+    summary, _, _ = _inspect(connection, selection)
     return summary
 
 
@@ -342,6 +395,26 @@ def _public_rows_total(connection: DatabaseConnection) -> int:
     return _as_int(row[0])
 
 
+def _has_open_blocker(connection: DatabaseConnection, fact_ids: Sequence[int]) -> bool:
+    try:
+        with connection.transaction():
+            connection.execute("set transaction isolation level repeatable read, read only")
+            connection.execute("set local role service_role")
+            return (
+                connection.execute(
+                    "select 1 from audit.open_quality_issues "
+                    "where severity = 'BLOCKER' and reported_fact_id = any(%s::bigint[]) limit 1",
+                    (list(fact_ids),),
+                ).fetchone()
+                is not None
+            )
+    except psycopg.Error as exc:
+        raise UndoLoadError(
+            "database_failed",
+            _database_summary("Database failure while reading quality issues", exc),
+        ) from None
+
+
 def undo_load(
     connection: DatabaseConnection,
     selection: LoadSelection,
@@ -351,8 +424,13 @@ def undo_load(
     actor_key: str,
     reason: str,
     batch_size: int = 1000,
+    restore_reason: str | None = None,
 ) -> UndoReport:
-    """Revoke the automatic accepts of one inspected load in committed batches."""
+    """Revoke the automatic accepts of one inspected load in committed batches.
+
+    With restore_reason, accept again only the facts that an earlier undo revoked with that same
+    reason and actor.
+    """
     _require_idle_connection(connection)
     if type(batch_size) is not int or not 1 <= batch_size <= _MAX_BATCH_SIZE:
         raise UndoLoadError(
@@ -367,10 +445,14 @@ def undo_load(
     try:
         validated_actor = validate_actor_key(actor_key)
         trimmed_reason = validate_reason(reason)
+        undone_by = (
+            None if restore_reason is None else (validated_actor, validate_reason(restore_reason))
+        )
     except ValueError as exc:
         raise UndoLoadError("invalid_review_decision", str(exc)) from None
 
-    summary, candidate_ids = _inspect(connection, selection)
+    summary, accepted_ids, undone_ids = _inspect(connection, selection, undone_by)
+    candidate_ids = accepted_ids if undone_by is None else undone_ids
     if summary.facts != expected_facts or summary.fact_ids_sha256 != expected_sha256:
         raise UndoLoadError(
             "load_changed",
@@ -378,7 +460,18 @@ def undo_load(
             "nothing was changed.",
         )
 
-    revoked = 0
+    if undone_by is not None and _has_open_blocker(connection, undone_ids):
+        raise UndoLoadError(
+            "open_blocker",
+            "A fact of the undo has an open BLOCKER quality issue; nothing was changed.",
+        )
+
+    decision, head_decision, head_actor = (
+        ("REVOKE", "ACCEPT", "SYSTEM_POLICY")
+        if undone_by is None
+        else ("ACCEPT", "REVOKE", "HUMAN")
+    )
+    changed = 0
     batches = 0
     for start in range(0, len(candidate_ids), batch_size):
         batch = list(candidate_ids[start : start + batch_size])
@@ -402,7 +495,7 @@ def undo_load(
                     )
                     select
                         fact.reported_fact_id,
-                        'REVOKE',
+                        %s,
                         pg_catalog.clock_timestamp(),
                         'HUMAN',
                         %s,
@@ -417,24 +510,34 @@ def undo_load(
                     join audit.review_decisions as head
                       on head.review_decision_id = effective.review_decision_id
                     where fact.reported_fact_id = any(%s::bigint[])
-                      and effective.decision = 'ACCEPT'
-                      and head.actor_kind = 'SYSTEM_POLICY'
+                      and effective.decision = %s
+                      and head.actor_kind = %s
                     order by fact.reported_fact_id
                     """,
-                    (validated_actor, trimmed_reason, batch),
+                    (
+                        decision,
+                        validated_actor,
+                        trimmed_reason,
+                        batch,
+                        head_decision,
+                        head_actor,
+                    ),
                 ).rowcount
         except psycopg.Error as exc:
             raise UndoLoadError(
                 "database_failed",
-                f"Undo load stopped after {revoked} facts were revoked; "
+                f"Undo load stopped after {changed} facts were changed; "
                 f"run the command again to repeat the rest. "
-                f"({_database_summary('Database failure while revoking a batch', exc)})",
+                f"({_database_summary('Database failure while writing a batch', exc)})",
             ) from None
-        revoked += inserted
+        changed += inserted
         batches += 1
 
     remaining = _public_rows_total(connection)
     return UndoReport(
+        window_run=summary.window_run,
+        first_period=summary.first_period,
+        last_period=summary.last_period,
         runs=summary.runs,
         first_run_started_at=summary.first_run_started_at,
         last_run_started_at=summary.last_run_started_at,
@@ -446,7 +549,8 @@ def undo_load(
         fact_ids_sha256=summary.fact_ids_sha256,
         public_rows_affected=summary.public_rows_affected,
         public_rows_total=summary.public_rows_total,
-        revoked=revoked,
+        revoked=changed if undone_by is None else 0,
+        restored=0 if undone_by is None else changed,
         batches=batches,
         public_rows_remaining=remaining,
     )

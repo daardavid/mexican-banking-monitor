@@ -586,7 +586,14 @@ def undo_load_command(
         str | None, typer.Option("--actor", help="Stable reviewer key for the REVOKE decisions.")
     ] = None,
     reason: Annotated[
-        str | None, typer.Option("--reason", help="Reason recorded on every REVOKE decision.")
+        str | None, typer.Option("--reason", help="Reason recorded on every new decision.")
+    ] = None,
+    restore_reason: Annotated[
+        str | None,
+        typer.Option(
+            "--restore-reason",
+            help="Accept again the facts that --actor revoked with exactly this reason.",
+        ),
     ] = None,
 ) -> None:
     """Inspect or undo one CNBV load by appending human REVOKE decisions."""
@@ -633,6 +640,7 @@ def undo_load_command(
                 expected_sha256=expect_sha256,
                 actor_key=actor,
                 reason=reason,
+                restore_reason=restore_reason,
             )
     except (DatabasePreflightError, UndoLoadError) as error:
         _fail("undo load failed", error)
@@ -650,6 +658,8 @@ def _parse_iso_instant(raw: str, option: str) -> datetime:
 
 
 def _print_load_summary(summary: LoadSummary) -> None:
+    typer.echo(f"window_run: {summary.window_run}")
+    typer.echo(f"periods: {summary.first_period} to {summary.last_period}")
     typer.echo(f"runs: {summary.runs}")
     typer.echo(f"first_run_started_at: {summary.first_run_started_at.isoformat()}")
     typer.echo(f"last_run_started_at: {summary.last_run_started_at.isoformat()}")
@@ -666,6 +676,7 @@ def _print_load_summary(summary: LoadSummary) -> None:
 def _print_undo_report(report: UndoReport) -> None:
     _print_load_summary(report.summary)
     typer.echo(f"revoked: {report.revoked}")
+    typer.echo(f"restored: {report.restored}")
     typer.echo(f"batches: {report.batches}")
     typer.echo(f"public_rows_remaining: {report.public_rows_remaining}")
 

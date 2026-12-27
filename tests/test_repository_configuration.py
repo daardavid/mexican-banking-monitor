@@ -635,6 +635,7 @@ def test_undo_cnbv_load_workflow_is_manual_main_only_and_uses_env_inputs() -> No
         "expect_sha256",
         "actor",
         "reason",
+        "restore_reason",
     }
     assert inputs["execute"]["type"] == "boolean"
     assert inputs["execute"]["default"] is False
@@ -661,6 +662,7 @@ def test_undo_cnbv_load_workflow_is_manual_main_only_and_uses_env_inputs() -> No
         "EXPECT_SHA256": "${{ inputs.expect_sha256 }}",
         "ACTOR": "${{ inputs.actor }}",
         "REASON": "${{ inputs.reason }}",
+        "RESTORE_REASON": "${{ inputs.restore_reason }}",
     }
     steps = undo["steps"]
     assert steps[0]["uses"] == CHECKOUT_ACTION

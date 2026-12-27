@@ -32,6 +32,7 @@ from mx_bank_monitor.persistence.undo_load import (
     LoadSelection,
     LoadSummary,
     UndoLoadError,
+    UndoReport,
     inspect_load,
     undo_load,
 )
@@ -774,3 +775,52 @@ def test_cli_undo_load_execute_prints_report_and_remaining_public_rows(
         migrated_database_url,
         "select count(*) from audit.review_decisions where decision = 'REVOKE'",
     ) == summary.accepted_by_system
+
+
+def test_window_must_hold_exactly_one_whole_load(
+    migrated_database_url: str, tmp_path: Path
+) -> None:
+    first = _load_two_months(migrated_database_url, tmp_path, TWO_MONTHS)
+    second = _load_two_months(migrated_database_url, tmp_path, TWO_MONTHS)
+    with psycopg.connect(migrated_database_url, autocommit=True) as connection:
+        starts = [
+            row[0]
+            for row in connection.execute(
+                "select started_at from audit.ingestion_runs order by started_at limit 3"
+            )
+        ]
+        with pytest.raises(UndoLoadError, match="exactly one load"):
+            inspect_load(connection, replace(first, until=second.until))
+        with pytest.raises(UndoLoadError, match="exactly one load"):
+            inspect_load(connection, replace(first, since=starts[1]))
+        with pytest.raises(UndoLoadError, match="leaves out some runs"):
+            inspect_load(connection, replace(first, until=starts[2]))
+        summary = inspect_load(connection, first)
+    assert (summary.runs, summary.first_period, summary.last_period) == (3, *TWO_MONTHS)
+
+
+def test_restore_accepts_again_only_the_facts_of_that_undo(
+    migrated_database_url: str, tmp_path: Path
+) -> None:
+    selection = _load_two_months(migrated_database_url, tmp_path, TWO_MONTHS)
+    with psycopg.connect(migrated_database_url) as connection:
+        summary = inspect_load(connection, selection)
+
+        def run(reason: str, restore_reason: str | None = None) -> UndoReport:
+            return undo_load(
+                connection,
+                selection,
+                expected_facts=summary.facts,
+                expected_sha256=summary.fact_ids_sha256,
+                actor_key="analyst_one",
+                reason=reason,
+                restore_reason=restore_reason,
+            )
+
+        assert run("Wrong file.").revoked == TWO_MONTH_FACTS
+        assert run("Nothing to restore.", "Another reason.").restored == 0
+        report = run("The file was right.", "Wrong file.")
+        assert (report.revoked, report.restored) == (0, TWO_MONTH_FACTS)
+        assert run("Again.", "Wrong file.").restored == 0
+        after = inspect_load(connection, selection)
+    assert (after.accepted_by_person, after.already_revoked) == (TWO_MONTH_FACTS, 0)

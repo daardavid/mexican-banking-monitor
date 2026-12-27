@@ -38,14 +38,19 @@ on:
         required: false
         type: string
       reason:
-        description: "Reason recorded on every REVOKE decision; required with execute"
+        description: "Reason recorded on every new decision; required with execute"
+        required: false
+        type: string
+      restore_reason:
+        description: "Only to take back an undo: the exact reason that the undo recorded"
         required: false
         type: string
 
 permissions:
   contents: read
 
-# Shared with the migrations, so an undo never runs while the schema changes.
+# Shared with the loads and the migrations, so an undo never overlaps them. GitHub keeps only one
+# waiting run per group and cancels the earlier one: start this only when nothing else is waiting.
 concurrency:
   group: production-database-migrations
   cancel-in-progress: false
@@ -81,6 +86,7 @@ jobs:
       EXPECT_SHA256: ${{ inputs.expect_sha256 }}
       ACTOR: ${{ inputs.actor }}
       REASON: ${{ inputs.reason }}
+      RESTORE_REASON: ${{ inputs.restore_reason }}
 
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -118,6 +124,9 @@ jobs:
           options=()
           if [[ "$INCLUDE_UNFINISHED" == "true" ]]; then
             options+=(--include-unfinished)
+          fi
+          if [[ -n "$RESTORE_REASON" ]]; then
+            options+=(--restore-reason "$RESTORE_REASON")
           fi
           if [[ "$EXECUTE" == "true" ]]; then
             uv run --no-sync mbm undo-load --source cnbv_portfolio \
