@@ -7,12 +7,13 @@
 
 Several readers already verify numbers that an official source calculated: bank CCF, CCB, and ICAP
 from CNBV capital files; SOFIPO NICAP and capital balances from CNBV files; and CETES 28 days,
-UDI, INPC, and annual inflation from Banxico. These numbers are ratios and series that the source
-publishes. They are not raw line items that MONITOR transforms.
+UDI, and INPC from Banxico. These numbers are ratios and series that the source publishes. Annual
+inflation is the exception: MONITOR calculates it from two INPC values and marks it `calculated`.
+None of them are raw line items of a bank.
 
 The dashboard needs these values, but putting them in `reported.reported_facts` would mix them
 with bank line items and would require registry concepts, mappings, and review decisions for each
-series. Calculating them as metrics would also be wrong because MONITOR does not calculate them.
+series. Calculating them as metrics would also be wrong because the source already calculated them.
 
 ## Decision
 
@@ -32,13 +33,19 @@ series. Calculating them as metrics would also be wrong because MONITOR does not
 - A `single_file` bank capital value never replaces a stored `verified_two_files` value. If the
   values differ by at most 0.005 it is unchanged; a larger difference fails and asks for both
   files.
-- A record without a value never replaces a stored value. It fails and names the first such key.
+- A record without a value does not replace a stored value by itself. The whole load stops and names
+  the keys. After a person reviews them, `--accept-missing` records the withdrawal as a new revision
+  without a value, and the public table then shows that the value is not available.
+- A stored key that the source no longer lists stays as it is. The load reports how many there are.
+- A change of only the label or the source file adds no revision: the first provenance stays.
+- `period_end` is the last day of the month for monthly indicators. CETES and UDI keep their own date.
+  Banxico dates the INPC by the first day of the month; that date stays in the locator.
 - Rows are never deleted from the private table. Duplicate keys in one load are an error, and a
   failed load writes nothing.
 
 ## Why not the metric engine
 
-Official indicators are already calculated by CNBV or Banxico. The metric engine calculates
+Official indicators are already calculated by CNBV or Banxico, except annual inflation. The metric engine calculates
 MONITOR values from publishable facts under versioned definitions, review decisions, comparability
 rules, and derived lineage. These indicators do not have two reported fact inputs to calculate from
 and are not judgments by MONITOR. Keeping them separate preserves the meaning of reported facts

@@ -1,6 +1,7 @@
 # Official indicators
 
-Official indicators are values that CNBV or Banxico already calculated. They are stored in the
+Official indicators are values that CNBV or Banxico already calculated, plus annual inflation, which
+MONITOR calculates from Banxico's INPC. They are stored in the
 private append-only table `reported.official_indicator_values` and published read-only in
 `public.official_indicators_v1`. They do not enter reported facts or the metric engine (ADR 0024).
 
@@ -37,12 +38,20 @@ mbm publish-official-indicators
   checkout for the Git commit recorded on each row.
 - If a file has a fatal error, or a bank capital month is in conflict, the command writes nothing
   and exits with code 1.
-- A reload with equal values is unchanged. A changed value adds a new revision. A value without a
-  number never replaces a stored number. A `single_file` value never replaces a
+- A reload with equal values is unchanged. A changed value adds a new revision. A row without a
+  number for a stored number stops the whole load (see below). A `single_file` value never replaces a
   `verified_two_files` value: if it differs by more than 0.005, load both files.
 - Publishing is one transaction. A row whose content did not change keeps its `published_at`.
 - Anonymous clients can read only `public.official_indicators_v1`; they cannot read the private
   table.
+
+## When the source withdraws a value
+
+The load stops, writes nothing, and names the keys. Open the official file and compare. If the source
+really withdrew the value, repeat the load with `--accept-missing`: it adds a revision without a value,
+and the old value stays in the private history. If the reader is wrong, fix the reader first.
+
+A row that the source no longer lists is only counted (`absent=N`): its last value stays public.
 
 ## Checked with the real files
 

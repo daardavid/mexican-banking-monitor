@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import FrozenInstanceError
+from dataclasses import FrozenInstanceError, replace
 from datetime import date
 from decimal import Decimal
 from hashlib import sha256
@@ -270,16 +270,18 @@ def test_banxico_records_skip_missing_observations_and_add_annual_inflation() ->
     assert cetes.indicator_value == Decimal("11.25")
     assert cetes.verification_status == "reported"
     assert by_key[("udi", date(2024, 1, 1))].unit_code == "MXN_per_UDI"
-    assert by_key[("inpc", date(2023, 1, 1))].unit_code == "index"
+    assert by_key[("inpc", date(2023, 1, 31))].unit_code == "index"
     assert ("udi", date(2024, 1, 2)) not in by_key
     assert ("cetes_28d", date(2024, 1, 11)) not in by_key
-    assert ("inpc", date(2024, 4, 1)) not in by_key
-    annual = by_key[("annual_inflation", date(2024, 1, 1))]
-    assert annual.indicator_value == Decimal("0.082500000000000000")
+    assert ("inpc", date(2024, 4, 30)) not in by_key
+    annual = by_key[("annual_inflation", date(2024, 1, 31))]
+    assert annual.indicator_value == Decimal("8.25")
     assert annual.verification_status == "calculated"
     assert annual.unit_code == "percent"
     assert annual.sources == (
-        IndicatorSource("response.json", sha256(content).hexdigest(), "2024-01-01"),
+        IndicatorSource(
+            "response.json", sha256(content).hexdigest(), "2024-01-01; base 2023-01-01"
+        ),
     )
 
 
@@ -380,6 +382,48 @@ def test_missing_value_never_replaces_stored_value(migrated_database_url: str) -
         _count(migrated_database_url, "select count(*) from reported.official_indicator_values")
         == 1
     )
+
+
+def test_reviewed_withdrawal_adds_a_revision_and_is_published(
+    migrated_database_url: str,
+) -> None:
+    withdrawn = _record(value=None, status="not_available", status_reason="missing")
+    with psycopg.connect(migrated_database_url, autocommit=True) as connection:
+        load_official_indicators(connection, [_record()], GIT_SHA)
+        publish_official_indicators(connection)
+        report = load_official_indicators(connection, [withdrawn], GIT_SHA, accept_missing=True)
+        assert (report.inserted, report.revised, report.unchanged) == (0, 1, 0)
+        publish_official_indicators(connection)
+        assert connection.execute(
+            "select revision, indicator_value, verification_status "
+            "from public.official_indicators_v1"
+        ).fetchall() == [(2, None, "not_available")]
+        assert connection.execute(
+            "select count(*) from reported.official_indicator_values "
+            "where indicator_value is not null"
+        ).fetchone() == (1,)
+
+
+def test_stored_keys_missing_from_the_input_are_counted_and_kept(
+    migrated_database_url: str,
+) -> None:
+    other = replace(_record(), subject_code="other_bank", subject_label="Other")
+    with psycopg.connect(migrated_database_url, autocommit=True) as connection:
+        assert load_official_indicators(connection, [_record(), other], GIT_SHA).absent == 0
+        report = load_official_indicators(connection, [_record()], GIT_SHA)
+        assert (report.unchanged, report.absent) == (1, 1)
+        publish_official_indicators(connection)
+        assert connection.execute(
+            "select count(*) from public.official_indicators_v1"
+        ).fetchone() == (2,)
+
+
+def test_a_row_without_a_code_names_its_file(migrated_database_url: str) -> None:
+    with (
+        psycopg.connect(migrated_database_url) as connection,
+        pytest.raises(OfficialIndicatorsError, match="no recognized code"),
+    ):
+        load_official_indicators(connection, [replace(_record(), subject_code="")], GIT_SHA)
 
 
 def test_duplicate_keys_in_one_load_are_rejected(migrated_database_url: str) -> None:
@@ -524,7 +568,7 @@ def test_cli_load_banxico_response_and_publish(
         ["load-official-indicators", "--banxico-response", str(response_path)],
     )
     assert loaded.exit_code == 0, loaded.output
-    assert "official indicators loaded: inserted=7 revised=0 unchanged=0" in loaded.output
+    assert "official indicators loaded: inserted=7 revised=0 unchanged=0 absent=0" in loaded.output
     published = runner.invoke(cli.app, ["publish-official-indicators"])
     assert published.exit_code == 0, published.output
     assert (

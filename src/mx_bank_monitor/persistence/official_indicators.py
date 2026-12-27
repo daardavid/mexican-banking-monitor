@@ -56,6 +56,7 @@ class LoadReport:
     inserted: int
     revised: int
     unchanged: int
+    absent: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,6 +72,10 @@ def _month_end(period: str) -> date:
     year = int(period[:4])
     month = int(period[4:])
     return date(year, month, calendar.monthrange(year, month)[1])
+
+
+def _last_day(day: date) -> date:
+    return day.replace(day=calendar.monthrange(day.year, day.month)[1])
 
 
 def bank_capital_records(months: Iterable[CapitalMonth]) -> tuple[IndicatorRecord, ...]:
@@ -203,12 +208,16 @@ def banxico_records(
         for observation in series.observations:
             if observation.value is None:
                 continue
+            # Banxico dates a month by its first day. The other monthly indicators use the last.
+            period_end = (
+                _last_day(observation.date) if series_code == "inpc" else observation.date
+            )
             records.append(
                 IndicatorRecord(
                     indicator_code=indicator_code,
                     subject_code="mexico",
                     subject_label=_MEXICO_LABEL,
-                    period_end=observation.date,
+                    period_end=period_end,
                     indicator_value=observation.value,
                     unit_code=unit_code,
                     verification_status="reported",
@@ -224,13 +233,15 @@ def banxico_records(
                 )
             )
     for item in annual_inflation(response.by_code("inpc")):
+        base_date = item.date.replace(year=item.date.year - 1)
         records.append(
             IndicatorRecord(
                 indicator_code="annual_inflation",
                 subject_code="mexico",
                 subject_label=_MEXICO_LABEL,
-                period_end=item.date,
-                indicator_value=item.value,
+                period_end=_last_day(item.date),
+                # The reader gives a ratio (0.0825); scaleb is exact.
+                indicator_value=item.value.scaleb(2),
                 unit_code="percent",
                 verification_status="calculated",
                 status_reason=None,
@@ -239,7 +250,7 @@ def banxico_records(
                     IndicatorSource(
                         file_name=file_name,
                         sha256=sha256,
-                        locator=item.date.isoformat(),
+                        locator=f"{item.date.isoformat()}; base {base_date.isoformat()}",
                     ),
                 ),
             )
@@ -260,11 +271,23 @@ def load_official_indicators(
     connection: DatabaseConnection,
     records: Iterable[IndicatorRecord],
     git_sha: str,
+    *,
+    accept_missing: bool = False,
 ) -> LoadReport:
-    """Append new revisions for changed official indicators. Never deletes."""
+    """Append new revisions for changed official indicators. Never deletes.
+
+    A record without a value stops the load when a value is stored, unless accept_missing says
+    that a person reviewed it. ``absent`` counts stored values of the same indicators and
+    periods that the input does not have; they stay as they are.
+    """
     items = tuple(records)
     seen: set[tuple[str, str, date]] = set()
     for record in items:
+        if not record.subject_code.strip():
+            raise OfficialIndicatorsError(
+                f"a row has no recognized code: {record.sources[0].file_name}, "
+                f"locator {record.sources[0].locator}"
+            )
         key = (record.indicator_code, record.subject_code, record.period_end)
         if key in seen:
             raise OfficialIndicatorsError(f"duplicate indicator key: {_record_label(record)}")
@@ -327,7 +350,7 @@ def load_official_indicators(
                         for index, record in enumerate(items)
                     ],
                 )
-            missing = connection.execute(
+            missing_rows = connection.execute(
                 "with input_keys as ("
                 "select distinct indicator_code, subject_code, period_end "
                 "from official_indicator_input"
@@ -344,12 +367,12 @@ def load_official_indicators(
                 "join latest l on l.indicator_code = i.indicator_code "
                 "and l.subject_code = i.subject_code and l.period_end = i.period_end "
                 "where i.indicator_value is null and l.indicator_value is not null "
-                "order by i.ordinal limit 1"
-            ).fetchone()
-            if missing is not None:
+                "order by i.ordinal"
+            ).fetchall()
+            if missing_rows and not accept_missing:
+                shown = ", ".join("/".join(map(str, row)) for row in missing_rows[:10])
                 raise OfficialIndicatorsError(
-                    "missing value cannot replace a stored value for "
-                    f"{missing[0]}/{missing[1]}/{missing[2]}"
+                    f"missing value cannot replace a stored value ({len(missing_rows)}): {shown}"
                 )
             downgrade = connection.execute(
                 "with input_keys as ("
@@ -426,7 +449,19 @@ def load_official_indicators(
             )
             inserted = row[0]
             revised = row[1]
-            return LoadReport(inserted, revised, len(items) - inserted - revised)
+            absent_row = connection.execute(
+                "select count(*) from (select distinct v.indicator_code, v.subject_code, "
+                "v.period_end from reported.official_indicator_values v "
+                "join (select distinct indicator_code, period_end "
+                "from official_indicator_input) p using (indicator_code, period_end) "
+                "where not exists (select 1 from official_indicator_input i "
+                "where i.indicator_code = v.indicator_code and i.subject_code = v.subject_code "
+                "and i.period_end = v.period_end)) absent"
+            ).fetchone()
+            assert absent_row is not None and type(absent_row[0]) is int
+            return LoadReport(
+                inserted, revised, len(items) - inserted - revised, absent_row[0]
+            )
     except psycopg.Error as error:
         raise OfficialIndicatorsError(
             f"database failure while loading official indicators "

@@ -1021,9 +1021,16 @@ def load_official_indicators_command(
         Path | None,
         typer.Option("--banxico-response", help="Saved Banxico SIE JSON response file."),
     ] = None,
+    accept_missing: Annotated[
+        bool,
+        typer.Option(
+            "--accept-missing",
+            help="Record that the source withdrew stored values. Review the list first.",
+        ),
+    ] = False,
     config_dir: Path = Path("config"),
 ) -> None:
-    """Load official indicators that the official sources already calculated."""
+    """Load bank capital, SOFIPO, or Banxico indicators."""
     selected = sum(
         item is not None for item in (capital_files, sofipo_files, banxico_response)
     )
@@ -1082,13 +1089,20 @@ def load_official_indicators_command(
             _fail("official indicator load failed", error)
     try:
         with PostgresRepository(database_url).connection() as connection:
-            report = load_official_indicators(connection, records, git_sha=git_sha)
+            report = load_official_indicators(
+                connection, records, git_sha=git_sha, accept_missing=accept_missing
+            )
     except (DatabasePreflightError, OfficialIndicatorsError) as error:
         _fail("official indicator load failed", error)
     typer.echo(
         f"official indicators loaded: inserted={report.inserted} revised={report.revised} "
-        f"unchanged={report.unchanged}"
+        f"unchanged={report.unchanged} absent={report.absent}"
     )
+    if report.absent:
+        typer.echo(
+            f"warning: {report.absent} stored values are not in these files; they were kept",
+            err=True,
+        )
 
 
 @app.command("publish-official-indicators")
