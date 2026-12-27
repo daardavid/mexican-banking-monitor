@@ -57,5 +57,5 @@ reviewed change that adds a `schedule` trigger; this workflow has none.
 
 ## Scope
 
-This workflow covers only the CNBV portfolio source (`cnbv_portfolio`). The capital, SOFIPO, and
-Banxico readers do not store data yet.
+This workflow covers only the CNBV portfolio source (`cnbv_portfolio`). It does not load the
+capital, SOFIPO, or Banxico indicators (`official-indicators.md`).

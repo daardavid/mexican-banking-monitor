@@ -1,7 +1,7 @@
 # CNBV bank capital (ICAP): how the values are checked
 
 `mbm read-cnbv-capital --files DIR --output FILE.csv` reads the monthly capital table of the banks from files that
-were already downloaded. It writes a CSV. `mbm load-official-indicators` can store the same values (ADR 0024); nothing is loaded in production.
+were already downloaded. It writes a CSV. `mbm load-official-indicators` can store the same values (ADR 0024), and they are loaded in production.
 
 ## Why the values need a check
 
@@ -47,6 +47,4 @@ The bank printed as Finterra is now Banco Covalto. CNBV itself prints "Banco Cov
 
 ## Not done yet
 
-- Storing the values. The current load is written for the CNBV portfolio file only (ADR 0022), so capital needs its own
-  source, concepts, and review.
 - Downloading the files automatically.

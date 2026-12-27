@@ -1,7 +1,8 @@
-# Production load of all the banks: plan
+# Production load of all the banks
 
-**Status: prepared, not run.** It needs the owner's explicit approval. Production holds four banks and the system total,
-with loans and deposits only. This load adds the other banks (56 in total), and delinquency, ROA, and ROE for all of
+**Status: done.** The owner approved one run. Run `52049123996` finished on 27 December 2026 (UTC) in 42 minutes, and the
+18,413 public rows equal the local rehearsal. Do not repeat it. The rest of this page is the plan written before the run,
+when production held four banks and the system total, with loans and deposits only. This load adds the other banks (56 in total), and delinquency, ROA, and ROE for all of
 them, from January 2022 to September 2026. It needs no migration.
 
 ## Before the load
@@ -31,7 +32,7 @@ database deployment is waiting, because both workflows share one queue.
 | `loans_yoy_growth` | 2,018 |
 | `return_on_assets` | 1,644 |
 | `return_on_equity` | 1,644 |
-| **Total** | **18,413** (1,044 today) |
+| **Total** | **18,413** (1,044 before the load) |
 
 The numbers come from the same months on a local copy. They change if CNBV corrects its file before the load.
 
@@ -75,11 +76,10 @@ different: it can remove public rows at once (see Risks).
 Facts and decisions are never deleted (see `operational-contract.md`). To undo the load, revoke the new facts: the
 database then removes from the public table each metric that uses them, and the earlier values stay.
 
-- **Tested on a local copy:** revoking the 39,548 new facts took 3 seconds and left the 1,044 public rows of today.
+- **Tested on a local copy:** revoking the 39,548 new facts took 3 seconds and left the 1,044 public rows of before.
 - **It must be done in groups of about 2,000 facts.** All of them at once fails with "out of shared memory", because
   each decision takes a lock.
-- There is no command for this yet: `mbm review-fact` decides one fact at a time. A bulk undo would be a reviewed script
-  with its own approval.
+- `mbm undo-load` does this in batches (`undo-load.md`). Running it needs its own approval.
 - **It blocks later loads.** After an undo, neither this workflow nor the monthly update can publish a window with those
   months until each revoked fact is accepted again. Loading them again does not help, because the values are equal.
 - It does not free the space, and the definitions of the new banks and metrics stay published.
