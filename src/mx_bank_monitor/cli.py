@@ -86,6 +86,14 @@ from mx_bank_monitor.persistence.regulatory_slice import (
     ingest_regulatory_slice,
     record_human_decision,
 )
+from mx_bank_monitor.persistence.undo_load import (
+    LoadSelection,
+    LoadSummary,
+    UndoLoadError,
+    UndoReport,
+    inspect_load,
+    undo_load,
+)
 from mx_bank_monitor.provenance import ProvenanceError, resolve_git_sha
 from mx_bank_monitor.settings import Settings, get_settings
 
@@ -537,6 +545,142 @@ def backfill_report_command(
     typer.echo(render_backfill_report_markdown(report))
     if not report.ready:
         raise typer.Exit(code=1)
+
+
+@app.command("undo-load")
+def undo_load_command(
+    source: Annotated[str, typer.Option("--source", help="Source code of the load.")],
+    git_sha: Annotated[
+        str, typer.Option("--git-sha", help="Full git SHA recorded on the load runs.")
+    ],
+    since: Annotated[
+        str,
+        typer.Option("--since", help="First run start, ISO 8601 with offset (inclusive)."),
+    ],
+    until: Annotated[
+        str,
+        typer.Option("--until", help="End of window, ISO 8601 with offset (exclusive)."),
+    ],
+    execute: Annotated[
+        bool,
+        typer.Option(
+            "--execute", help="Append the REVOKE decisions; without it nothing is written."
+        ),
+    ] = False,
+    include_unfinished: Annotated[
+        bool,
+        typer.Option(
+            "--include-unfinished",
+            help="Accept runs that a killed process left as running. Check that it is dead first.",
+        ),
+    ] = False,
+    expect_facts: Annotated[
+        int | None,
+        typer.Option("--expect-facts", help="Fact count printed by the dry run."),
+    ] = None,
+    expect_sha256: Annotated[
+        str | None,
+        typer.Option("--expect-sha256", help="Fact id hash printed by the dry run."),
+    ] = None,
+    actor: Annotated[
+        str | None, typer.Option("--actor", help="Stable reviewer key for the REVOKE decisions.")
+    ] = None,
+    reason: Annotated[
+        str | None, typer.Option("--reason", help="Reason recorded on every new decision.")
+    ] = None,
+    restore_reason: Annotated[
+        str | None,
+        typer.Option(
+            "--restore-reason",
+            help="Accept again the facts that --actor revoked with exactly this reason.",
+        ),
+    ] = None,
+) -> None:
+    """Inspect or undo one CNBV load by appending human REVOKE decisions."""
+    since_value = _parse_iso_instant(since, "--since")
+    until_value = _parse_iso_instant(until, "--until")
+    try:
+        selection = LoadSelection(
+            source_code=source,
+            git_sha=git_sha,
+            since=since_value,
+            until=until_value,
+            include_unfinished=include_unfinished,
+        )
+    except ValueError as error:
+        raise typer.BadParameter(str(error)) from None
+    if execute and (
+        expect_facts is None or expect_sha256 is None or actor is None or reason is None
+    ):
+        raise typer.BadParameter(
+            "--execute requires --expect-facts, --expect-sha256, --actor, and --reason"
+        )
+    if restore_reason is not None and not execute:
+        raise typer.BadParameter("--restore-reason needs --execute; run the dry run without it")
+
+    database_url = _require_database(get_settings())
+    if not execute:
+        try:
+            with PostgresRepository(database_url).connection() as connection:
+                summary = inspect_load(connection, selection)
+        except (DatabasePreflightError, UndoLoadError) as error:
+            _fail("undo load failed", error)
+        _print_load_summary(summary)
+        typer.echo("dry run: nothing was changed.")
+        return
+
+    assert expect_facts is not None
+    assert expect_sha256 is not None
+    assert actor is not None
+    assert reason is not None
+    try:
+        with PostgresRepository(database_url).connection() as connection:
+            report = undo_load(
+                connection,
+                selection,
+                expected_facts=expect_facts,
+                expected_sha256=expect_sha256,
+                actor_key=actor,
+                reason=reason,
+                restore_reason=restore_reason,
+            )
+    except (DatabasePreflightError, UndoLoadError) as error:
+        _fail("undo load failed", error)
+    _print_undo_report(report)
+
+
+def _parse_iso_instant(raw: str, option: str) -> datetime:
+    try:
+        value = datetime.fromisoformat(raw)
+    except ValueError:
+        raise typer.BadParameter(f"{option} must be an ISO 8601 timestamp with offset") from None
+    if value.tzinfo is None or value.utcoffset() is None:
+        raise typer.BadParameter(f"{option} must be an ISO 8601 timestamp with offset")
+    return value
+
+
+def _print_load_summary(summary: LoadSummary) -> None:
+    typer.echo(f"window_run: {summary.window_run}")
+    typer.echo(f"periods: {summary.first_period} to {summary.last_period}")
+    typer.echo(f"runs: {summary.runs}")
+    typer.echo(f"first_run_started_at: {summary.first_run_started_at.isoformat()}")
+    typer.echo(f"last_run_started_at: {summary.last_run_started_at.isoformat()}")
+    typer.echo(f"facts: {summary.facts}")
+    typer.echo(f"accepted_by_system: {summary.accepted_by_system}")
+    typer.echo(f"accepted_by_person: {summary.accepted_by_person}")
+    typer.echo(f"already_revoked: {summary.already_revoked}")
+    typer.echo(f"other: {summary.other}")
+    typer.echo(f"fact_ids_sha256: {summary.fact_ids_sha256}")
+    typer.echo(f"public_rows_affected: {summary.public_rows_affected}")
+    typer.echo(f"public_rows_total: {summary.public_rows_total}")
+
+
+def _print_undo_report(report: UndoReport) -> None:
+    _print_load_summary(report.summary)
+    typer.echo(f"revoked: {report.revoked}")
+    typer.echo(f"restored: {report.restored}")
+    typer.echo(f"batches: {report.batches}")
+    typer.echo(f"public_rows_remaining: {report.public_rows_remaining}")
 
 
 @app.command("calculate-metrics")

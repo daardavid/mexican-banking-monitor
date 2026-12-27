@@ -1,0 +1,139 @@
+name: Undo CNBV load
+
+on:
+  workflow_dispatch:
+    inputs:
+      git_sha:
+        description: "Full 40-character lowercase git SHA of the load runs"
+        required: true
+        type: string
+      since:
+        description: "First run start to include, ISO 8601 with offset"
+        required: true
+        type: string
+      until:
+        description: "End of the run window, ISO 8601 with offset"
+        required: true
+        type: string
+      execute:
+        description: "Append the REVOKE decisions. Leave false for a dry run."
+        required: false
+        default: false
+        type: boolean
+      include_unfinished:
+        description: "Accept runs that a killed load left as running"
+        required: false
+        default: false
+        type: boolean
+      expect_facts:
+        description: "Fact count printed by the dry run; required with execute"
+        required: false
+        type: string
+      expect_sha256:
+        description: "Fact id hash printed by the dry run; required with execute"
+        required: false
+        type: string
+      actor:
+        description: "Stable reviewer key; required with execute"
+        required: false
+        type: string
+      reason:
+        description: "Reason recorded on every new decision; required with execute"
+        required: false
+        type: string
+      restore_reason:
+        description: "Only to take back an undo: the exact reason that the undo recorded"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+# Shared with the loads and the migrations, so an undo never overlaps them. GitHub keeps only one
+# waiting run per group and cancels the earlier one: start this only when nothing else is waiting.
+concurrency:
+  group: production-database-migrations
+  cancel-in-progress: false
+
+jobs:
+  main-guard:
+    name: Require main branch
+    runs-on: ubuntu-latest
+    steps:
+      - name: Reject non-main dispatch
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "Production data may only be undone from main." >&2
+            exit 1
+          fi
+
+  undo:
+    name: Undo one CNBV load
+    needs: main-guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: production
+    env:
+      NO_COLOR: "1"
+      MBM_ENV: production
+      GIT_SHA: ${{ inputs.git_sha }}
+      SINCE: ${{ inputs.since }}
+      UNTIL: ${{ inputs.until }}
+      EXECUTE: ${{ inputs.execute }}
+      INCLUDE_UNFINISHED: ${{ inputs.include_unfinished }}
+      EXPECT_FACTS: ${{ inputs.expect_facts }}
+      EXPECT_SHA256: ${{ inputs.expect_sha256 }}
+      ACTOR: ${{ inputs.actor }}
+      REASON: ${{ inputs.reason }}
+      RESTORE_REASON: ${{ inputs.restore_reason }}
+
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Check the inputs before anything is written
+        shell: bash
+        run: |
+          sha='^[a-f0-9]{40}$'
+          if [[ ! "$GIT_SHA" =~ $sha || -z "$SINCE" || -z "$UNTIL" ]]; then
+            echo "Give a 40-character lowercase git SHA and two ISO 8601 instants." >&2
+            exit 1
+          fi
+          if [[ "$EXECUTE" == "true" && ( -z "$EXPECT_FACTS" || -z "$EXPECT_SHA256" || -z "$ACTOR" || -z "$REASON" ) ]]; then
+            echo "Executing an undo needs expect_facts, expect_sha256, actor, and reason." >&2
+            exit 1
+          fi
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          version: "0.12.6"
+          python-version: "3.12.14"
+          enable-cache: false
+
+      - name: Install locked dependencies
+        run: uv sync --locked --no-dev
+
+      - name: Undo the load
+        shell: bash
+        env:
+          MBM_DATABASE_URL: ${{ secrets.MBM_DATABASE_URL }}
+        run: |
+          options=()
+          if [[ "$INCLUDE_UNFINISHED" == "true" ]]; then
+            options+=(--include-unfinished)
+          fi
+          if [[ -n "$RESTORE_REASON" ]]; then
+            options+=(--restore-reason "$RESTORE_REASON")
+          fi
+          if [[ "$EXECUTE" == "true" ]]; then
+            uv run --no-sync mbm undo-load --source cnbv_portfolio \
+              --git-sha "$GIT_SHA" --since "$SINCE" --until "$UNTIL" "${options[@]}" \
+              --execute --expect-facts "$EXPECT_FACTS" --expect-sha256 "$EXPECT_SHA256" \
+              --actor "$ACTOR" --reason "$REASON"
+          else
+            uv run --no-sync mbm undo-load --source cnbv_portfolio \
+              --git-sha "$GIT_SHA" --since "$SINCE" --until "$UNTIL" "${options[@]}"
+          fi
