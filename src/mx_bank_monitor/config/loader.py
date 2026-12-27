@@ -16,6 +16,7 @@ from mx_bank_monitor.config.models import (
     MappingsDocument,
     MetricsDocument,
     ReportingScopesDocument,
+    SaverAlertsDocument,
     SourcesDocument,
 )
 from mx_bank_monitor.domain.metric_engine import METRIC_IMPLEMENTATIONS
@@ -69,6 +70,7 @@ DOCUMENTS: tuple[tuple[str, type[BaseModel]], ...] = (
     ("mappings.yml", MappingsDocument),
     ("metrics.yml", MetricsDocument),
     ("analytics.yml", AnalyticsDocument),
+    ("saver_alerts.yml", SaverAlertsDocument),
 )
 
 
@@ -109,6 +111,11 @@ def _load_document[DocumentT: BaseModel](path: Path, model: type[DocumentT]) -> 
 def load_analytics_document(path: Path) -> AnalyticsDocument:
     """Load and validate analytics.yml by itself for read-only consumers."""
     return _load_document(path, AnalyticsDocument)
+
+
+def load_saver_alerts_document(path: Path) -> SaverAlertsDocument:
+    """Load and validate saver_alerts.yml by itself for read-only consumers."""
+    return _load_document(path, SaverAlertsDocument)
 
 
 def load_config_bundle(

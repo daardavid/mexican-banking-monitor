@@ -23,6 +23,9 @@ templates, or arbitrary transformation text.
   metrics contract (`percentiles`, `rankings`, `drivers`, and `alerts`). These definitions are
   validated in the bundle and versioned in Git, and are not published to the database (ADR 0019,
   ADR 0020, ADR 0021).
+- `saver_alerts.yml` owns the draft saver alert rules validated by `mbm validate-config`
+  (ADR 0025). `came_public_dates.csv` and `known_closures.csv` hold only the CAME public
+  dates and closures documented in `docs/qa/came-before-closure.md`.
 
 Run `uv run --no-sync mbm validate-config` from the repository root to parse every required file
 with duplicate-key-safe YAML, validate strict Pydantic contracts, and validate cross-references as

@@ -157,6 +157,10 @@ def _valid_documents() -> dict[str, dict[str, Any]]:
             "alerts": [],
             "minimum_amounts": [],
         },
+        "saver_alerts.yml": {
+            "schema_version": 2,
+            "rules": [],
+        },
     }
 
 

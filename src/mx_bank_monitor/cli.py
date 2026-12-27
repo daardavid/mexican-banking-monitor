@@ -18,6 +18,10 @@ from psycopg.conninfo import conninfo_to_dict
 from pydantic import SecretStr
 
 from mx_bank_monitor import __version__
+from mx_bank_monitor.analytics.saver_backtest import (
+    SaverBacktestError,
+    run_saver_backtest,
+)
 from mx_bank_monitor.config import ConfigValidationError, load_config_bundle
 from mx_bank_monitor.config.models import ConfigBundle, DefinitionLifecycle
 from mx_bank_monitor.ingestion.artifacts import (
@@ -171,7 +175,46 @@ def validate_config(config_dir: Path = Path("config")) -> None:
         f"percentiles={len(bundle.analytics.percentiles)} "
         f"rankings={len(bundle.analytics.rankings)} "
         f"drivers={len(bundle.analytics.drivers)} "
-        f"alerts={len(bundle.analytics.alerts)}"
+        f"alerts={len(bundle.analytics.alerts)} "
+        f"saver_rules={len(bundle.saver_alerts.rules)}"
+    )
+
+
+@app.command("backtest-saver-alerts")
+def backtest_saver_alerts(
+    indicators: Annotated[
+        Path, typer.Option("--indicators", help="CSV export of public official indicators.")
+    ],
+    metrics: Annotated[
+        Path, typer.Option("--metrics", help="CSV export of public bank metrics.")
+    ],
+    output: Annotated[
+        Path, typer.Option("--output", help="Directory for alerts.csv and report.md.")
+    ],
+    public_dates: Annotated[
+        Path | None,
+        typer.Option("--public-dates", help="CSV with CAME first proven public dates."),
+    ] = None,
+    config_dir: Annotated[
+        Path, typer.Option("--config-dir", help="Editorial configuration directory.")
+    ] = Path("config"),
+) -> None:
+    """Backtest the savers alert rules from CSV exports and write a Spanish report."""
+    try:
+        result = run_saver_backtest(
+            indicators_path=indicators,
+            metrics_path=metrics,
+            output_dir=output,
+            config_dir=config_dir,
+            public_dates_path=public_dates,
+        )
+    except (ConfigValidationError, SaverBacktestError) as error:
+        typer.echo(f"saver alerts backtest failed: {error}", err=True)
+        raise typer.Exit(code=1) from None
+    typer.echo(
+        "saver alerts backtest written: "
+        f"alerts={result.total_alerts} warning_alerts={result.warning_alerts} "
+        f"alerts_csv={result.alerts_path} report={result.report_path}"
     )
 
 
