@@ -54,6 +54,7 @@ from typer.testing import CliRunner
 from mx_bank_monitor import cli
 from mx_bank_monitor.config.models import MetricDefinition
 from mx_bank_monitor.ingestion.artifacts import LocalArtifactStore
+from mx_bank_monitor.persistence import public_metrics
 from mx_bank_monitor.persistence.public_metrics import (
     PublicationReport,
     PublicMetricsError,
@@ -427,6 +428,30 @@ def test_first_publish_populates_full_row_lineage_and_hides_private_fields(
         for entry in entry_list:
             assert isinstance(entry, dict)
             assert set(entry) == EXPECTED_INPUT_KEYS
+
+
+def test_publication_copies_and_compares_every_public_column(
+    migrated_database_url: str,
+) -> None:
+    with psycopg.connect(migrated_database_url) as connection:
+        columns = {
+            name: [
+                str(row[0])
+                for row in connection.execute(
+                    "select attname from pg_catalog.pg_attribute "
+                    "where attrelid = %s::regclass and attnum > 0 and not attisdropped "
+                    "order by attname",
+                    (name,),
+                )
+            ]
+            for name in (
+                "public.regulatory_bank_metrics_v1",
+                "serving.publishable_bank_metrics_v2",
+            )
+        }
+    published = sorted(column.strip() for column in public_metrics._COLUMNS.split(","))
+    assert published == columns["serving.publishable_bank_metrics_v2"]
+    assert sorted([*published, "published_at"]) == columns["public.regulatory_bank_metrics_v1"]
 
 
 def test_second_publish_is_a_noop_preserving_published_at_and_ids(

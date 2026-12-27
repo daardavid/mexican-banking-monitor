@@ -17,6 +17,10 @@ _COLUMNS = (
 )
 
 
+def _columns_of(alias: str) -> str:
+    return ", ".join(f"{alias}.{column.strip()}" for column in _COLUMNS.split(","))
+
+
 class PublicMetricsError(RuntimeError):
     """The public table could not be published. Its message is safe for user-facing output."""
 
@@ -61,24 +65,26 @@ def publish_bank_metrics(connection: DatabaseConnection) -> PublicationReport:
         with connection.transaction():
             connection.execute("set transaction isolation level read committed")
             connection.execute("set local role service_role")
-            # Definitions and reviews stay still, so both statements read the same content. A
-            # calculation that commits between them can only add values for the insert.
+            # Definitions and reviews stay still while the content is read.
             connection.execute(
                 "select pg_advisory_xact_lock_shared(hashtextextended('mbm.definitions', 0)), "
                 "pg_advisory_xact_lock(hashtextextended('mbm.public_metrics', 0))"
             )
+            # The view is expensive, so it is read once and both statements use that copy.
+            connection.execute(
+                "create temporary table publishable_metrics on commit drop as "
+                f"select {_COLUMNS} from serving.publishable_bank_metrics_v2"
+            )
+            connection.execute("analyze publishable_metrics")
             removed = connection.execute(
-                "with publishable as materialized ("
-                "select metric_observation_id, to_jsonb(p) as content "
-                "from serving.publishable_bank_metrics_v2 p"
-                ") delete from public.regulatory_bank_metrics_v1 published "
-                "where not exists (select 1 from publishable "
-                "where publishable.metric_observation_id = published.metric_observation_id "
-                "and publishable.content = to_jsonb(published) - 'published_at')"
+                "delete from public.regulatory_bank_metrics_v1 published "
+                "where not exists (select 1 from publishable_metrics p "
+                "where p.metric_observation_id = published.metric_observation_id "
+                f"and ({_columns_of('p')}) is not distinct from ({_columns_of('published')}))"
             ).rowcount
             inserted = connection.execute(
                 f"insert into public.regulatory_bank_metrics_v1 ({_COLUMNS}) "
-                f"select {_COLUMNS} from serving.publishable_bank_metrics_v2 p "
+                f"select {_COLUMNS} from publishable_metrics p "
                 "where not exists (select 1 from public.regulatory_bank_metrics_v1 published "
                 "where published.metric_observation_id = p.metric_observation_id)"
             ).rowcount

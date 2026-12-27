@@ -346,6 +346,8 @@ not a changelog and does not make the roadmap executable.
 - `feat/undo-load` adds `mbm undo-load` and the manual `Undo CNBV load` workflow to undo one CNBV
   load by appending human `REVOKE` decisions in batches, dry run by default
   (`docs/operations/undo-load.md`). No database migration. Not run in production.
+- `perf/publish-once` makes `mbm publish-metrics` read the publishable view once into a temporary
+  table and compare column by column. Same content and transaction; no database migration.
 - Production has real facts, calculated metrics, and the public v1 dataset. See "Production data".
 
 ## Architecture status
