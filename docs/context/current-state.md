@@ -325,6 +325,9 @@ not a changelog and does not make the roadmap executable.
   against the other (`docs/qa/cnbv-bank-capital.md`). Nothing is stored or published.
 - `feat/sofipo-readers` reads the SOFIPO history and the monthly NICAP from CNBV files and checks every company and
   month (`docs/qa/cnbv-sofipo.md`). Nothing is stored or published.
+- `feat/undo-load` adds `mbm undo-load` and the manual `Undo CNBV load` workflow to undo one CNBV
+  load by appending human `REVOKE` decisions in batches, dry run by default
+  (`docs/operations/undo-load.md`). No database migration. Not run in production.
 - Production has real facts, calculated metrics, and the public v1 dataset. See "Production data".
 
 ## Architecture status

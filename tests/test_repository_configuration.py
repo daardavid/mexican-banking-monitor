@@ -616,6 +616,72 @@ def test_history_load_is_manual_main_only_and_checks_quality_before_metrics() ->
     assert "|| true" not in text
 
 
+def test_undo_cnbv_load_workflow_is_manual_main_only_and_uses_env_inputs() -> None:
+    folder = REPOSITORY_ROOT / ".github" / "workflows"
+    text = (folder / "undo-cnbv-load.yml").read_text(encoding="utf-8")
+    workflow = yaml.safe_load(text)
+    load_workflow = yaml.safe_load((folder / "load-cnbv-history.yml").read_text(encoding="utf-8"))
+    trigger = workflow.get("on", workflow.get(True))
+
+    assert set(trigger) == {"workflow_dispatch"}
+    inputs = trigger["workflow_dispatch"]["inputs"]
+    assert set(inputs) == {
+        "git_sha",
+        "since",
+        "until",
+        "execute",
+        "include_unfinished",
+        "expect_facts",
+        "expect_sha256",
+        "actor",
+        "reason",
+    }
+    assert inputs["execute"]["type"] == "boolean"
+    assert inputs["execute"]["default"] is False
+    assert inputs["include_unfinished"]["type"] == "boolean"
+    assert inputs["include_unfinished"]["default"] is False
+    assert workflow["permissions"] == {"contents": "read"}
+    assert workflow["concurrency"] == load_workflow["concurrency"]
+    guard_command = workflow["jobs"]["main-guard"]["steps"][0]["run"]
+    assert '"$GITHUB_REF" != "refs/heads/main"' in guard_command
+    assert "exit 1" in guard_command
+
+    undo = workflow["jobs"]["undo"]
+    assert undo["needs"] == "main-guard"
+    assert undo["environment"] == "production"
+    assert undo["env"] == {
+        "NO_COLOR": "1",
+        "MBM_ENV": "production",
+        "GIT_SHA": "${{ inputs.git_sha }}",
+        "SINCE": "${{ inputs.since }}",
+        "UNTIL": "${{ inputs.until }}",
+        "EXECUTE": "${{ inputs.execute }}",
+        "INCLUDE_UNFINISHED": "${{ inputs.include_unfinished }}",
+        "EXPECT_FACTS": "${{ inputs.expect_facts }}",
+        "EXPECT_SHA256": "${{ inputs.expect_sha256 }}",
+        "ACTOR": "${{ inputs.actor }}",
+        "REASON": "${{ inputs.reason }}",
+    }
+    steps = undo["steps"]
+    assert steps[0]["uses"] == CHECKOUT_ACTION
+    assert steps[0]["with"] == {"persist-credentials": False}
+    setup = next(step for step in steps if step.get("uses", "").startswith("astral-sh/setup-uv@"))
+    assert setup["with"] == {
+        "version": "0.12.6",
+        "python-version": "3.12.14",
+        "enable-cache": False,
+    }
+    commands = [step["run"] for step in steps if "run" in step]
+    assert all("${{" not in command for command in commands)
+    assert any("mbm undo-load --source cnbv_portfolio" in command for command in commands)
+    assert "execute --expect-facts" in text
+    assert [set(step.get("env", {})) for step in steps if "run" in step] == [set()] * (
+        len(commands) - 1
+    ) + [{"MBM_DATABASE_URL"}]
+    assert "continue-on-error" not in text
+    assert "|| true" not in text
+
+
 def test_no_workflow_has_a_schedule_trigger() -> None:
     folder = REPOSITORY_ROOT / ".github" / "workflows"
     paths = sorted(folder.glob("*.y*ml"))
