@@ -364,6 +364,37 @@ not a changelog and does not make the roadmap executable.
   (`docs/operations/saver-alerts.md`).
 - `perf/publish-once` makes `mbm publish-metrics` read the publishable view once into a temporary
   table and compare column by column. Same content and transaction; no database migration.
+- `feat/automatic-savings-rates` adds `config/savings_rates.yml`, pure savings-rate rules, a
+  polite two-reading reader with saved-copy mode, `mbm read-savings-rates`,
+  `mbm savings-rates-context` (prints current fingerprints and skeleton text for review without
+  writing YAML), and the manual `Read savings rates` workflow (ADR 0026 Proposed,
+  `docs/operations/savings-rates.md`). The evidence model combines literal bounded passages
+  (no arbitrary `.{0,N}` gaps), optional separate GAT pattern, required bounded passages,
+  one-link document discovery, hidden/struck HTML exclusion, and strict challenge detection;
+  conditions must be lasting and amounts/conditions/numbers are literal-checked. A fail-closed
+  structural guard requires `context_fingerprints` for every evidence passage of every readable
+  product (pattern, gat_pattern, each requires, cross_check, valid_until): the SHA-256 of the
+  skeleton (normalized, casefold, numbers with separators and adjacent month names normalized,
+  collapsed spaces) of the 300-character skeleton window around every match, cut at
+  `guard_until` and word boundaries; a missing or different fingerprint hides with
+  `context_changed`, while changed numbers/dates of the same shape still go through the other
+  rules. The word guard remains the second layer with the 300-character `warning_text` window,
+  added stems and phrases (`agotad-`, `caducad-`, `retirad-`, `fuera de vigencia`, `deja de`,
+  `nuevo ingreso`, `por primera vez`, `próximamente`, `fin de <mes>`, `solo por hoy`,
+  `hasta agotar`, `N primeros meses`) and ranges `del <date> al <date>` without `vigente`;
+  `expected_warnings` cannot skip `context_changed`, and `guard_until` bounds both windows.
+  State schema v3 stores quotes, withdrawal, and `needs_confirmation`; an unreadable previous
+  state keeps values pending until a later Mexico City day confirms, and an unreadable state
+  with the site down stores `needs_confirmation` so the first value read later is held until
+  another day. `rates.json` follows the exact site contract with no `gat_real`, and the
+  workflow reads the last successful `main` run. Fingerprints were filled from the saved
+  copies; the offline run publishes 21 of 47 products and hides 26, all `link_only` (the four
+  Stori and two DiDi products whose legal text sits in hidden blocks now stay `link_only`
+  without patterns; no visible passage exists to fingerprint). No database migration, no
+  schedule, no production publication; the rules cannot detect an institution publishing a
+  wrong rate consistently, a no-GAT rate and cross-check changed together, or an isolated
+  GAT-real change inside the 2%-8% inflation sanity range (GAT real is never written to
+  `rates.json`), and a harmless rewording near a rate hides it until fingerprint review.
 - Production has real facts, calculated metrics, and the public v1 dataset. See "Production data".
 
 ## Architecture status

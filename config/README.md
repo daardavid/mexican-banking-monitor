@@ -28,6 +28,15 @@ templates, or arbitrary transformation text.
   `mbm validate-config` (ADR 0025). `came_public_dates.csv` and `known_closures.csv`
   hold only the CAME public dates (printed, or inferred in two cases) and closures
   documented in `docs/qa/came-before-closure.md`.
+- `savings_rates.yml` owns advertised savings-rate sources, institutions, products, bounded
+  rate/GAT/required evidence patterns, required `context_fingerprints` for every evidence
+  passage of a readable product (reviewed skeleton hashes; `mbm savings-rates-context` prints
+  current fingerprints and skeleton text for review without writing YAML), optional
+  document-link discovery, literal warning exceptions (`expected_warnings`), bounded neighbour
+  windows (`guard_until`), and link-only reasons; no rate value is stored there (ADR 0026,
+  `docs/operations/savings-rates.md`). Conditions, evidence numbers, literal gaps, fingerprint
+  shape, and warning exceptions are cross-checked by validation. It is validated by
+  `mbm validate-config` when present.
 
 Run `uv run --no-sync mbm validate-config` from the repository root to parse every required file
 with duplicate-key-safe YAML, validate strict Pydantic contracts, and validate cross-references as

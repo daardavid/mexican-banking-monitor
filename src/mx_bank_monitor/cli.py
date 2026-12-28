@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import platform
 import re
+import sys
 from collections import Counter
 from datetime import UTC, date, datetime, timedelta
 from enum import StrEnum
@@ -22,8 +24,21 @@ from mx_bank_monitor.analytics.saver_backtest import (
     SaverBacktestError,
     run_saver_backtest,
 )
-from mx_bank_monitor.config import ConfigValidationError, load_config_bundle
+from mx_bank_monitor.config import (
+    ConfigValidationError,
+    load_config_bundle,
+    load_savings_rates_document,
+)
 from mx_bank_monitor.config.models import ConfigBundle, DefinitionLifecycle
+from mx_bank_monitor.domain.savings_rates import (
+    FetchedPage,
+    PageFailure,
+    SavingsReasonCode,
+    SavingsState,
+    inspect_product_context,
+    mexico_city_date,
+    resolve_discover_link,
+)
 from mx_bank_monitor.ingestion.artifacts import (
     ArtifactStore,
     LocalArtifactStore,
@@ -70,6 +85,16 @@ from mx_bank_monitor.ingestion.cnbv_sofipo import (
 )
 from mx_bank_monitor.ingestion.discovery import DiscoveryError
 from mx_bank_monitor.ingestion.http import HttpArtifactClient
+from mx_bank_monitor.ingestion.savings_rates import (
+    PoliteHttpReader,
+    SavedPagesReader,
+    SavingsRatesError,
+    fetch_savings_rates_pages,
+    format_report,
+    load_state_file,
+    run_savings_rates,
+    state_json,
+)
 from mx_bank_monitor.persistence.backfill import (
     BackfillPeriodReport,
     newest_source_period,
@@ -156,12 +181,19 @@ def doctor(check_database: bool = typer.Option(False, "--database")) -> None:
 @app.command("validate-config")
 def validate_config(config_dir: Path = Path("config")) -> None:
     """Validate the complete version-controlled editorial configuration bundle."""
+    savings_path = config_dir / "savings_rates.yml"
     try:
         bundle = load_config_bundle(config_dir)
+        savings = (
+            load_savings_rates_document(savings_path) if savings_path.is_file() else None
+        )
     except ConfigValidationError as error:
         typer.echo(f"config validation failed: {error}", err=True)
         raise typer.Exit(code=1) from None
 
+    savings_count = (
+        f" savings_products={len(savings.products)}" if savings is not None else ""
+    )
     typer.echo(
         "config valid: "
         f"schema_version={bundle.schema_version} "
@@ -177,6 +209,7 @@ def validate_config(config_dir: Path = Path("config")) -> None:
         f"drivers={len(bundle.analytics.drivers)} "
         f"alerts={len(bundle.analytics.alerts)} "
         f"saver_rules={len(bundle.saver_alerts.rules)}"
+        f"{savings_count}"
     )
 
 
@@ -1422,6 +1455,173 @@ def publish_official_indicators_command() -> None:
         f"official indicators published: inserted={report.inserted} removed={report.removed} "
         f"unchanged={report.unchanged}"
     )
+
+
+@app.command("read-savings-rates")
+def read_savings_rates_command(
+    output: Annotated[Path, typer.Option("--output", help="JSON file for published rates.")],
+    state: Annotated[Path, typer.Option("--state", help="JSON file for the next state.")],
+    previous_state: Annotated[
+        Path | None,
+        typer.Option("--previous-state", help="State from the last successful run."),
+    ] = None,
+    saved_pages: Annotated[
+        Path | None,
+        typer.Option("--saved-pages", help="JSON map of URL to saved local page."),
+    ] = None,
+    config_dir: Annotated[
+        Path, typer.Option("--config-dir", help="Editorial configuration directory.")
+    ] = Path("config"),
+) -> None:
+    """Read advertised savings rates and write rates.json plus state.json."""
+    try:
+        document = load_savings_rates_document(config_dir / "savings_rates.yml")
+    except ConfigValidationError as error:
+        _fail("savings rates configuration failed", error)
+
+    generated = mexico_city_date(datetime.now(UTC))
+    previous: SavingsState
+    unreadable = False
+    if previous_state is not None:
+        previous, state_error = load_state_file(previous_state, generated)
+        if state_error is not None:
+            unreadable = True
+            typer.echo(
+                f"warning: {state_error}; values stay pending until a later day confirms",
+                err=True,
+            )
+    else:
+        previous = SavingsState()
+    try:
+        if saved_pages is not None:
+            reader = SavedPagesReader(saved_pages)
+            run = run_savings_rates(document, reader, previous, unreadable, generated)
+        else:
+            with PoliteHttpReader() as http_reader:
+                run = run_savings_rates(document, http_reader, previous, unreadable, generated)
+    except SavingsRatesError as error:
+        _fail("savings rates read failed", error)
+
+    try:
+        output.parent.mkdir(parents=True, exist_ok=True)
+        state.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(
+            json.dumps(run.payload, ensure_ascii=False, indent=2, allow_nan=False) + "\n",
+            encoding="utf-8",
+        )
+        state.write_text(state_json(run.state), encoding="utf-8")
+    except OSError as error:
+        _fail("savings rates write failed", error)
+
+    report = format_report(document, run.evaluations)
+    typer.echo(report)
+    typer.echo(f"written: output={output} state={state}")
+
+
+def _console_safe_text(text: str) -> str:
+    encoding = getattr(sys.stdout, "encoding", None)
+    if not encoding:
+        return text
+    try:
+        return text.encode(encoding, errors="backslashreplace").decode(encoding)
+    except (LookupError, UnicodeError):
+        return text.encode("ascii", errors="backslashreplace").decode("ascii")
+
+
+@app.command("savings-rates-context")
+def savings_rates_context_command(
+    saved_pages: Annotated[
+        Path | None,
+        typer.Option("--saved-pages", help="JSON map of URL to saved local page."),
+    ] = None,
+    config_dir: Annotated[
+        Path, typer.Option("--config-dir", help="Editorial configuration directory.")
+    ] = Path("config"),
+) -> None:
+    """Print current fingerprints and skeleton text for review; never writes config."""
+    try:
+        document = load_savings_rates_document(
+            config_dir / "savings_rates.yml", allow_missing_context=True
+        )
+    except ConfigValidationError as error:
+        _fail("savings rates configuration failed", error)
+
+    try:
+        if saved_pages is not None:
+            reader = SavedPagesReader(saved_pages)
+            pages = fetch_savings_rates_pages(document, reader)
+        else:
+            with PoliteHttpReader() as http_reader:
+                pages = fetch_savings_rates_pages(document, http_reader)
+    except SavingsRatesError as error:
+        _fail("savings rates context review failed", error)
+
+    institutions = {item.id: item for item in document.institutions}
+    for product in document.products:
+        if product.pattern is None:
+            continue
+        institution = institutions[product.institution_id]
+        result = pages.get(product.source_url)
+        if isinstance(result, FetchedPage) and product.discover_link is not None:
+            found = resolve_discover_link(
+                result, product.discover_link.pattern, institution.official_domains
+            )
+            if found.status == "ok" and found.url is not None:
+                result = pages.get(found.url)
+            else:
+                result = PageFailure(
+                    SavingsReasonCode.QUOTE_FOUND.value,
+                    found.detail or "discover_link failed",
+                )
+        cross_text: str | None = None
+        if product.cross_check is not None:
+            cross_result = pages.get(product.cross_check.url)
+            if isinstance(cross_result, FetchedPage):
+                cross_text = cross_result.text
+        page_text = result.text if isinstance(result, FetchedPage) else None
+        reports = inspect_product_context(
+            product, page_text, cross_page_text=cross_text
+        )
+
+        typer.echo(_console_safe_text(f"product: {product.id}"))
+        if page_text is None:
+            detail = (
+                f" {result.detail}" if isinstance(result, PageFailure) and result.detail else ""
+            )
+            code = result.code if isinstance(result, PageFailure) else "missing"
+            typer.echo(_console_safe_text(f"  page: {code}{detail}"))
+        if product.cross_check is not None and cross_text is None:
+            typer.echo("  cross_check page: missing")
+        typer.echo("  context_fingerprints:")
+        for report in reports:
+            if report.key.startswith("requires["):
+                continue
+            typer.echo(
+                _console_safe_text(
+                    f"    {report.key}: "
+                    f"{report.fingerprint if report.fingerprint is not None else 'MISSING'}"
+                )
+            )
+        requires_reports = [
+            report for report in reports if report.key.startswith("requires[")
+        ]
+        if requires_reports:
+            typer.echo("    requires:")
+            for report in requires_reports:
+                typer.echo(
+                    _console_safe_text(
+                        f"    - "
+                        f"{report.fingerprint if report.fingerprint is not None else 'MISSING'}"
+                    )
+                )
+        typer.echo("  skeleton:")
+        for report in reports:
+            if not report.windows:
+                typer.echo(_console_safe_text(f"    {report.key}: MISSING"))
+                continue
+            for index, window in enumerate(report.windows, 1):
+                suffix = f"[{index}]" if len(report.windows) > 1 else ""
+                typer.echo(_console_safe_text(f"    {report.key}{suffix}: {window}"))
 
 
 if __name__ == "__main__":

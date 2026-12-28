@@ -1,0 +1,70 @@
+name: Read savings rates
+
+# Manual only for now. Weekly schedule to be added after the owner confirms.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  read:
+    name: Read advertised savings rates
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      NO_COLOR: "1"
+
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          version: "0.12.6"
+          python-version: "3.12.14"
+          enable-cache: false
+
+      - name: Install locked dependencies
+        run: uv sync --locked --no-dev
+
+      - name: Download state from the last successful run
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf previous-state
+          mkdir -p previous-state
+          last_run="$(gh run list --workflow read-savings-rates.yml --branch main --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')"
+          if [[ -n "$last_run" ]]; then
+            gh run download "$last_run" --name savings-rates --dir previous-state
+            if [[ ! -f previous-state/state.json ]]; then
+              echo "::error::artifact from run $last_run has no state.json" >&2
+              exit 1
+            fi
+            echo "previous state artifact downloaded from run $last_run"
+          else
+            echo "no previous successful run; first run"
+          fi
+
+      - name: Read rates
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=(--output rates.json --state state.json)
+          if [[ -f previous-state/state.json ]]; then
+            args+=(--previous-state previous-state/state.json)
+          fi
+          uv run --no-sync mbm read-savings-rates "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload rates and state
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: savings-rates
+          path: |
+            rates.json
+            state.json
+          retention-days: 90
