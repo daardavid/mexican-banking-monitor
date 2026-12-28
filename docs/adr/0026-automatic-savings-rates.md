@@ -208,13 +208,12 @@ rule that every value and condition must come from the official document.
   product stores `needs_confirmation`, so the first value read later is held as a pending change
   until another Mexico City day confirms it. An absent `--previous-state` option is a true first
   run and may publish.
-- `.github/workflows/read-savings-rates.yml` is manual `workflow_dispatch` only, with
+- `.github/workflows/read-savings-rates.yml` runs weekly and by `workflow_dispatch`, with
   `contents: read` and `actions: read`, no secrets, pinned actions, the last successful `main`
   run's artifact fetched with `gh run list --branch main` and the built-in token, and
   `rates.json` and `state.json` uploaded with 90-day retention. No successful run is a true first
   run; when a previous run exists but its artifact cannot be downloaded or has no `state.json`,
-  the job fails instead of treating it as a first run. No weekly schedule is added here; a
-  comment records that a weekly schedule is to be added after the owner confirms.
+  the job fails instead of treating it as a first run. It reads public pages only.
 
 ## Limits
 
@@ -275,7 +274,7 @@ rule that every value and condition must come from the official document.
   no-GAT products whose rate and cross-check change consistently together. The unseen sentences
   are not in the warning word list and all 630 hide with `context_changed`; even an expected
   warning notice beside the rate now changes the fingerprint and hides until reviewed.
-- The workflow is manual until the owner confirms a weekly schedule. The ADR remains Proposed
+- The ADR remains Proposed
   until the owner accepts these rules and tolerances.
 
 ## Rejected alternatives
@@ -295,4 +294,3 @@ rule that every value and condition must come from the official document.
   the worst failure, so every failed rule hides the product.
 - Guessing a leaflet address or silently reading outside the declared official domains: the
   document must be linked from the official product page inside the declared official domains.
-- Adding the weekly schedule now: the owner has not confirmed it.

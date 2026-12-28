@@ -686,7 +686,7 @@ def test_undo_cnbv_load_workflow_is_manual_main_only_and_uses_env_inputs() -> No
     assert "|| true" not in text
 
 
-def test_no_workflow_has_a_schedule_trigger() -> None:
+def test_only_the_public_rate_reading_has_a_schedule_trigger() -> None:
     folder = REPOSITORY_ROOT / ".github" / "workflows"
     paths = sorted(folder.glob("*.y*ml"))
     callers = [
@@ -706,7 +706,9 @@ def test_no_workflow_has_a_schedule_trigger() -> None:
             triggers = set(trigger)
         else:
             triggers = set(trigger or {})
-        assert "schedule" not in triggers, path.name
+        # The only exception reads public pages; its own test forbids secrets and write access.
+        expected = path.name == "read-savings-rates.yml"
+        assert ("schedule" in triggers) is expected, path.name
 
 
 def test_monthly_update_is_manual_main_only_and_passes_the_closed_window() -> None:

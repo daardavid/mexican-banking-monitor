@@ -367,7 +367,7 @@ not a changelog and does not make the roadmap executable.
 - `feat/automatic-savings-rates` adds `config/savings_rates.yml`, pure savings-rate rules, a
   polite two-reading reader with saved-copy mode, `mbm read-savings-rates`,
   `mbm savings-rates-context` (prints current fingerprints and skeleton text for review without
-  writing YAML), and the manual `Read savings rates` workflow (ADR 0026 Proposed,
+  writing YAML), and the weekly `Read savings rates` workflow (ADR 0026 Proposed,
   `docs/operations/savings-rates.md`). The evidence model combines literal bounded passages
   (no arbitrary `.{0,N}` gaps), optional separate GAT pattern, required bounded passages,
   one-link document discovery, hidden/struck HTML exclusion, and strict challenge detection;
@@ -390,8 +390,8 @@ not a changelog and does not make the roadmap executable.
   workflow reads the last successful `main` run. Fingerprints were filled from the saved
   copies; the offline run publishes 21 of 47 products and hides 26, all `link_only` (the four
   Stori and two DiDi products whose legal text sits in hidden blocks now stay `link_only`
-  without patterns; no visible passage exists to fingerprint). No database migration, no
-  schedule, no production publication; the rules cannot detect an institution publishing a
+  without patterns; no visible passage exists to fingerprint). No database migration and
+  no production publication; the rules cannot detect an institution publishing a
   wrong rate consistently, a no-GAT rate and cross-check changed together, or an isolated
   GAT-real change inside the 2%-8% inflation sanity range (GAT real is never written to
   `rates.json`), and a harmless rewording near a rate hides it until fingerprint review.
