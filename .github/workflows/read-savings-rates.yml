@@ -1,6 +1,6 @@
 name: Read savings rates
 
-# Reads public pages only: no keys, no database, no publication of the site.
+# Reads public pages only and publishes tasas.json to the public datos branch.
 on:
   workflow_dispatch:
   schedule:
@@ -10,6 +10,10 @@ on:
 permissions:
   contents: read
   actions: read
+
+concurrency:
+  group: public-data
+  cancel-in-progress: false
 
 jobs:
   read:
@@ -35,13 +39,15 @@ jobs:
       - name: Install locked dependencies
         run: uv sync --locked --no-dev
 
-      - name: Download state from the last successful run
+      - name: Download state from the last successful reading
         shell: bash
         run: |
           set -euo pipefail
           rm -rf previous-state
           mkdir -p previous-state
-          last_run="$(gh run list --workflow read-savings-rates.yml --branch main --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')"
+          # The artifact exists as soon as the reading succeeded, also when publishing failed later.
+          last_run="$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?name=savings-rates&per_page=100" \
+            --jq '[.artifacts[] | select(.workflow_run.head_branch == "main")] | sort_by(.created_at) | last | .workflow_run.id // empty')"
           if [[ -n "$last_run" ]]; then
             gh run download "$last_run" --name savings-rates --dir previous-state
             if [[ ! -f previous-state/state.json ]]; then
@@ -63,6 +69,12 @@ jobs:
           fi
           uv run --no-sync mbm read-savings-rates "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
 
+      - name: Export public rates
+        shell: bash
+        run: |
+          set -euo pipefail
+          uv run --no-sync mbm export-public-rates --rates rates.json --output tasas.json
+
       - name: Upload rates and state
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -70,4 +82,43 @@ jobs:
           path: |
             rates.json
             state.json
+            tasas.json
           retention-days: 90
+
+  publish:
+    name: Publish public savings rates
+    needs: read
+    if: ${{ github.ref == 'refs/heads/main' && github.event.repository.fork == false }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          version: "0.12.6"
+          python-version: "3.12.14"
+          enable-cache: false
+
+      - name: Install locked dependencies
+        run: uv sync --locked --no-dev
+
+      - name: Download public rates artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: savings-rates
+          path: artifact
+
+      - name: Publish tasas.json to datos
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          uv run --no-sync bash scripts/publish_public_data.sh tasas artifact/tasas.json

@@ -209,11 +209,16 @@ rule that every value and condition must come from the official document.
   until another Mexico City day confirms it. An absent `--previous-state` option is a true first
   run and may publish.
 - `.github/workflows/read-savings-rates.yml` runs weekly and by `workflow_dispatch`, with
-  `contents: read` and `actions: read`, no secrets, pinned actions, the last successful `main`
-  run's artifact fetched with `gh run list --branch main` and the built-in token, and
-  `rates.json` and `state.json` uploaded with 90-day retention. No successful run is a true first
-  run; when a previous run exists but its artifact cannot be downloaded or has no `state.json`,
-  the job fails instead of treating it as a first run. It reads public pages only.
+  top-level `contents: read` and `actions: read`. Its `read` job uses no secrets, pinned
+  actions, the newest `savings-rates` artifact of `main` fetched
+  and the built-in token, exports public `tasas.json` without `cita` with
+  `mbm export-public-rates`, and uploads `rates.json`, `state.json`, and `tasas.json` with
+  90-day retention. No successful run is a true first run; when a previous run exists but its
+  artifact cannot be downloaded or has no `state.json`, the job fails instead of treating it
+  as a first run. It reads public pages only. A separate `publish` job runs only from `main`
+  in a non-fork repository with job-level `contents: write` and no secrets, runs
+  `mbm check-public-data` through `scripts/publish_public_data.sh`, and publishes `tasas.json`
+  to the orphan `datos` branch without force (ADR 0027, `docs/operations/public-data.md`).
 
 ## Limits
 
@@ -249,10 +254,11 @@ rule that every value and condition must come from the official document.
 
 - The CLI works without a database, secrets, or network when `--saved-pages` is used. No
   database migration or production table is added.
-- `rates.json` and `state.json` are the workflow artifacts. The public site can read `tasas` and
-  fall back to `solo_enlace`. State schema version 3 stores the full quote list and withdrawal
-  flag; older version 1 and 2 states are still read with their single/quote lists and are
-  conservatively treated as withdrawn until a clean publish.
+- `rates.json`, `state.json`, and `tasas.json` are the workflow artifacts. The public site
+  reads `tasas.json` from the `datos` branch and can fall back to `solo_enlace`. State schema
+  version 3 stores the full quote list and withdrawal flag; older version 1 and 2 states are
+  still read with their single/quote lists and are conservatively treated as withdrawn until a
+  clean publish.
 - Changing a pattern, condition, term, discovered link, or official domain is an editorial
   review in Git; no rate value is written to YAML.
 - The offline run with the saved evidence publishes 21 of 47 products and hides 26, all

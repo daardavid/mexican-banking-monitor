@@ -31,6 +31,7 @@ logs, tests, screenshots, or review output.
 | `MBM_SUPABASE_URL` | Supabase project API URL | Local `.env`; protected job configuration; client only where required |
 | `MBM_SUPABASE_SECRET_KEY` | Server-side ingestion/administration credential | Local `.env` when needed; protected GitHub Environment secret; never browser code |
 | `MBM_SUPABASE_PUBLISHABLE_KEY` | Public/publishable client credential | Local `.env` and dashboard/client configuration after read-only RLS is verified |
+| `BANXICO_API_KEY` | Official Banxico SIE API token | Local `.env` or GitHub secret for the `Read Banxico indicators` read job only; never in the publish job, logs, or public files |
 
 The existing migration workflow also refers to protected Supabase CLI deployment credentials.
 Their values, project reference, database password, and access tokens remain outside Git. A
