@@ -194,36 +194,52 @@
       "vence_el": "2027-01-07"
     },
     {
-      "id": "plata_plata_cuenta_primeros_20_000_con_plata",
-      "institucion": "Plata",
+      "id": "inbursa_pagare_inbursa_28_dias",
+      "institucion": "Inbursa",
       "tipo": "banco",
-      "producto": "Plata Cuenta – primeros $20,000 con Plata+",
-      "tasa_anual_pct": "7",
+      "producto": "Pagaré Inbursa 28 días",
+      "tasa_anual_pct": "2.04",
       "tipo_tasa": "fija",
-      "plazo_dias": null,
-      "condiciones": "Clientes inscritos en el Programa Plata+; tasa sobre los primeros $20,000.",
-      "monto_minimo_mxn": null,
-      "monto_maximo_mxn": "20000",
-      "gat_nominal_pct": "7.23",
-      "url": "https://bancoplata.mx/es/cuenta",
+      "plazo_dias": 28,
+      "condiciones": "Pagaré Inbursa; tramo mínimo $30,000-$199,999.99; tasa fija antes de impuestos; requiere cuenta Inversión Múltiple Inbursa, Cuenta con Sanborns o Cuenta con Walmart activa; retiro sólo al vencimiento.",
+      "monto_minimo_mxn": "30000",
+      "monto_maximo_mxn": "199999.99",
+      "gat_nominal_pct": "2.06",
+      "url": "https://www.inbursa.com/sites/gfi/cuenta-pagareinbursa",
       "leida_el": "2026-12-28",
-      "vence_el": "2027-01-07"
+      "vence_el": "2026-12-30"
     },
     {
-      "id": "plata_ahorro_flexible_con_plata",
-      "institucion": "Plata",
+      "id": "inbursa_pagare_inbursa_91_dias",
+      "institucion": "Inbursa",
       "tipo": "banco",
-      "producto": "Ahorro Flexible con Plata+",
-      "tasa_anual_pct": "8.5",
+      "producto": "Pagaré Inbursa 91 días",
+      "tasa_anual_pct": "2.10",
       "tipo_tasa": "fija",
-      "plazo_dias": null,
-      "condiciones": "Clientes del Programa Plata+; sin monto máximo.",
-      "monto_minimo_mxn": null,
-      "monto_maximo_mxn": null,
-      "gat_nominal_pct": "8.84",
-      "url": "https://bancoplata.mx/es/cuenta",
+      "plazo_dias": 91,
+      "condiciones": "Pagaré Inbursa; tramo mínimo $30,000-$199,999.99; tasa fija antes de impuestos; requiere cuenta Inversión Múltiple Inbursa, Cuenta con Sanborns o Cuenta con Walmart activa; retiro sólo al vencimiento.",
+      "monto_minimo_mxn": "30000",
+      "monto_maximo_mxn": "199999.99",
+      "gat_nominal_pct": "2.12",
+      "url": "https://www.inbursa.com/sites/gfi/cuenta-pagareinbursa",
       "leida_el": "2026-12-28",
-      "vence_el": "2027-01-07"
+      "vence_el": "2026-12-30"
+    },
+    {
+      "id": "inbursa_pagare_inbursa_360_dias",
+      "institucion": "Inbursa",
+      "tipo": "banco",
+      "producto": "Pagaré Inbursa 360 días",
+      "tasa_anual_pct": "2.46",
+      "tipo_tasa": "fija",
+      "plazo_dias": 360,
+      "condiciones": "Pagaré Inbursa; tramo mínimo $30,000-$199,999.99; tasa fija antes de impuestos; requiere cuenta Inversión Múltiple Inbursa, Cuenta con Sanborns o Cuenta con Walmart activa; retiro sólo al vencimiento.",
+      "monto_minimo_mxn": "30000",
+      "monto_maximo_mxn": "199999.99",
+      "gat_nominal_pct": "2.46",
+      "url": "https://www.inbursa.com/sites/gfi/cuenta-pagareinbursa",
+      "leida_el": "2026-12-28",
+      "vence_el": "2026-12-30"
     },
     {
       "id": "compartamos_inversiones_compartamos_360_dias",
@@ -340,6 +356,18 @@
       "motivo": "link_only"
     },
     {
+      "institucion": "Plata",
+      "producto": "Plata Cuenta – primeros $20,000 con Plata+",
+      "url": "https://bancoplata.mx/es/cuenta",
+      "motivo": "context_changed"
+    },
+    {
+      "institucion": "Plata",
+      "producto": "Ahorro Flexible con Plata+",
+      "url": "https://bancoplata.mx/es/cuenta",
+      "motivo": "context_changed"
+    },
+    {
       "institucion": "Kapital Bank",
       "producto": "Inversión Pagaré 28 días ($1,000-$49,999.99)",
       "url": "https://kapital.com/recursos/nuestras-tasas",
@@ -416,24 +444,6 @@
       "producto": "Pagaré Tradicional 360 días ($2,000-$49,999.99)",
       "url": "https://www.bbva.mx/personas/productos/inversion/inversion-a-plazo.html",
       "motivo": "link_only"
-    },
-    {
-      "institucion": "Inbursa",
-      "producto": "Pagaré Inbursa 28 días",
-      "url": "https://www.inbursa.com/sites/gfi/cuenta-pagareinbursa",
-      "motivo": "robots_disallowed"
-    },
-    {
-      "institucion": "Inbursa",
-      "producto": "Pagaré Inbursa 91 días",
-      "url": "https://www.inbursa.com/sites/gfi/cuenta-pagareinbursa",
-      "motivo": "robots_disallowed"
-    },
-    {
-      "institucion": "Inbursa",
-      "producto": "Pagaré Inbursa 360 días",
-      "url": "https://www.inbursa.com/sites/gfi/cuenta-pagareinbursa",
-      "motivo": "robots_disallowed"
     }
   ]
 }
