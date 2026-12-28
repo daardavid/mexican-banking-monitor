@@ -159,7 +159,7 @@ fi
 git -C "$work" config core.autocrlf false
 
 check_args=(check-public-data --kind "$kind" --new "$new_file")
-if [[ ( "$kind" == "banxico" || "$kind" == "salud" ) && "${ACCEPT_REVISIONS:-false}" == "true" ]]; then
+if [[ "$kind" != "tasas" && "${ACCEPT_REVISIONS:-false}" == "true" ]]; then
   check_args+=(--accept-revisions)
 fi
 if [[ "$kind" == "salud" ]]; then

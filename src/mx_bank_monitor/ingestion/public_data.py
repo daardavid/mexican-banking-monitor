@@ -1225,6 +1225,7 @@ def check_cards_file(
     current_path: Path | None,
     *,
     today: date,
+    accept_revisions: bool = False,
 ) -> CardsDocument:
     new_payload = read_json_file(new_path, label="new tarjetas.json", enforce_size=True)
     new_document = validate_cards_payload(new_payload, label="new tarjetas.json")
@@ -1258,6 +1259,14 @@ def check_cards_file(
             f"new tarjetas.json data_month {new_document.data_month.isoformat()} "
             f"is older than current data_month {current_document.data_month.isoformat()}"
         )
+    if new_document.generado < current_document.generado:
+        raise PublicDataError(
+            f"new tarjetas.json was generated on {new_document.generado.isoformat()}, "
+            f"before the current file ({current_document.generado.isoformat()})"
+        )
+    if accept_revisions:
+        # A person checked the new edition: only the comparison limits below are skipped.
+        return new_document
     new_counts = new_document.counts()
     current_counts = current_document.counts()
     for group_id in CARD_GROUP_IDS:

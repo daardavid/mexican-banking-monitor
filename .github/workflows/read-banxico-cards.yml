@@ -9,6 +9,10 @@ on:
         description: Publish the checked tarjetas.json to the datos branch
         type: boolean
         default: false
+      accept_revisions:
+        description: Accept an edition that changes a lot, after a person compared it with Banxico
+        type: boolean
+        default: false
   schedule:
     # Wednesdays 15:23 UTC, 09:23 in Mexico City.
     - cron: "23 15 * * 3"
@@ -104,6 +108,7 @@ jobs:
         shell: bash
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          ACCEPT_REVISIONS: ${{ inputs.accept_revisions || false }}
         run: |
           set -euo pipefail
           uv run --no-sync bash scripts/publish_public_data.sh tarjetas artifact/tarjetas.json

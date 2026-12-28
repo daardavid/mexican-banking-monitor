@@ -66,3 +66,7 @@ job downloads the PDFs, writes the CSV, exports `tarjetas.json`, and uploads it 
 repository variable `AUTO_CARDS` is set to `on`; manual runs publish only when the
 `publish` input is checked. The workflow uses no secret other than the automatic
 `github.token`, and only the publish job has `contents: write`.
+
+If Banxico publishes an edition that really changes more than these limits, the job keeps the old
+file. After comparing it with the PDFs, run the workflow by hand with `publish` and
+`accept_revisions`: that skips only the comparison limits, never the format, date, or range checks.

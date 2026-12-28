@@ -30,8 +30,10 @@ from mx_bank_monitor.ingestion.public_data import (
     CARDS_SOURCE,
     CARDS_SOURCE_URL,
     MAX_CARD_CHANGES,
+    PublicDataError,
     apply_public_cards_update,
     cards_equal_ignoring_generado,
+    check_cards_file,
     validate_cards_history,
     validate_cards_payload,
 )
@@ -752,7 +754,8 @@ def test_read_banxico_cards_workflow_contract() -> None:
     publish_input = trigger["workflow_dispatch"]["inputs"]["publish"]
     assert publish_input["type"] == "boolean"
     assert publish_input["default"] is False
-    assert set(trigger["workflow_dispatch"]["inputs"]) == {"publish"}
+    assert set(trigger["workflow_dispatch"]["inputs"]) == {"publish", "accept_revisions"}
+    assert trigger["workflow_dispatch"]["inputs"]["accept_revisions"]["default"] is False
     assert trigger["schedule"] == [{"cron": "23 15 * * 3"}]
     assert workflow["permissions"] == {}
     assert workflow["concurrency"] == {
@@ -803,7 +806,10 @@ def test_read_banxico_cards_workflow_contract() -> None:
     publish_step = next(
         step for step in publish["steps"] if "publish_public_data.sh" in step.get("run", "")
     )
-    assert publish_step["env"] == {"GITHUB_TOKEN": "${{ github.token }}"}
+    assert publish_step["env"] == {
+        "GITHUB_TOKEN": "${{ github.token }}",
+        "ACCEPT_REVISIONS": "${{ inputs.accept_revisions || false }}",
+    }
     assert "scripts/publish_public_data.sh tarjetas artifact/tarjetas.json" in publish_step["run"]
 
 
@@ -863,7 +869,7 @@ def test_publish_script_tarjetas_history_and_no_empty_commit(tmp_path: Path) -> 
     remote = tmp_path / "remote.git"
     _git("init", "--bare", "--quiet", str(remote))
     month = _month(_today(), 1)
-    current = _cards_payload(month=month, generado=_today() - timedelta(days=1))
+    current = _cards_payload(month=month, generado=_today() - timedelta(days=3))
     first = _write_json(tmp_path / "first.json", current)
     first_run = _run_publish_tarjetas(first, remote)
     assert first_run.returncode == 0, first_run.stdout + first_run.stderr
@@ -875,7 +881,7 @@ def test_publish_script_tarjetas_history_and_no_empty_commit(tmp_path: Path) -> 
     assert _git("-C", str(remote), "show", "datos:cambios-tarjetas.json").stdout.strip() == "[]"
 
     changed = copy.deepcopy(current)
-    changed["generado"] = _today().isoformat()
+    changed["generado"] = (_today() - timedelta(days=1)).isoformat()
     changed["cards"][0]["fee"] = "777"
     second = _write_json(tmp_path / "second.json", changed)
     second_run = _run_publish_tarjetas(second, remote)
@@ -892,7 +898,7 @@ def test_publish_script_tarjetas_history_and_no_empty_commit(tmp_path: Path) -> 
     assert changes[0]["detectado"] == _today().isoformat()
 
     same = copy.deepcopy(changed)
-    same["generado"] = (_today() - timedelta(days=3)).isoformat()
+    same["generado"] = _today().isoformat()
     third = _write_json(tmp_path / "third.json", same)
     tip_before = _git("-C", str(remote), "rev-parse", "datos").stdout.strip()
     third_run = _run_publish_tarjetas(third, remote)
@@ -902,3 +908,21 @@ def test_publish_script_tarjetas_history_and_no_empty_commit(tmp_path: Path) -> 
     assert _git("-C", str(remote), "show", "datos:tarjetas.json").stdout == second.read_text(
         encoding="utf-8"
     )
+
+
+def test_check_public_cards_revisions_and_older_file(tmp_path: Path) -> None:
+    current = _cards_payload(month=_month(_today(), 1))
+    new = copy.deepcopy(current)
+    for card in new["cards"]:
+        card["name"] = f"Nueva {card['name']}"
+    new["data_month"] = _month(_today()).isoformat()
+    new_path = _write_json(tmp_path / "new.json", new)
+    current_path = _write_json(tmp_path / "current.json", current)
+    with pytest.raises(PublicDataError, match="must remain present"):
+        check_cards_file(new_path, current_path, today=_today())
+    check_cards_file(new_path, current_path, today=_today(), accept_revisions=True)
+
+    new["generado"] = (date.fromisoformat(current["generado"]) - timedelta(days=1)).isoformat()
+    _write_json(new_path, new)
+    with pytest.raises(PublicDataError, match="before the current file"):
+        check_cards_file(new_path, current_path, today=_today(), accept_revisions=True)

@@ -1852,7 +1852,9 @@ def check_public_data_command(
                 write_payload_atomic(changes_output, changes)
         elif kind == "tarjetas":
             today = mexico_city_date(datetime.now(UTC))
-            check_cards_file(new_file, current_file, today=today)
+            check_cards_file(
+                new_file, current_file, today=today, accept_revisions=accept_revisions
+            )
         else:
             raise PublicDataError("--kind must be tasas, banxico, salud, or tarjetas")
     except (PublicDataError, PublicHealthPersistenceError) as error:
