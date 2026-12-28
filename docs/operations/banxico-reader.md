@@ -70,7 +70,7 @@ or:
 BANXICO_API_KEY=
 ```
 
-The daily `Read Banxico indicators` workflow uses a GitHub repository secret named
+The daily `Read Banxico indicators` workflow uses a GitHub `production` environment secret named
 `BANXICO_API_KEY` (see `docs/operations/public-data.md` for how to add it by hand). When it is
 missing, the workflow warns and skips publication without changing `banxico.json`. Locally,
 either accepted variable name works.
