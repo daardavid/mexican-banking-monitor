@@ -54,7 +54,7 @@ not a changelog and does not make the roadmap executable.
   `20261227010000_official_indicators.sql`. One load from the owner's computer added 9,021 bank capital rows and 19,912
   SOFIPO rows, and published the same 28,933 rows in `public.official_indicators_v1`: capital from January 2022 to
   October 2026, other SOFIPO data to December 2025. The rows equal a separate local load. 24 months of bank capital come
-  from a single CNBV file and are marked `single_file`. CETES, inflation, and UDI wait for the owner's Banxico token.
+  from a single CNBV file and are marked `single_file`. CETES, inflation, and UDI no longer wait for the token; they wait for an approved production load.
 - The `rows_sha256` of the 57 months equals the one of a separate local load of the CNBV file.
 - Sentences below that call a production table, view, or the Storage bucket empty, or that report zero
   production rows, describe the day of that deployment, before these loads.
@@ -326,7 +326,8 @@ not a changelog and does not make the roadmap executable.
   equal CNBV's own ROA and ROE from January 2024 on (evidence in `docs/qa/cnbv-profitability.md`). `mbm backfill` loads
   seven concepts per bank. It has no migration and is loaded in production since run `52049123996`.
 - `feat/banxico-reader` reads CETES 28 days, INPC, and UDI from Banxico to a CSV file
-  (`docs/operations/banxico-reader.md`). It was tested with synthetic responses only; nothing is stored or published.
+  (`docs/operations/banxico-reader.md`). It was checked locally with a real response of
+  27 December 2026; nothing is stored or published.
 - `feat/banxico-card-comparison` (branch `feat/banxico-card-comparison`) reads Banxico credit card comparison PDFs
   (`docs/qa/banxico-cards.md`); nothing is stored or published.
 - `feat/monthly-update` prepares a manual workflow that finds the last 13 closed CNBV months and loads them
@@ -343,6 +344,8 @@ not a changelog and does not make the roadmap executable.
   the bank capital and SOFIPO indicators are loaded; no Banxico indicator is (see "Production data").
 - `feat/official-indicators-dashboard` adds the bank capital, SOFIPO, and CETES/inflation/UDI
   views to the local dashboard only; nothing is published.
+- The Banxico reader and official-indicator loader were checked locally with a real Banxico
+  response of 27 December 2026; not loaded in production.
 - `perf/dashboard-loading` keeps every displayed value, text, and order of the “Indicadores de
   bancos” screen unchanged while loading light rows without `inputs`; it loads each metric's
   light inputs only when needed (active-alert metrics at load and the selected metric on demand)

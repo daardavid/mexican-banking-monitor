@@ -1070,30 +1070,59 @@ def read_banxico_command(
         Path | None,
         typer.Option("--response", help="Saved Banxico SIE JSON response; needs no token."),
     ] = None,
-    force: Annotated[bool, typer.Option("--force", help="Overwrite an existing CSV file.")] = False,
+    save_response_path: Annotated[
+        Path | None,
+        typer.Option(
+            "--save-response",
+            help="Write the exact Banxico SIE API response JSON to this file.",
+        ),
+    ] = None,
+    force: Annotated[
+        bool,
+        typer.Option("--force", help="Overwrite existing output or saved response files."),
+    ] = False,
 ) -> None:
     """Read the Banxico SIE series and write a CSV with annual inflation."""
     start, end = _banxico_range(from_period, to_period)
     if response_path is not None and output.resolve() == response_path.resolve():
         raise typer.BadParameter("--output must not be the saved response")
+    if save_response_path is not None:
+        if save_response_path.resolve() == output.resolve():
+            raise typer.BadParameter("--save-response must not be the same as --output")
+        if (
+            response_path is not None
+            and save_response_path.resolve() == response_path.resolve()
+        ):
+            raise typer.BadParameter("--save-response must not be the saved response input")
     if output.exists() and not force:
         _fail(
             "banxico read failed",
             SieError(f"output already exists: {output} (use --force to overwrite)"),
         )
+    if save_response_path is not None and save_response_path.exists() and not force:
+        _fail(
+            "banxico read failed",
+            SieError(
+                f"saved response already exists: {save_response_path} "
+                "(use --force to overwrite)"
+            ),
+        )
 
+    token: SecretStr | None = None
     if response_path is not None:
         try:
             content = response_path.read_bytes()
         except OSError:
             _fail("banxico read failed", SieError("the saved response file could not be read"))
+        if save_response_path is not None:
+            token = get_settings().banxico_token
     else:
         settings = get_settings()
         token = settings.banxico_token
         if token is None or not token.get_secret_value():
             _fail(
                 "banxico read failed",
-                SieError("MBM_BANXICO_TOKEN is not configured"),
+                SieError("MBM_BANXICO_TOKEN or BANXICO_API_KEY is not configured"),
             )
         try:
             with httpx.Client(
@@ -1102,6 +1131,14 @@ def read_banxico_command(
                 content = fetch_sie(client, token, start, end)
         except SieError as error:
             _fail("banxico read failed", error)
+
+    if token is not None:
+        secret = token.get_secret_value()
+        if secret and secret.encode("utf-8") in content:
+            _fail(
+                "banxico read failed",
+                SieError("the Banxico SIE response contains the API token"),
+            )
 
     try:
         parsed = _parse_banxico_content(
@@ -1120,6 +1157,15 @@ def read_banxico_command(
     except (SieError, ValueError) as error:
         _fail("banxico read failed", error)
 
+    if save_response_path is not None:
+        try:
+            save_response_path.parent.mkdir(parents=True, exist_ok=True)
+            save_response_path.write_bytes(content)
+        except OSError:
+            _fail(
+                "banxico read failed",
+                SieError("the saved response could not be written"),
+            )
     try:
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_bytes(csv_text.encode("utf-8"))

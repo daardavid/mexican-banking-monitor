@@ -42,8 +42,8 @@ class SeriesDefinition:
     rejected_phrases: tuple[str, ...] = ()
 
 
-# The ids were checked on the public SIE site. The titles that the API returns were not seen yet,
-# so each title is checked and an unexpected one rejects the response.
+# The ids were checked on the public SIE site and the titles in a real API response of 2026-12-27.
+# An unexpected title rejects the response.
 SERIES: Final[tuple[SeriesDefinition, ...]] = (
     SeriesDefinition(
         code="udi",
@@ -53,7 +53,12 @@ SERIES: Final[tuple[SeriesDefinition, ...]] = (
     SeriesDefinition(
         code="inpc",
         series_id="SP1",
-        title_alternatives=(("indice nacional de precios al consumidor",), ("inpc",)),
+        title_alternatives=(
+            ("indice nacional de precios al consumidor",),
+            ("inpc",),
+            # The API title on 2026-12-27, with the letters of "Indice General" spaced out.
+            ("ipc por objeto del gasto nacional", "i n d i c e g e n e r a l"),
+        ),
         rejected_phrases=("subyacente", "no subyacente", "variacion", "alimentos", "inflacion"),
     ),
     SeriesDefinition(

@@ -39,6 +39,13 @@ TOKEN = "SYNTHETIC_TOKEN_NEVER_LEAK_1234567890"
 BODY_MARKER = "BODY_MARKER_MUST_NOT_APPEAR"
 HEADER_MARKER = "HEADER_MARKER_MUST_NOT_APPEAR"
 runner = CliRunner()
+REAL_FIXTURE = (
+    Path(__file__).resolve().parent / "fixtures" / "banxico" / "banxico_sie_real_sample.json"
+)
+REAL_SP1_TITLE = (
+    "IPC Por objeto del gasto                                                         "
+    "Nacional I n d i c e   G e n e r a l"
+)
 
 
 def _official_payload() -> dict[str, object]:
@@ -259,6 +266,55 @@ def test_title_matching_ignores_accents_case_and_reviewed_alternatives() -> None
     parsed = parse_sie_response(_payload_bytes(payload))
 
     assert [item.series_id for item in parsed.series] == ["SP68257", "SP1", "SF43936"]
+
+
+def test_real_sp1_title_is_accepted_and_similar_siblings_are_refused() -> None:
+    payload = _official_payload()
+    inpc = _series(payload, 1)
+    inpc["titulo"] = REAL_SP1_TITLE
+    parsed = parse_sie_response(_payload_bytes(payload))
+    assert parsed.by_code("inpc").title == REAL_SP1_TITLE
+
+    for sibling in (
+        REAL_SP1_TITLE.replace("Nacional I n d i c e", "Nacional Subyacente I n d i c e"),
+        REAL_SP1_TITLE.replace("Nacional I n d i c e", "Nacional Alimentos I n d i c e"),
+        f"{REAL_SP1_TITLE} Variacion",
+    ):
+        sibling_payload = _official_payload()
+        _series(sibling_payload, 1)["titulo"] = sibling
+        with pytest.raises(SieParseError, match="title does not match"):
+            parse_sie_response(_payload_bytes(sibling_payload))
+
+
+def test_real_response_fixture_titles_values_and_annual_inflation() -> None:
+    parsed = parse_sie_response(REAL_FIXTURE.read_bytes())
+
+    assert [series.title for series in parsed.series] == [
+        "Valor de UDIS",
+        REAL_SP1_TITLE,
+        "Valores gubernamentales                        Resultados de la subasta "
+        "semanal Tasa de rendimiento                            Cetes a 28 d\u00edas",
+    ]
+    values = {
+        (series.code, observation.date): observation.value
+        for series in parsed.series
+        for observation in series.observations
+    }
+    assert values[("udi", date(2026, 12, 26))] == Decimal("8.994510")
+    assert values[("udi", date(2022, 1, 1))] == Decimal("7.108676")
+    assert values[("cetes_28", date(2026, 12, 24))] == Decimal("6.35")
+    assert values[("cetes_28", date(2022, 1, 6))] == Decimal("5.51")
+    assert values[("inpc", date(2022, 1, 1))] == Decimal("118.002")
+    assert values[("inpc", date(2026, 11, 1))] == Decimal("148.176")
+
+    inflation = {
+        item.date: item.value.scaleb(2)
+        for item in annual_inflation(parsed.by_code("inpc"))
+    }
+    assert inflation == {
+        date(2022, 1, 1): Decimal("7.0701388258778695"),
+        date(2026, 11, 1): Decimal("3.8774580251673735"),
+    }
 
 
 def test_annual_inflation_is_exact_and_only_when_both_months_exist() -> None:
@@ -634,7 +690,189 @@ def test_cli_without_response_and_token_fails_with_variable_name(tmp_path, monke
     )
 
     assert result.exit_code == 1
-    assert "MBM_BANXICO_TOKEN is not configured" in result.output
+    assert "MBM_BANXICO_TOKEN or BANXICO_API_KEY is not configured" in result.output
+    assert not output.exists()
+
+
+class _DummyClient:
+    def __init__(self, **kwargs: object) -> None:
+        self.kwargs = kwargs
+
+    def __enter__(self) -> _DummyClient:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        return None
+
+
+@pytest.mark.parametrize("env_name", ["MBM_BANXICO_TOKEN", "BANXICO_API_KEY"])
+def test_cli_error_never_shows_token_value_from_either_name(
+    tmp_path, monkeypatch, env_name: str
+) -> None:
+    monkeypatch.delenv("MBM_BANXICO_TOKEN", raising=False)
+    monkeypatch.delenv("BANXICO_API_KEY", raising=False)
+    malformed = TOKEN + "\n"
+    monkeypatch.setenv(env_name, malformed)
+    settings = Settings(_env_file=None)
+    monkeypatch.setattr(cli, "get_settings", lambda: settings)
+    monkeypatch.setattr(cli.httpx, "Client", _DummyClient)
+    output = tmp_path / "out.csv"
+
+    result = runner.invoke(
+        cli.app,
+        [
+            "read-banxico",
+            "--from",
+            "2024-01",
+            "--to",
+            "2024-12",
+            "--output",
+            str(output),
+        ],
+    )
+
+    assert result.exit_code == 1
+    assert "invalid format" in result.output
+    assert TOKEN not in result.output
+    assert TOKEN not in repr(settings)
+    assert not output.exists()
+
+
+def test_cli_save_response_writes_exact_api_bytes(tmp_path, monkeypatch) -> None:
+    content = _payload_bytes()
+    settings = Settings(_env_file=None, mbm_banxico_token=SecretStr(TOKEN))
+    monkeypatch.setattr(cli, "get_settings", lambda: settings)
+    monkeypatch.setattr(cli.httpx, "Client", _DummyClient)
+    monkeypatch.setattr(
+        cli,
+        "fetch_sie",
+        lambda *_args, **_kwargs: content,
+    )
+    output = tmp_path / "out.csv"
+    saved = tmp_path / "nested" / "response.json"
+
+    result = runner.invoke(
+        cli.app,
+        [
+            "read-banxico",
+            "--from",
+            "2023-01",
+            "--to",
+            "2024-12",
+            "--output",
+            str(output),
+            "--save-response",
+            str(saved),
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert saved.read_bytes() == content
+    parse_sie_response(saved.read_bytes())
+    assert output.read_text(encoding="utf-8").startswith("series_code,series_id,title,")
+
+
+def test_cli_save_response_refuses_overwrite_without_force_and_force_works(
+    tmp_path, monkeypatch
+) -> None:
+    content = _payload_bytes()
+    settings = Settings(_env_file=None, mbm_banxico_token=SecretStr(TOKEN))
+    monkeypatch.setattr(cli, "get_settings", lambda: settings)
+    monkeypatch.setattr(cli.httpx, "Client", _DummyClient)
+    monkeypatch.setattr(
+        cli,
+        "fetch_sie",
+        lambda *_args, **_kwargs: content,
+    )
+    output = tmp_path / "out.csv"
+    saved = tmp_path / "saved.json"
+    saved.write_bytes(b"keep me")
+    base = [
+        "read-banxico",
+        "--from",
+        "2023-01",
+        "--to",
+        "2024-12",
+        "--output",
+        str(output),
+        "--save-response",
+        str(saved),
+    ]
+
+    refused = runner.invoke(cli.app, base)
+
+    assert refused.exit_code == 1
+    assert "already exists" in refused.output
+    assert saved.read_bytes() == b"keep me"
+    assert not output.exists()
+
+    forced = runner.invoke(cli.app, [*base, "--force"])
+
+    assert forced.exit_code == 0, forced.output
+    assert saved.read_bytes() == content
+
+
+def test_cli_save_response_refuses_same_path_as_output(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(cli, "get_settings", lambda: Settings(_env_file=None))
+    same = tmp_path / "same.csv"
+
+    result = runner.invoke(
+        cli.app,
+        [
+            "read-banxico",
+            "--from",
+            "2023-01",
+            "--to",
+            "2024-12",
+            "--output",
+            str(same),
+            "--save-response",
+            str(same),
+        ],
+    )
+
+    assert result.exit_code != 0
+    plain = " ".join(unstyle(result.output).replace("│", " ").split())
+    assert "must not be the same as --output" in plain
+    assert not same.exists()
+
+
+def test_cli_save_response_never_writes_when_content_contains_the_key(
+    tmp_path, monkeypatch
+) -> None:
+    payload = _official_payload()
+    payload["leak"] = TOKEN
+    content = _payload_bytes(payload)
+    settings = Settings(_env_file=None, mbm_banxico_token=SecretStr(TOKEN))
+    monkeypatch.setattr(cli, "get_settings", lambda: settings)
+    monkeypatch.setattr(cli.httpx, "Client", _DummyClient)
+    monkeypatch.setattr(
+        cli,
+        "fetch_sie",
+        lambda *_args, **_kwargs: content,
+    )
+    output = tmp_path / "out.csv"
+    saved = tmp_path / "saved.json"
+
+    result = runner.invoke(
+        cli.app,
+        [
+            "read-banxico",
+            "--from",
+            "2023-01",
+            "--to",
+            "2024-12",
+            "--output",
+            str(output),
+            "--save-response",
+            str(saved),
+        ],
+    )
+
+    assert result.exit_code == 1
+    assert "contains the API token" in result.output
+    assert TOKEN not in result.output
+    assert not saved.exists()
     assert not output.exists()
 
 
@@ -642,7 +880,7 @@ def test_cli_fetches_live_when_token_is_configured_without_leaking_it(
     tmp_path, monkeypatch
 ) -> None:
     content = _payload_bytes()
-    settings = Settings(_env_file=None, banxico_token=SecretStr(TOKEN))
+    settings = Settings(_env_file=None, mbm_banxico_token=SecretStr(TOKEN))
     monkeypatch.setattr(cli, "get_settings", lambda: settings)
     seen: list[dict[str, object]] = []
 
@@ -696,7 +934,7 @@ def test_cli_fetches_live_when_token_is_configured_without_leaking_it(
 
 
 def test_cli_saved_response_does_not_use_or_leak_configured_token(tmp_path, monkeypatch) -> None:
-    settings = Settings(_env_file=None, banxico_token=SecretStr(TOKEN))
+    settings = Settings(_env_file=None, mbm_banxico_token=SecretStr(TOKEN))
     monkeypatch.setattr(cli, "get_settings", lambda: settings)
     response_path, _ = _write_saved_response(tmp_path)
     output = tmp_path / "saved.csv"

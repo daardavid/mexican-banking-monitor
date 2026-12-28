@@ -4,14 +4,14 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 
 import pandas as pd
 import plotly.graph_objects as go  # type: ignore[import-untyped]
 import streamlit as st
 
-from mx_bank_monitor.dashboard.data import format_month_es
+from mx_bank_monitor.dashboard.data import MEXICO_CITY_TZ, format_month_es
 from mx_bank_monitor.dashboard.indicators import (
     BANXICO_SOURCE_CAPTION,
     CNBV_SOURCE_CAPTION,
@@ -779,11 +779,21 @@ def render_sofipos(rows: Sequence[OfficialIndicator]) -> None:
     )
 
 
+def _today_in_mexico_city() -> date:
+    return datetime.now(MEXICO_CITY_TZ).date()
+
+
 def _latest_indicator_row(
     rows: Sequence[OfficialIndicator],
     indicator_code: str,
+    *,
+    today: date,
 ) -> OfficialIndicator | None:
-    code_rows = [row for row in rows if row.indicator_code == indicator_code]
+    code_rows = [
+        row
+        for row in rows
+        if row.indicator_code == indicator_code and row.period_end <= today
+    ]
     with_value = [row for row in code_rows if row.indicator_value is not None]
     pool = with_value or code_rows
     return max(pool, key=lambda row: row.period_end, default=None)
@@ -819,9 +829,10 @@ def render_cetes_inflation_udi(rows: Sequence[OfficialIndicator]) -> None:
         st.info(NO_OFFICIAL_ROWS_TEXT)
         return
 
+    today = _today_in_mexico_city()
     columns = st.columns(3)
     for column, (indicator_code, label) in zip(columns, _BANXICO_TILES, strict=True):
-        latest = _latest_indicator_row(rows, indicator_code)
+        latest = _latest_indicator_row(rows, indicator_code, today=today)
         with column:
             if latest is None:
                 st.metric(label, "Sin dato")
@@ -858,7 +869,7 @@ def render_cetes_inflation_udi(rows: Sequence[OfficialIndicator]) -> None:
     st.plotly_chart(fig)
 
     st.caption(BANXICO_SOURCE_CAPTION)
-    latest = _latest_indicator_row(rows, selected_code)
+    latest = _latest_indicator_row(rows, selected_code, today=today)
     selected_name = labels_by_code.get(selected_code, selected_code)
     _render_source_expander(
         rows,
