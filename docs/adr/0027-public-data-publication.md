@@ -29,7 +29,7 @@ sources. The repository is public, so files on a public branch are already publi
 - Publish the files on an orphan branch `datos` holding only `tasas.json`, `banxico.json`,
   and a `README.md`. GitHub Actions refreshes `tasas.json` weekly on Mondays and
   `banxico.json` daily at 13:41 UTC. `read-savings-rates.yml` exports `tasas.json` after
-  reading; `read-banxico.yml` uses the repository secret `BANXICO_API_KEY` only in the
+  reading; `read-banxico.yml` reads `BANXICO_API_KEY` from the `production` environment, only in the
   presence-check step and the single `mbm read-banxico --save-response` step, requests from
   January 2021 through the end of next month, uploads only `banxico.json`, and emits a
   `::warning::` and skips publishing when the secret is missing.

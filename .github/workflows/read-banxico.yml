@@ -22,6 +22,9 @@ concurrency:
 jobs:
   read:
     name: Read Banxico series
+    # The environment also holds database secrets: this job must name only BANXICO_API_KEY.
+    if: ${{ github.ref == 'refs/heads/main' && github.event.repository.fork == false }}
+    environment: production
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -38,7 +41,7 @@ jobs:
         run: |
           set -euo pipefail
           if [[ -z "${BANXICO_API_KEY//[[:space:]]/}" ]]; then
-            echo "::warning::BANXICO_API_KEY is not configured; add the repository secret BANXICO_API_KEY in GitHub Settings > Secrets and variables > Actions > New repository secret. Publishing banxico.json is skipped."
+            echo "::warning::BANXICO_API_KEY is not configured; add BANXICO_API_KEY in GitHub Settings > Environments > production > Environment secrets (publishing banxico.json is skipped)."
             echo "available=false" >> "$GITHUB_OUTPUT"
           else
             echo "available=true" >> "$GITHUB_OUTPUT"
