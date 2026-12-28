@@ -1,8 +1,11 @@
 name: Read savings rates
 
-# Manual only for now. Weekly schedule to be added after the owner confirms.
+# Reads public pages only: no keys, no database, no publication of the site.
 on:
   workflow_dispatch:
+  schedule:
+    # Mondays 14:17 UTC, 08:17 in Mexico City.
+    - cron: "17 14 * * 1"
 
 permissions:
   contents: read

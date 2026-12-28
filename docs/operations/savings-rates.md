@@ -216,13 +216,24 @@ The command prints one line per product and a table of counts by status and reas
 
 ## Workflow
 
-`.github/workflows/read-savings-rates.yml` is manual `workflow_dispatch` only. It has
+`.github/workflows/read-savings-rates.yml` runs every Monday at 14:17 UTC and by
+`workflow_dispatch`. It has
 `contents: read` and `actions: read`, uses no secrets, pins the same actions as the other
 workflows, downloads `state.json` from the last successful `main` run's `savings-rates`
 artifact with `gh run list --branch main` and the built-in token, runs the CLI, and uploads
 `rates.json` and `state.json` with 90-day retention. No successful run is a true first run; a previous run whose artifact cannot
-be downloaded or lacks `state.json` fails the job instead of silently starting over. A weekly
-schedule is intentionally not added; it is to be added after the owner confirms.
+be downloaded or lacks `state.json` fails the job instead of silently starting over.
+With one reading per week, a large change stays hidden about 7 days until the next reading
+confirms it. After one failed week, rates expire on day 10 and show only the link until the next
+good reading. If more than 90 days pass without a successful run, the old state artifact expires
+and the job fails: delete that old run on GitHub, so that the next one starts as a first run.
+
+The run never writes to the database and never publishes the site.
+
+First run on GitHub, 28 December 2026 (UTC): 18 rates passed with the same values as on the
+owner's computer, where 21 passed. The three Kapital rates stayed link-only because GitHub's
+server could not get permission from that site's `robots.txt`. It is not worked around. GitHub
+pauses schedules of public repositories after 60 days without repository activity.
 
 ## Limits
 

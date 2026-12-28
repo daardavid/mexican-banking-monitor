@@ -537,15 +537,16 @@ def test_cli_saved_mode_writes_rates_and_state_and_reports_reasons(tmp_path: Pat
     assert "hidden: 0" in result.output
 
 
-def test_workflow_is_manual_secret_free_and_pins_actions() -> None:
+def test_workflow_is_weekly_secret_free_and_pins_actions() -> None:
     root = Path(__file__).resolve().parents[1]
     text = (root / ".github" / "workflows" / "read-savings-rates.yml").read_text(encoding="utf-8")
     workflow = yaml.safe_load(text)
     trigger = workflow.get("on", workflow.get(True))
-    assert trigger == {"workflow_dispatch": None}
-    assert "schedule" not in trigger
+    assert trigger == {"workflow_dispatch": None, "schedule": [{"cron": "17 14 * * 1"}]}
     assert workflow["permissions"] == {"contents": "read", "actions": "read"}
-    assert "secrets." not in text
+    assert "secrets" not in text
+    for job in workflow["jobs"].values():
+        assert not {"permissions", "environment", "secrets", "uses"} & set(job)
     assert "GH_TOKEN: ${{ github.token }}" in text
     assert "gh run list" in text
     assert (
@@ -563,7 +564,7 @@ def test_workflow_is_manual_secret_free_and_pins_actions() -> None:
     for match in re.finditer(r"uses:\s*([^\s#]+)", text):
         action = match.group(1)
         assert re.search(r"@[0-9a-f]{40}$", action), action
-    assert "# Manual only for now. Weekly schedule to be added after the owner confirms." in text
+    assert "supabase" not in text.casefold()
 
 
 @pytest.mark.parametrize("kind", ["corrupt", "missing"])
