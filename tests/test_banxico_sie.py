@@ -832,7 +832,8 @@ def test_cli_save_response_refuses_same_path_as_output(tmp_path, monkeypatch) ->
     )
 
     assert result.exit_code != 0
-    assert "must not be the same as --output" in result.output
+    plain = " ".join(unstyle(result.output).replace("│", " ").split())
+    assert "must not be the same as --output" in plain
     assert not same.exists()
 
 
