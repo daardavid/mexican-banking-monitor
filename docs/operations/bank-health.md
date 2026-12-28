@@ -6,7 +6,7 @@ without production credentials or keys inside a throwaway local Supabase databas
 ## Commands
 
 ```text
-mbm download-health-files --output DIR [--months 16]
+mbm download-health-files --output DIR [--months 20]
 mbm export-public-health --output FILE [--current FILE] [--force]
 mbm check-public-data --kind salud --new FILE [--current FILE] [--accept-revisions]
 ```
@@ -29,17 +29,20 @@ number of corrections. If only `generado` differs, nothing is committed.
 oversized files, checks month progress, counts, required large banks, ICAP and IMOR
 ranges, sudden nulls, too many revised values, and large median monthly changes.
 
-`load-official-indicators --capital-files DIR --isolate-bank-conflicts 2` is used only here. When
-the PDF and the bulletin of a month disagree about one or two banks (CNBV corrected Bankaool for
-January and February 2025 in only one of them), those banks get no value for that month and the
-others are loaded. The published file then keeps the last published value and says so in
-`avisos`. The program never chooses between the two files. Without the option, as in production,
-one conflict stops the load.
+`load-official-indicators --capital-files DIR --isolate-capital-conflicts` is used only here. When
+the PDF and the bulletin of a month disagree about a bank (CNBV corrected Bankaool for January and
+February 2025 in only one of them), that bank gets no value for that month and the others are
+loaded. The published file then keeps the last published value and says so in `avisos`. The
+program never chooses between the two files. Without the option, as in production, one conflict
+stops the load.
+
+A bank capital value that only one file shows, and that moves more than 5 points and more than 50%
+from the last month confirmed by two files, is held in the same way until a second file shows it.
 
 ## What stops a publication
 
 The last published file stays, and the failed run shows the reason, when: a source file is damaged
-or of another month; a month goes back; one of the eight big banks is missing or has no number;
+or of another month; a month or the generation date goes back; one of the eight big banks is missing or has no number;
 more than 2 banks or 3 SOFIPOs are missing; more than 20% of the numbers shown would be lost;
 more than 25% of the published values of one indicator are corrected; more than 3 bank capital
 values jump at once; a value is out of range; or the typical bank moves more than 5 points of

@@ -100,7 +100,8 @@ ICAP_MIN: Final = Decimal("-100")
 ICAP_MAX: Final = Decimal("2000")
 IMOR_MIN: Final = Decimal("0")
 IMOR_MAX: Final = Decimal("100")
-# A capital value read from one file only is held when it moves more than both limits.
+# A capital value read from one file only is held when it moves more than both limits from the
+# last month that two files confirm.
 WILD_CAPITAL_POINTS: Final = Decimal("5")
 WILD_CAPITAL_RATIO: Final = Decimal("0.5")
 # In the 13 months to October 2026 at most one bank a month was held. Many mean a misread file.
@@ -1158,14 +1159,59 @@ def _wild_capital_change(old_value: str, new_value: str) -> bool:
     return difference / abs(old) > WILD_CAPITAL_RATIO
 
 
-def _previous_capital(history: Mapping[str, Any], period: str) -> str | None:
-    """Last capital value before the period, from the same source files."""
-    earlier = [
-        (str(entry["periodo"]), str(entry["valor"]))
-        for entry in history.get("capital", [])
-        if entry.get("valor") is not None and str(entry["periodo"]) < period
-    ]
-    return max(earlier)[1] if earlier else None
+def _hold_unconfirmed_capital(
+    inst_id: str,
+    new_item: dict[str, Any],
+    old_item: Mapping[str, Any],
+    new_history: dict[str, Any],
+    old_history: Mapping[str, Any],
+) -> str | None:
+    """Do not publish a large capital jump until two official files show it.
+
+    Every month is compared with the last month that two files confirm. A value that is already
+    public is never taken back here.
+    """
+    published = {str(entry["periodo"]): entry for entry in old_history.get("capital", [])}
+    old_capital = old_item.get("capital")
+    baseline = None
+    if isinstance(old_capital, dict) and old_capital.get("valor") is not None:
+        baseline = str(old_capital["valor"])
+        published.setdefault(str(old_capital["periodo"]), old_capital)
+    confirmed: str | None = None
+    held: dict[str, str] = {}
+    entries = []
+    for entry in new_history.get("capital", []):
+        value, period = entry.get("valor"), str(entry["periodo"])
+        old_entry = published.get(period)
+        reference = confirmed or baseline
+        if value is not None and entry.get("estado") != "single_file":
+            confirmed = str(value)
+        elif (
+            value is not None
+            and reference is not None
+            and (old_entry is None or old_entry.get("valor") != value)
+            and _wild_capital_change(reference, str(value))
+        ):
+            held[period] = f"cambio de {reference} a {value} en {period}"
+            keep = old_entry is not None and old_entry.get("valor") is not None
+            entry = (
+                {key: old_entry[key] for key in HISTORY_ENTRY_KEYS if key in old_entry}
+                if keep and old_entry is not None
+                else {"periodo": period, "valor": None, "estado": "not_verified"}
+            )
+        entries.append(entry)
+    if not held:
+        return None
+    new_history["capital"] = entries
+    new_capital = new_item.get("capital")
+    if (
+        isinstance(new_capital, dict)
+        and isinstance(old_capital, dict)
+        and str(new_capital.get("periodo")) in held
+    ):
+        new_item["capital"] = deepcopy(old_capital)
+        new_item["categoria"] = old_item.get("categoria")
+    return f"capital de {inst_id} retenido: un solo archivo, {'; '.join(held.values())}"
 
 
 def compute_change_records(
@@ -1343,41 +1389,17 @@ def merge_with_current(
                 )
             )
     for inst_id in sorted(set(new_inst) & set(current_inst)):
-        new_item = new_inst[inst_id]
-        old_item = current_inst[inst_id]
-        if new_item.get("tipo") != "banco":
+        if new_inst[inst_id].get("tipo") != "banco" or inst_id in carried:
             continue
-        new_capital = new_item.get("capital")
-        old_capital = old_item.get("capital")
-        if not isinstance(new_capital, dict) or not isinstance(old_capital, dict):
-            continue
-        if new_capital.get("estado") != "single_file":
-            continue
-        new_value = new_capital.get("valor")
-        if (old_capital.get("periodo"), old_capital.get("valor")) == (
-            new_capital.get("periodo"),
-            new_value,
-        ):
-            continue
-        # Compare with the month before in the new files, not with the published value: once a
-        # second file confirms the new level, the following months are no longer held.
-        old_value = _previous_capital(
-            new_history.get(inst_id, {}), str(new_capital.get("periodo"))
-        ) or old_capital.get("valor")
-        if (
-            isinstance(old_value, str)
-            and isinstance(new_value, str)
-            and _wild_capital_change(old_value, new_value)
-        ):
-            new_item["capital"] = deepcopy(old_capital)
-            new_item["categoria"] = old_item.get("categoria")
-            new_item_history = new_history.get(inst_id, {})
-            if isinstance(new_item_history, dict):
-                new_item_history["capital"] = deepcopy(current_history[inst_id]["capital"])
-            avisos.append(
-                f"capital de {inst_id} retenido: estado single_file, cambio de "
-                f"{old_value} a {new_value} en {new_capital.get('periodo')}"
-            )
+        note = _hold_unconfirmed_capital(
+            inst_id,
+            new_inst[inst_id],
+            current_inst[inst_id],
+            new_history[inst_id],
+            current_history[inst_id],
+        )
+        if note is not None:
+            avisos.append(note)
 
     held = [note for note in avisos if " retenido: " in note]
     if len(held) > MAX_HELD_BANKS:
@@ -1545,6 +1567,11 @@ def check_health_payload(
         )
         if current_generated > today_value:
             raise PublicHealthError("current salud.json: generado is in the future")
+        if new_generated < current_generated:
+            raise PublicHealthError(
+                f"new salud.json was generated on {new_generated}, before the current file "
+                f"({current_generated})"
+            )
 
     by_type: dict[str, list[dict[str, Any]]] = {"banco": [], "sofipo": []}
     for inst in new_payload["instituciones"]:

@@ -591,15 +591,14 @@ def test_merge_holds_large_single_file_bank_capital_jump() -> None:
     new = copy.deepcopy(current)
     bbva = next(item for item in new["instituciones"] if item["id"] == "bbva_mexico")
     old_capital = copy.deepcopy(bbva["capital"])
-    bbva["capital"]["estado"] = "single_file"
-    bbva["capital"]["valor"] = "40.00"
+    _set_capital(new, "bbva_mexico", "40.00", "single_file")
     merged, changes = merge_with_current(new, current, detectado=today)
     merged_bbva = next(item for item in merged["instituciones"] if item["id"] == "bbva_mexico")
     assert merged_bbva["capital"]["valor"] == old_capital["valor"]
     assert merged_bbva["capital"]["estado"] == old_capital["estado"]
     assert merged["avisos"]
     assert "bbva_mexico" in merged["avisos"][0]
-    assert "single_file" in merged["avisos"][0]
+    assert "un solo archivo" in merged["avisos"][0]
     assert not any(change["campo"] == "capital" for change in changes)
 
     old_value = Decimal(str(old_capital["valor"]))
@@ -610,9 +609,7 @@ def test_merge_holds_large_single_file_bank_capital_jump() -> None:
         ("40.00", True),
     ):
         small_change = copy.deepcopy(current)
-        item = next(inst for inst in small_change["instituciones"] if inst["id"] == "bbva_mexico")
-        item["capital"]["estado"] = "single_file"
-        item["capital"]["valor"] = value
+        _set_capital(small_change, "bbva_mexico", value, "single_file")
         result, _ = merge_with_current(small_change, current, detectado=today)
         result_item = next(inst for inst in result["instituciones"] if inst["id"] == "bbva_mexico")
         if should_hold:
@@ -1519,4 +1516,32 @@ def test_check_blocks_many_carried_institutions_and_carried_big_banks() -> None:
         public_health.check_health_payload(new, current, today=_today())
     new["arrastradas"] = ["bbva_mexico"]
     with pytest.raises(public_health.PublicHealthError, match="bbva_mexico is missing"):
+        public_health.check_health_payload(new, current, today=_today())
+
+
+def test_merge_holds_an_unconfirmed_level_for_every_following_month() -> None:
+    current = _baseline()
+    new = copy.deepcopy(current)
+    inst_id = _bank_ids(new)[0]
+    before = next(item for item in current["instituciones"] if item["id"] == inst_id)
+    _set_capital(new, inst_id, "301.00", "single_file")
+    new["historia"][inst_id]["capital"][-2].update(valor="300.00", estado="single_file")
+    merged, changes = public_health.merge_with_current(new, current)
+    inst = next(item for item in merged["instituciones"] if item["id"] == inst_id)
+    assert inst["capital"] == before["capital"]
+    assert merged["historia"][inst_id]["capital"] == current["historia"][inst_id]["capital"]
+    assert changes == []
+    assert len(merged["avisos"]) == 1
+
+    _set_capital(new, inst_id, before["capital"]["valor"], "single_file")
+    merged, _ = public_health.merge_with_current(new, current)
+    inst = next(item for item in merged["instituciones"] if item["id"] == inst_id)
+    assert inst["capital"]["valor"] == before["capital"]["valor"]
+
+
+def test_check_rejects_a_file_generated_before_the_current_one() -> None:
+    current = _baseline()
+    new = copy.deepcopy(current)
+    new["generado"] = "2026-01-01"
+    with pytest.raises(public_health.PublicHealthError, match="before the current file"):
         public_health.check_health_payload(new, current, today=_today())

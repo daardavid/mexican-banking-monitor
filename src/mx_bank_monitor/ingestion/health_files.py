@@ -16,7 +16,8 @@ from mx_bank_monitor.ingestion.http import HttpArtifactClient
 
 BASE_URL = "https://portafolioinfo.cnbv.gob.mx/PortafolioInformacion/"
 OFFICIAL_HOST = "portafolioinfo.cnbv.gob.mx"
-DEFAULT_MONTHS = 16
+# 13 months of history plus several months of delay at the source.
+DEFAULT_MONTHS = 20
 REQUEST_INTERVAL_SECONDS = 1.0
 MAX_PDF_BYTES = 64 * 1024 * 1024
 MAX_XLSX_BYTES = 64 * 1024 * 1024

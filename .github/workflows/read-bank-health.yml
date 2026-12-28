@@ -67,7 +67,7 @@ jobs:
         run: uv run --no-sync mbm publish-definitions
 
       - name: Download health source files
-        run: uv run --no-sync mbm download-health-files --output "$HEALTH_FILES_DIR" --months 16
+        run: uv run --no-sync mbm download-health-files --output "$HEALTH_FILES_DIR" --months 20
 
       - name: Find the closed month window
         id: window
@@ -111,7 +111,7 @@ jobs:
       - name: Load bank capital indicators
         run: >-
           uv run --no-sync mbm load-official-indicators
-          --capital-files "$HEALTH_FILES_DIR/banks" --isolate-bank-conflicts 2
+          --capital-files "$HEALTH_FILES_DIR/banks" --isolate-capital-conflicts
 
       - name: Load SOFIPO indicators
         run: uv run --no-sync mbm load-official-indicators --sofipo-files "$HEALTH_FILES_DIR/sofipos"

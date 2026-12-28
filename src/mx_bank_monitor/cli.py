@@ -458,7 +458,7 @@ def _write_capital_csv(path: Path, months: tuple[CapitalMonth, ...]) -> None:
 
 
 def _read_capital_months(
-    files: Path, *, isolate_banks: int = 0
+    files: Path, *, isolate_conflicts: bool = False
 ) -> tuple[tuple[CapitalMonth, ...], bool]:
     tables: list[CapitalTable] = []
     fatal = False
@@ -484,8 +484,8 @@ def _read_capital_months(
             continue
         tables.append(table)
     months = reconcile_capital(tables)
-    if isolate_banks:
-        months = isolate_capital_conflicts(tables, months, max_banks=isolate_banks)
+    if isolate_conflicts:
+        months = isolate_capital_conflicts(tables, months)
     for month in months:
         typer.echo(f"period {month.period} {month.status} banks={len(month.rows)}")
         for difference in month.differences:
@@ -1390,16 +1390,14 @@ def load_official_indicators_command(
             help="Record that the source withdrew stored values. Review the list first.",
         ),
     ] = False,
-    isolate_bank_conflicts: Annotated[
-        int,
+    isolate_capital_conflict: Annotated[
+        bool,
         typer.Option(
-            "--isolate-bank-conflicts",
-            min=0,
-            max=2,
-            help="Capital files: store no value for up to N banks per month whose files disagree, "
-            "instead of stopping. Only for the throwaway public build.",
+            "--isolate-capital-conflicts",
+            help="Capital files: store no value for the banks whose files disagree, instead of "
+            "stopping. Only for the throwaway public build.",
         ),
-    ] = 0,
+    ] = False,
     config_dir: Path = Path("config"),
 ) -> None:
     """Load bank capital, SOFIPO, or Banxico indicators."""
@@ -1420,7 +1418,9 @@ def load_official_indicators_command(
         if not capital_files.is_dir():
             typer.echo(f"capital folder not found: {capital_files}", err=True)
             raise typer.Exit(code=1)
-        months, fatal = _read_capital_months(capital_files, isolate_banks=isolate_bank_conflicts)
+        months, fatal = _read_capital_months(
+            capital_files, isolate_conflicts=isolate_capital_conflict
+        )
         if fatal or any(month.status == "conflict" for month in months):
             raise typer.Exit(code=1)
         records.extend(bank_capital_records(months))
