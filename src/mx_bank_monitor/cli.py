@@ -51,6 +51,11 @@ from mx_bank_monitor.ingestion.banxico_cards import (
     validate_cards_folder,
     write_cards_csv,
 )
+from mx_bank_monitor.ingestion.banxico_cards_download import (
+    MAX_CARD_PDF_BYTES,
+    CardsDownloadError,
+    download_banxico_cards,
+)
 from mx_bank_monitor.ingestion.banxico_sie import (
     ANNUAL_INFLATION_CODE,
     SIE_TIMEOUT_SECONDS,
@@ -93,9 +98,12 @@ from mx_bank_monitor.ingestion.health_files import (
 from mx_bank_monitor.ingestion.http import HttpArtifactClient
 from mx_bank_monitor.ingestion.public_data import (
     PublicDataError,
+    apply_public_cards_update,
     build_banxico_payload,
+    build_public_cards_payload,
     build_public_rates_payload,
     check_banxico_file,
+    check_cards_file,
     check_tasas_file,
     write_payload_atomic,
 )
@@ -588,6 +596,22 @@ def read_banxico_cards(
             f"group {item.card_group} month {item.data_month} "
             f"cards {len(item.rows)} sha256 {item.sha256}"
         )
+
+
+@app.command("download-banxico-cards")
+def download_banxico_cards_command(
+    output: Annotated[
+        Path,
+        typer.Option("--output", help="Folder for the six Banxico card PDFs."),
+    ],
+) -> None:
+    """Download the six Banxico credit card comparison PDFs."""
+    try:
+        with HttpArtifactClient(max_bytes=MAX_CARD_PDF_BYTES) as client:
+            files = download_banxico_cards(output, client=client)
+    except (CardsDownloadError, DiscoveryError, ValueError) as error:
+        _fail("banxico cards download failed", error)
+    typer.echo(f"banxico cards downloaded: output={output} files={len(files)}")
 
 
 @app.command("backfill")
@@ -1701,10 +1725,67 @@ def _reject_json_constant(value: str) -> object:
     raise PublicDataError(f"rates file contains a non-finite number: {value}")
 
 
+@app.command("export-public-cards")
+def export_public_cards_command(
+    cards_path: Annotated[
+        Path,
+        typer.Option("--cards", help="CSV produced by read-banxico-cards."),
+    ],
+    output: Annotated[
+        Path,
+        typer.Option("--output", help="Public tarjetas.json to write."),
+    ],
+    force: Annotated[
+        bool,
+        typer.Option("--force", help="Overwrite an existing JSON output file."),
+    ] = False,
+) -> None:
+    """Build the public tarjetas.json file from the cards CSV."""
+    if output.exists() and not force:
+        typer.echo(f"output file exists (use --force to overwrite): {output}", err=True)
+        raise typer.Exit(code=1)
+    try:
+        today = mexico_city_date(datetime.now(UTC))
+        public_payload = build_public_cards_payload(cards_path, generado=today)
+        write_payload_atomic(output, public_payload)
+    except PublicDataError as error:
+        _fail("public cards export failed", error)
+    typer.echo(f"public cards written: output={output} generated={today.isoformat()}")
+
+
+@app.command("apply-public-cards")
+def apply_public_cards_command(
+    new_path: Annotated[
+        Path,
+        typer.Option("--new", help="Candidate public tarjetas.json file."),
+    ],
+    target_path: Annotated[
+        Path,
+        typer.Option("--target", help="tarjetas.json path in the work branch."),
+    ],
+    history_path: Annotated[
+        Path,
+        typer.Option("--history", help="cambios-tarjetas.json path in the work branch."),
+    ],
+) -> None:
+    """Apply a checked tarjetas.json candidate and append same-month changes."""
+    try:
+        today = mexico_city_date(datetime.now(UTC))
+        apply_public_cards_update(
+            new_path,
+            target_path,
+            history_path,
+            today=today,
+        )
+    except PublicDataError as error:
+        _fail("public cards update failed", error)
+
+
 @app.command("check-public-data")
 def check_public_data_command(
     kind: Annotated[
-        str, typer.Option("--kind", help="Public file kind: tasas, banxico, or salud.")
+        str,
+        typer.Option("--kind", help="Public file kind: tasas, banxico, salud, or tarjetas."),
     ],
     new_file: Annotated[
         Path, typer.Option("--new", help="Candidate public JSON file.")
@@ -1769,8 +1850,11 @@ def check_public_data_command(
             )
             if changes_output is not None:
                 write_payload_atomic(changes_output, changes)
+        elif kind == "tarjetas":
+            today = mexico_city_date(datetime.now(UTC))
+            check_cards_file(new_file, current_file, today=today)
         else:
-            raise PublicDataError("--kind must be tasas or banxico or salud")
+            raise PublicDataError("--kind must be tasas, banxico, salud, or tarjetas")
     except (PublicDataError, PublicHealthPersistenceError) as error:
         _fail("public data check failed", error)
     typer.echo(

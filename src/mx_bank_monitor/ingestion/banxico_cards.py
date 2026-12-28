@@ -208,6 +208,33 @@ def _filename_group(filename: str) -> CardGroup:
     return group
 
 
+def card_pdf_filenames() -> tuple[str, ...]:
+    """Return the six decoded PDF filenames in the canonical group order."""
+    explicit = (
+        "TarjetasClásicas4500.pdf",
+        "TarjetasClásicas4501_8000.pdf",
+        "TarjetasOro.pdf",
+        "TarjetasPlatino.pdf",
+    )
+    names: dict[CardGroup, str] = {}
+    for filename in explicit:
+        names[_filename_group(filename)] = filename
+    for stem, group in _FILENAME_GROUPS.items():
+        if group in names:
+            continue
+        prefix = "tarjetasclasicas"
+        if not stem.startswith(prefix):
+            raise CardsError(
+                "filename_group_mismatch",
+                f"Cannot derive a decoded filename for card group: {group}",
+            )
+        names[group] = "TarjetasClásicas" + stem[len(prefix) :] + ".pdf"
+    return tuple(names[group] for group in GROUP_ORDER)
+
+
+CARD_PDF_FILENAMES: Final = card_pdf_filenames()
+
+
 def _title_group(page_texts: Sequence[str]) -> CardGroup:
     text = _normalize_space(_fold(" ".join(page_texts)))
     matches = [

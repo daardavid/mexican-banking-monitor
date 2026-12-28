@@ -1,0 +1,109 @@
+name: Read Banxico credit cards
+
+# Reads the official Banxico credit card comparison PDFs and publishes tarjetas.json
+# to the public datos branch.
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the checked tarjetas.json to the datos branch
+        type: boolean
+        default: false
+  schedule:
+    # Wednesdays 15:23 UTC, 09:23 in Mexico City.
+    - cron: "23 15 * * 3"
+
+permissions: {}
+
+concurrency:
+  group: public-data
+  cancel-in-progress: false
+
+jobs:
+  read:
+    name: Read Banxico credit cards
+    if: ${{ github.ref == 'refs/heads/main' && github.event.repository.fork == false && (github.event_name != 'schedule' || vars.AUTO_CARDS == 'on') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      NO_COLOR: "1"
+
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          version: "0.12.6"
+          python-version: "3.12.14"
+          enable-cache: false
+
+      - name: Install locked dependencies
+        run: uv sync --locked --no-dev
+
+      - name: Download Banxico card PDFs
+        shell: bash
+        run: |
+          set -euo pipefail
+          uv run --no-sync mbm download-banxico-cards --output cards
+
+      - name: Read cards to CSV
+        shell: bash
+        run: |
+          set -euo pipefail
+          uv run --no-sync mbm read-banxico-cards --files cards --output tarjetas.csv
+
+      - name: Export public tarjetas
+        shell: bash
+        run: |
+          set -euo pipefail
+          uv run --no-sync mbm export-public-cards --cards tarjetas.csv --output tarjetas.json
+
+      - name: Upload public tarjetas file
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: banxico-cards
+          path: tarjetas.json
+          retention-days: 7
+
+  publish:
+    name: Publish public Banxico credit cards
+    needs: read
+    if: ${{ needs.read.result == 'success' && github.ref == 'refs/heads/main' && github.event.repository.fork == false && ((github.event_name == 'workflow_dispatch' && inputs.publish == true) || (github.event_name == 'schedule' && vars.AUTO_CARDS == 'on')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          version: "0.12.6"
+          python-version: "3.12.14"
+          enable-cache: false
+
+      - name: Install locked dependencies
+        run: uv sync --locked --no-dev
+
+      - name: Download public tarjetas artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: banxico-cards
+          path: artifact
+
+      - name: Publish tarjetas.json to datos
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          uv run --no-sync bash scripts/publish_public_data.sh tarjetas artifact/tarjetas.json

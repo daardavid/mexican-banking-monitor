@@ -411,6 +411,10 @@ not a changelog and does not make the roadmap executable.
   (`docs/operations/bank-health.md`): file download, export, gate, and the weekly `Read bank health`
   workflow on a throwaway local database. Its schedule is off unless the repository variable
   `AUTO_HEALTH` is `on`. Accepted corrections go to `cambios-salud.json` in the same commit.
+- `feat/banxico-cards-public` adds `mbm download-banxico-cards`, `mbm export-public-cards`, and
+  `mbm check-public-data --kind tarjetas`, publishing `tarjetas.json` and the newest 500
+  same-month corrections in `cambios-tarjetas.json` (`docs/operations/banxico-cards-public.md`).
+  The weekly cards workflow is off until repository variable `AUTO_CARDS` equals `on`; no database or migration.
 - Production has real facts, calculated metrics, and the public v1 dataset. See "Production data".
 
 ## Architecture status
