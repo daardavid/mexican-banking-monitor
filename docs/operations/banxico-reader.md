@@ -91,7 +91,8 @@ empty or asked to wait.
 The response also matched the reviewed titles, covered UDI from 2021-01-01 through 2026-12-31
 (including days after the download day), INPC through 2026-11, and CETES through 2026-12-24. It
 had no `N/E` values. On 2026-12-27 the response was loaded in a local database: 2,633 rows, and a
-second load changed nothing. Nothing was stored or published in production.
+second load changed nothing. The production load of 28 December 2026 (UTC)
+took its rows from January 2022 on: 2,204 rows.
 
 ## Still to check
 
