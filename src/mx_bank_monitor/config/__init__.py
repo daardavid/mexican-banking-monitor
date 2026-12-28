@@ -5,6 +5,7 @@ from mx_bank_monitor.config.loader import (
     load_analytics_document,
     load_config_bundle,
     load_saver_alerts_document,
+    load_savings_rates_document,
 )
 from mx_bank_monitor.config.models import (
     AlertDefinition,
@@ -66,6 +67,7 @@ __all__ = [
     "load_analytics_document",
     "load_config_bundle",
     "load_saver_alerts_document",
+    "load_savings_rates_document",
     "normalize_institution_alias",
     "percentile_definition_hash",
 ]

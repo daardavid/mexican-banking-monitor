@@ -19,6 +19,7 @@ from mx_bank_monitor.config.models import (
     SaverAlertsDocument,
     SourcesDocument,
 )
+from mx_bank_monitor.config.savings_models import SavingsRatesDocument
 from mx_bank_monitor.domain.metric_engine import METRIC_IMPLEMENTATIONS
 
 
@@ -91,17 +92,21 @@ def _format_yaml_error(path: Path, error: yaml.YAMLError) -> str:
     return f"{path}: invalid YAML{location}: {problem}"
 
 
-def _load_document[DocumentT: BaseModel](path: Path, model: type[DocumentT]) -> DocumentT:
+def _read_yaml_document(path: Path) -> object:
     if not path.is_file():
         raise ConfigValidationError(f"missing required configuration file: {path}")
     try:
-        raw = yaml.load(path.read_text(encoding="utf-8"), Loader=UniqueKeySafeLoader)
+        return yaml.load(path.read_text(encoding="utf-8"), Loader=UniqueKeySafeLoader)
     except yaml.YAMLError as error:
         raise ConfigValidationError(_format_yaml_error(path, error)) from None
     except (OSError, UnicodeError) as error:
         raise ConfigValidationError(
             f"{path}: could not read configuration ({type(error).__name__})"
         ) from None
+
+
+def _load_document[DocumentT: BaseModel](path: Path, model: type[DocumentT]) -> DocumentT:
+    raw = _read_yaml_document(path)
     try:
         return model.model_validate(raw)
     except ValidationError as error:
@@ -116,6 +121,43 @@ def load_analytics_document(path: Path) -> AnalyticsDocument:
 def load_saver_alerts_document(path: Path) -> SaverAlertsDocument:
     """Load and validate saver_alerts.yml by itself for read-only consumers."""
     return _load_document(path, SaverAlertsDocument)
+
+
+def load_savings_rates_document(
+    path: Path, *, allow_missing_context: bool = False
+) -> SavingsRatesDocument:
+    """Load and validate savings_rates.yml by itself.
+
+    ``allow_missing_context`` is only for the review command that prints current
+    fingerprints. It fills placeholder hashes so a newly added pattern can be
+    inspected before the maintainer commits its reviewed fingerprints.
+    """
+    if not allow_missing_context:
+        return _load_document(path, SavingsRatesDocument)
+    raw = _read_yaml_document(path)
+    if isinstance(raw, dict):
+        products = raw.get("products")
+        if isinstance(products, list):
+            for product in products:
+                if not isinstance(product, dict):
+                    continue
+                if product.get("link_only") or product.get("pattern") is None:
+                    continue
+                placeholder: dict[str, object] = {"pattern": "0" * 64}
+                if product.get("gat_pattern") is not None:
+                    placeholder["gat_pattern"] = "0" * 64
+                requires = product.get("requires")
+                if isinstance(requires, list) and requires:
+                    placeholder["requires"] = ["0" * 64] * len(requires)
+                if product.get("cross_check") is not None:
+                    placeholder["cross_check"] = "0" * 64
+                if product.get("valid_until_pattern") is not None:
+                    placeholder["valid_until"] = "0" * 64
+                product["context_fingerprints"] = placeholder
+    try:
+        return SavingsRatesDocument.model_validate(raw)
+    except ValidationError as error:
+        raise ConfigValidationError(_format_validation_error(path, error)) from None
 
 
 def load_config_bundle(

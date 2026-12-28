@@ -1,0 +1,1038 @@
+schema_version: 2
+institutions:
+- id: nu
+  name: Nu
+  kind: banco
+  official_domains:
+  - nubank.com.mx
+  public_url: https://nubank.com.mx/
+  link_only: true
+  link_only_reason: Nu's site rejects automated reading with a challenge/blocked page.
+- id: klar
+  name: Klar
+  kind: sofipo
+  official_domains:
+  - klar.mx
+  public_url: https://www.klar.mx/
+- id: stori
+  name: Stori
+  kind: sofipo
+  official_domains:
+  - storicard.com
+  public_url: https://www.storicard.com/
+- id: uala
+  name: Ualá
+  kind: banco
+  official_domains:
+  - uala.mx
+  public_url: https://www.uala.mx/
+- id: hey_banco
+  name: Hey Banco
+  kind: banco
+  official_domains:
+  - hey.inc
+  public_url: https://banco.hey.inc/
+- id: openbank
+  name: Openbank
+  kind: banco
+  official_domains:
+  - openbank.mx
+  public_url: https://www.openbank.mx/
+- id: revolut
+  name: Revolut
+  kind: banco
+  official_domains:
+  - revolut.com
+  public_url: https://www.revolut.com/es-MX/
+- id: plata
+  name: Plata
+  kind: banco
+  official_domains:
+  - bancoplata.mx
+  public_url: https://bancoplata.mx/es/cuenta
+- id: kapital_bank
+  name: Kapital Bank
+  kind: banco
+  official_domains:
+  - kapital.com
+  public_url: https://kapital.com/
+- id: didi_cuenta
+  name: DiDi Cuenta
+  kind: sofipo
+  official_domains:
+  - didiglobal.com
+  public_url: https://web.didiglobal.com/mx/jpsofiexpress/didi-cuenta/
+- id: finsus
+  name: Finsus
+  kind: sofipo
+  official_domains:
+  - finsus.mx
+  public_url: https://finsus.mx/
+- id: kubo
+  name: Kubo
+  kind: sofipo
+  official_domains:
+  - kubofinanciero.com
+  public_url: https://www.kubofinanciero.com/
+- id: bbva
+  name: BBVA
+  kind: banco
+  official_domains:
+  - bbva.mx
+  public_url: https://www.bbva.mx/
+- id: inbursa
+  name: Inbursa
+  kind: banco
+  official_domains:
+  - inbursa.com
+  public_url: https://www.inbursa.com/
+- id: compartamos
+  name: Compartamos
+  kind: banco
+  official_domains:
+  - compartamos.com.mx
+  public_url: https://www.compartamos.com.mx/
+products:
+- id: nu_cajita_turbo_a_la_vista
+  institution_id: nu
+  name: Cajita Turbo (a la vista)
+  term_days: null
+  conditions: Cajita Turbo; rendimiento diario sólo sobre el saldo en la Cajita Turbo.
+  min_amount: '0.01'
+  max_amount: null
+  rate_kind: fija
+  compounding: daily
+  source_url: https://nubank.com.mx/cuenta/rendimientos/
+  format: html
+  link_only: true
+  link_only_reason: Nu publishes the rate through a site that rejects automated reading.
+- id: nu_cajitas_nu_24_7_a_la_vista
+  institution_id: nu
+  name: Cajitas Nu 24/7 (a la vista)
+  term_days: null
+  conditions: Tasa contractual de la Cajita 24/7 menor que la tasa promocional preferencial; disponibilidad 24/7.
+  min_amount: '0.01'
+  max_amount: null
+  rate_kind: promocional
+  compounding: daily
+  source_url: https://nubank.com.mx/cuenta/rendimientos/
+  format: html
+  link_only: true
+  link_only_reason: Nu publishes the rate through a site that rejects automated reading.
+- id: nu_ahorro_congelado_28_dias
+  institution_id: nu
+  name: Ahorro Congelado 28 días
+  term_days: 28
+  conditions: Saldo congelado 28 días; monto mínimo $50.
+  min_amount: '50'
+  max_amount: null
+  rate_kind: fija
+  compounding: at_term
+  source_url: https://nubank.com.mx/cuenta/rendimientos/
+  format: html
+  link_only: true
+  link_only_reason: Nu publishes the rate through a site that rejects automated reading.
+- id: nu_ahorro_congelado_90_dias
+  institution_id: nu
+  name: Ahorro Congelado 90 días
+  term_days: 90
+  conditions: Saldo congelado 90 días; monto mínimo $50.
+  min_amount: '50'
+  max_amount: null
+  rate_kind: fija
+  compounding: at_term
+  source_url: https://nubank.com.mx/cuenta/rendimientos/
+  format: html
+  link_only: true
+  link_only_reason: Nu publishes the rate through a site that rejects automated reading.
+- id: klar_inversion_max_flexible
+  institution_id: klar
+  name: Inversión Max (flexible)
+  term_days: null
+  conditions: |-
+    Exclusivo usuarios Klar Plus o Platino; inversión flexible; hasta $25,000; posibilidad de agregar o retirar dinero en cualquier momento; rendimiento se acumula diariamente y se abona cada 7 días.
+  min_amount: null
+  max_amount: '25000'
+  rate_kind: promocional
+  compounding: daily
+  source_url: https://www.klar.mx/press/klar-lanza-inversion-max
+  format: html
+  link_only: true
+  link_only_reason: |-
+    The press release states the rate and the Klar Plus/Platino condition in passages more than 600 characters apart and does not put the withdrawal wording in the same bounded passage.
+- id: klar_inversion_fija_30_dias_klar_plus_platino
+  institution_id: klar
+  name: Inversión Fija 30 días (Klar Plus/Platino)
+  term_days: 30
+  conditions: |-
+    Membresía Klar Plus o Platino; tasa fija; intereses semanales; no retiro hasta vencimiento; monto mínimo $100.
+  min_amount: '100'
+  max_amount: null
+  rate_kind: fija
+  compounding: weekly
+  source_url: https://www.klar.mx/inversion
+  format: html
+  pattern: |-
+    Membresia Klar Plus y Platino Cuenta [0-9]{1,2}(?:\.[0-9]{1,2})?% Inversiones [0-9]{1,2}(?:\.[0-9]{1,2})?% Inversión Fija 7 días [0-9]{1,2}(?:\.[0-9]{1,2})?% Inversión Fija 30 días (?P<rate>[0-9]{1,2}(?:\.[0-9]{1,2})?)% Inversión Fija 90 días [0-9]{1,2}(?:\.[0-9]{1,2})?% Inversión Fija 180 días [0-9]{1,2}(?:\.[0-9]{1,2})?% Inversión Fija 365 días [0-9]{1,2}(?:\.[0-9]{1,2})?% \*Tasa Fija aplicable a una inversión mínima de \$100 pesos\.
+  requires:
+  - Tasa Fija aplicable a una inversión mínima de \$100 pesos\.
+  - Pago Semanales Semanales Retiro Disponible No Disponible
+  cross_check:
+    url: https://www.klar.mx/inversion
+    format: html
+    pattern: |-
+      A 30 días recibes el [0-9]{1,2}(?:\.[0-9]{1,2})?% anual y (?P<rate>[0-9]{1,2}(?:\.[0-9]{1,2})?)% con Klar Plus
+  context_fingerprints:
+    pattern: 504aa936c3bc7015009e9df7f460e544dc8d50cfa6c58dcef5eb13b37ff27862
+    requires:
+    - aa9454300c56a041b902c4e5dc3e5c819215182d1fb543999b41572e6e2c61a0
+    - d20faa13c4730342c60def6227f1f0abe4ca43bdd193d1e1a02b6bb4bb8d4ff9
+    cross_check: 0243d5d61b0afae5d87f3e4d851c96e283db3f27ff45979f931f54384dea059f
+- id: klar_inversion_fija_30_dias_sin_membresia
+  institution_id: klar
+  name: Inversión Fija 30 días (sin membresía)
+  term_days: 30
+  conditions: Sin membresía; no se puede retirar hasta el vencimiento; monto mínimo $100.
+  min_amount: '100'
+  max_amount: null
+  rate_kind: fija
+  compounding: weekly
+  source_url: https://www.klar.mx/inversion
+  format: html
+  pattern: |-
+    Membresia Klar Cuenta [0-9]{1,2}(?:\.[0-9]{1,2})?% Inversión Flexible [0-9]{1,2}(?:\.[0-9]{1,2})?% Inversión Fija 7 días [0-9]{1,2}(?:\.[0-9]{1,2})?% Inversión Fija 30 días (?P<rate>[0-9]{1,2}(?:\.[0-9]{1,2})?)% Inversión Fija 90 días [0-9]{1,2}(?:\.[0-9]{1,2})?% Inversión Fija 180 días [0-9]{1,2}(?:\.[0-9]{1,2})?% Inversión Fija 365 días [0-9]{1,2}(?:\.[0-9]{1,2})?% Membresia Klar Plus y Platino Cuenta [0-9]{1,2}(?:\.[0-9]{1,2})?% Inversiones [0-9]{1,2}(?:\.[0-9]{1,2})?% Inversión Fija 7 días [0-9]{1,2}(?:\.[0-9]{1,2})?% Inversión Fija 30 días [0-9]{1,2}(?:\.[0-9]{1,2})?% Inversión Fija 90 días [0-9]{1,2}(?:\.[0-9]{1,2})?% Inversión Fija 180 días [0-9]{1,2}(?:\.[0-9]{1,2})?% Inversión Fija 365 días [0-9]{1,2}(?:\.[0-9]{1,2})?% \*Tasa Fija aplicable a una inversión mínima de \$100 pesos\.
+  requires:
+  - Tasa Fija aplicable a una inversión mínima de \$100 pesos\.
+  - Pago Semanales Semanales Retiro Disponible No Disponible
+  cross_check:
+    url: https://www.klar.mx/inversion
+    format: html
+    pattern: |-
+      A 30 días recibes el (?P<rate>[0-9]{1,2}(?:\.[0-9]{1,2})?)% anual y [0-9]{1,2}(?:\.[0-9]{1,2})?% con Klar Plus
+  context_fingerprints:
+    pattern: 28009bf5e641c8945b0170846f95ae5f80434254ecb72487ea474f3382a968ca
+    requires:
+    - aa9454300c56a041b902c4e5dc3e5c819215182d1fb543999b41572e6e2c61a0
+    - d20faa13c4730342c60def6227f1f0abe4ca43bdd193d1e1a02b6bb4bb8d4ff9
+    cross_check: 0243d5d61b0afae5d87f3e4d851c96e283db3f27ff45979f931f54384dea059f
+- id: klar_inversion_fija_90_dias_klar_plus_platino
+  institution_id: klar
+  name: Inversión Fija 90 días (Klar Plus/Platino)
+  term_days: 90
+  conditions: |-
+    Membresía Klar Plus o Platino; tasa fija; intereses semanales; no retiro hasta vencimiento; monto mínimo $100.
+  min_amount: '100'
+  max_amount: null
+  rate_kind: fija
+  compounding: weekly
+  source_url: https://www.klar.mx/inversion
+  format: html
+  pattern: |-
+    Membresia Klar Plus y Platino Cuenta [0-9]{1,2}(?:\.[0-9]{1,2})?% Inversiones [0-9]{1,2}(?:\.[0-9]{1,2})?% Inversión Fija 7 días [0-9]{1,2}(?:\.[0-9]{1,2})?% Inversión Fija 30 días [0-9]{1,2}(?:\.[0-9]{1,2})?% Inversión Fija 90 días (?P<rate>[0-9]{1,2}(?:\.[0-9]{1,2})?)% Inversión Fija 180 días [0-9]{1,2}(?:\.[0-9]{1,2})?% Inversión Fija 365 días [0-9]{1,2}(?:\.[0-9]{1,2})?% \*Tasa Fija aplicable a una inversión mínima de \$100 pesos\.
+  requires:
+  - Tasa Fija aplicable a una inversión mínima de \$100 pesos\.
+  - Pago Semanales Semanales Retiro Disponible No Disponible
+  cross_check:
+    url: https://www.klar.mx/inversion
+    format: html
+    pattern: |-
+      A 90 días \(3 meses\) recibes el [0-9]{1,2}(?:\.[0-9]{1,2})?% anual y (?P<rate>[0-9]{1,2}(?:\.[0-9]{1,2})?)% con Klar Plus
+  context_fingerprints:
+    pattern: 504aa936c3bc7015009e9df7f460e544dc8d50cfa6c58dcef5eb13b37ff27862
+    requires:
+    - aa9454300c56a041b902c4e5dc3e5c819215182d1fb543999b41572e6e2c61a0
+    - d20faa13c4730342c60def6227f1f0abe4ca43bdd193d1e1a02b6bb4bb8d4ff9
+    cross_check: ff0c6eef0e517664996d00589ac69f415d61dfbd720b191bfee4c61fa98c2d5e
+- id: klar_inversion_fija_90_dias_sin_membresia
+  institution_id: klar
+  name: Inversión Fija 90 días (sin membresía)
+  term_days: 90
+  conditions: Sin membresía; no se puede retirar hasta el vencimiento; monto mínimo $100.
+  min_amount: '100'
+  max_amount: null
+  rate_kind: fija
+  compounding: weekly
+  source_url: https://www.klar.mx/inversion
+  format: html
+  pattern: |-
+    Membresia Klar Cuenta [0-9]{1,2}(?:\.[0-9]{1,2})?% Inversión Flexible [0-9]{1,2}(?:\.[0-9]{1,2})?% Inversión Fija 7 días [0-9]{1,2}(?:\.[0-9]{1,2})?% Inversión Fija 30 días [0-9]{1,2}(?:\.[0-9]{1,2})?% Inversión Fija 90 días (?P<rate>[0-9]{1,2}(?:\.[0-9]{1,2})?)% Inversión Fija 180 días [0-9]{1,2}(?:\.[0-9]{1,2})?% Inversión Fija 365 días [0-9]{1,2}(?:\.[0-9]{1,2})?% Membresia Klar Plus y Platino Cuenta [0-9]{1,2}(?:\.[0-9]{1,2})?% Inversiones [0-9]{1,2}(?:\.[0-9]{1,2})?% Inversión Fija 7 días [0-9]{1,2}(?:\.[0-9]{1,2})?% Inversión Fija 30 días [0-9]{1,2}(?:\.[0-9]{1,2})?% Inversión Fija 90 días [0-9]{1,2}(?:\.[0-9]{1,2})?% Inversión Fija 180 días [0-9]{1,2}(?:\.[0-9]{1,2})?% Inversión Fija 365 días [0-9]{1,2}(?:\.[0-9]{1,2})?% \*Tasa Fija aplicable a una inversión mínima de \$100 pesos\.
+  requires:
+  - Tasa Fija aplicable a una inversión mínima de \$100 pesos\.
+  - Pago Semanales Semanales Retiro Disponible No Disponible
+  cross_check:
+    url: https://www.klar.mx/inversion
+    format: html
+    pattern: |-
+      A 90 días \(3 meses\) recibes el (?P<rate>[0-9]{1,2}(?:\.[0-9]{1,2})?)% anual y [0-9]{1,2}(?:\.[0-9]{1,2})?% con Klar Plus
+  context_fingerprints:
+    pattern: 28009bf5e641c8945b0170846f95ae5f80434254ecb72487ea474f3382a968ca
+    requires:
+    - aa9454300c56a041b902c4e5dc3e5c819215182d1fb543999b41572e6e2c61a0
+    - d20faa13c4730342c60def6227f1f0abe4ca43bdd193d1e1a02b6bb4bb8d4ff9
+    cross_check: ff0c6eef0e517664996d00589ac69f415d61dfbd720b191bfee4c61fa98c2d5e
+- id: klar_inversion_fija_365_dias_klar_plus_platino
+  institution_id: klar
+  name: Inversión Fija 365 días (Klar Plus/Platino)
+  term_days: 365
+  conditions: |-
+    Membresía Klar Plus o Platino; tasa fija; intereses semanales; no retiro hasta vencimiento; monto mínimo $100.
+  min_amount: '100'
+  max_amount: null
+  rate_kind: fija
+  compounding: weekly
+  source_url: https://www.klar.mx/inversion
+  format: html
+  pattern: |-
+    Membresia Klar Plus y Platino Cuenta [0-9]{1,2}(?:\.[0-9]{1,2})?% Inversiones [0-9]{1,2}(?:\.[0-9]{1,2})?% Inversión Fija 7 días [0-9]{1,2}(?:\.[0-9]{1,2})?% Inversión Fija 30 días [0-9]{1,2}(?:\.[0-9]{1,2})?% Inversión Fija 90 días [0-9]{1,2}(?:\.[0-9]{1,2})?% Inversión Fija 180 días [0-9]{1,2}(?:\.[0-9]{1,2})?% Inversión Fija 365 días (?P<rate>[0-9]{1,2}(?:\.[0-9]{1,2})?)% \*Tasa Fija aplicable a una inversión mínima de \$100 pesos\.
+  requires:
+  - Tasa Fija aplicable a una inversión mínima de \$100 pesos\.
+  - Pago Semanales Semanales Retiro Disponible No Disponible
+  cross_check:
+    url: https://www.klar.mx/inversion
+    format: html
+    pattern: |-
+      A 365 días \(12 meses\) recibes el [0-9]{1,2}(?:\.[0-9]{1,2})?% anual y (?P<rate>[0-9]{1,2}(?:\.[0-9]{1,2})?)% con Klar Plus
+  context_fingerprints:
+    pattern: 504aa936c3bc7015009e9df7f460e544dc8d50cfa6c58dcef5eb13b37ff27862
+    requires:
+    - aa9454300c56a041b902c4e5dc3e5c819215182d1fb543999b41572e6e2c61a0
+    - d20faa13c4730342c60def6227f1f0abe4ca43bdd193d1e1a02b6bb4bb8d4ff9
+    cross_check: 26b980145d77833bf4255ea7c15535cfd1bb8d3e9fa3cd06a0b075ddd43a9275
+- id: klar_inversion_fija_365_dias_sin_membresia
+  institution_id: klar
+  name: Inversión Fija 365 días (sin membresía)
+  term_days: 365
+  conditions: Sin membresía; no se puede retirar hasta el vencimiento; monto mínimo $100.
+  min_amount: '100'
+  max_amount: null
+  rate_kind: fija
+  compounding: weekly
+  source_url: https://www.klar.mx/inversion
+  format: html
+  pattern: |-
+    Membresia Klar Cuenta [0-9]{1,2}(?:\.[0-9]{1,2})?% Inversión Flexible [0-9]{1,2}(?:\.[0-9]{1,2})?% Inversión Fija 7 días [0-9]{1,2}(?:\.[0-9]{1,2})?% Inversión Fija 30 días [0-9]{1,2}(?:\.[0-9]{1,2})?% Inversión Fija 90 días [0-9]{1,2}(?:\.[0-9]{1,2})?% Inversión Fija 180 días [0-9]{1,2}(?:\.[0-9]{1,2})?% Inversión Fija 365 días (?P<rate>[0-9]{1,2}(?:\.[0-9]{1,2})?)% Membresia Klar Plus y Platino Cuenta [0-9]{1,2}(?:\.[0-9]{1,2})?% Inversiones [0-9]{1,2}(?:\.[0-9]{1,2})?% Inversión Fija 7 días [0-9]{1,2}(?:\.[0-9]{1,2})?% Inversión Fija 30 días [0-9]{1,2}(?:\.[0-9]{1,2})?% Inversión Fija 90 días [0-9]{1,2}(?:\.[0-9]{1,2})?% Inversión Fija 180 días [0-9]{1,2}(?:\.[0-9]{1,2})?% Inversión Fija 365 días [0-9]{1,2}(?:\.[0-9]{1,2})?% \*Tasa Fija aplicable a una inversión mínima de \$100 pesos\.
+  requires:
+  - Tasa Fija aplicable a una inversión mínima de \$100 pesos\.
+  - Pago Semanales Semanales Retiro Disponible No Disponible
+  cross_check:
+    url: https://www.klar.mx/inversion
+    format: html
+    pattern: |-
+      A 365 días \(12 meses\) recibes el (?P<rate>[0-9]{1,2}(?:\.[0-9]{1,2})?)% anual y [0-9]{1,2}(?:\.[0-9]{1,2})?% con Klar Plus
+  context_fingerprints:
+    pattern: 28009bf5e641c8945b0170846f95ae5f80434254ecb72487ea474f3382a968ca
+    requires:
+    - aa9454300c56a041b902c4e5dc3e5c819215182d1fb543999b41572e6e2c61a0
+    - d20faa13c4730342c60def6227f1f0abe4ca43bdd193d1e1a02b6bb4bb8d4ff9
+    cross_check: 26b980145d77833bf4255ea7c15535cfd1bb8d3e9fa3cd06a0b075ddd43a9275
+- id: stori_stori_apartados_a_la_vista
+  institution_id: stori
+  name: Stori Apartados (a la vista)
+  term_days: null
+  conditions: |-
+    El rendimiento diario sólo se genera sobre el saldo apartado en "Stori Apartados"; monto mínimo $25.72.
+  min_amount: '25.72'
+  max_amount: null
+  rate_kind: fija
+  compounding: daily
+  source_url: https://www.storicard.com/stori-cuentamas
+  format: html
+  link_only: true
+  link_only_reason: The saved page keeps the only leaflet link inside a hidden block; no visible evidence passage can be fingerprinted.
+- id: stori_stori_inversion_30_dias
+  institution_id: stori
+  name: Stori Inversión+ 30 días
+  term_days: 30
+  conditions: Plazo fijo 30 días; pago de intereses al vencimiento; monto mínimo $100.
+  min_amount: '100'
+  max_amount: null
+  rate_kind: fija
+  compounding: at_term
+  source_url: https://www.storicard.com/stori-cuentamas
+  format: html
+  link_only: true
+  link_only_reason: The saved page keeps the only leaflet link inside a hidden block; no visible evidence passage can be fingerprinted.
+- id: stori_stori_inversion_90_dias
+  institution_id: stori
+  name: Stori Inversión+ 90 días
+  term_days: 90
+  conditions: Plazo fijo 90 días; pago de intereses al vencimiento; monto mínimo $100.
+  min_amount: '100'
+  max_amount: null
+  rate_kind: fija
+  compounding: at_term
+  source_url: https://www.storicard.com/stori-cuentamas
+  format: html
+  link_only: true
+  link_only_reason: The saved page keeps the only leaflet link inside a hidden block; no visible evidence passage can be fingerprinted.
+- id: stori_stori_inversion_360_dias
+  institution_id: stori
+  name: Stori Inversión+ 360 días
+  term_days: 360
+  conditions: Plazo fijo 360 días; pago de intereses al vencimiento; monto mínimo $100; aplican restricciones.
+  min_amount: '100'
+  max_amount: null
+  rate_kind: fija
+  compounding: at_term
+  source_url: https://www.storicard.com/stori-cuentamas
+  format: html
+  link_only: true
+  link_only_reason: The saved page keeps the only leaflet link inside a hidden block; no visible evidence passage can be fingerprinted.
+- id: uala_cuenta_con_rendimiento_tasa_plus_mas_alta
+  institution_id: uala
+  name: Cuenta con rendimiento – Tasa Plus Más Alta
+  term_days: null
+  conditions: |-
+    Tasa Plus más alta: consumo o nómina mínima de $6,000 MXN al mes; saldo diario mínimo $100; tope $30,000 para generar rendimientos; la meta se reinicia cada mes; la ruta de nómina requiere tener activa la portabilidad de nómina en Ualá; la tasa más alta aplica sólo después de alcanzar la meta y dura hasta el final del mes.
+  min_amount: '100'
+  max_amount: '30000'
+  rate_kind: fija
+  compounding: daily
+  source_url: https://www.uala.mx/cuenta-con-rendimiento
+  format: html
+  pattern: |-
+    GAT Tasa Plus Más Alta\. Tasa de rendimiento (?P<rate>[0-9]{1,2}(?:\.[0-9]{1,2})?)% anual fija, antes de impuestos, GAT NOMINAL (?P<gat_nominal>-?[0-9]{1,2}(?:\.[0-9]{1,2})?)% y GAT REAL (?P<gat_real>-?[0-9]{1,2}(?:\.[0-9]{1,2})?)%, antes de impuestos\. Saldo diario mínimo de \$100\.00 M\.N\., previo a acreditar un consumo mínimo de \$6,000\.00 M\.N\., y hasta por un saldo máximo de \$30,000\.00 M\.N\. para generar rendimientos\.
+  requires:
+  - Cuenta con rendimiento
+  - La meta se reinicia cada mes
+  - Ten activa la portabilidad de tu nómina en Ualá
+  - La tasa se mantiene hasta el último día del mes\.
+  valid_until_pattern: Oferta vigente al (?P<valid_until>[0-9]{1,2} de [a-záéíóúü]{3,20} de [0-9]{4})
+  context_fingerprints:
+    pattern: 502ecd0e002b5e6d6a8044bf47cf673c156c0cdd79eaa46510d714b7e1ca314f
+    requires:
+    - 2ba65e4e1430dd1053fa34a2aa85640b8437e6bf874de49d4561bfc3d03f5c7d
+    - 13ba54c0db3964bcfe8e80cd535658a878b278367d39fd41d8609ac48c8f17fe
+    - cba59d700d1f85e7adc3c3abc9f7c9d85dfbd3baf8d726a4d73b77df3765057b
+    - 82a276a24faed754f3a29865a5e76cb11ca9243eb8d73febe21fa97b40d5001a
+    valid_until: dfbb5dd7f329b7a977453d7d0713934b20b2873ac8c502a64a2acc2172950ece
+- id: uala_cuenta_con_rendimiento_tasa_plus
+  institution_id: uala
+  name: Cuenta con rendimiento – Tasa Plus
+  term_days: null
+  conditions: |-
+    Tasa Plus: consumo o nómina de $3,000 MXN al mes; saldo diario mínimo $100; tope $30,000; la meta se reinicia cada mes; la ruta de nómina requiere tener activa la portabilidad de nómina en Ualá; la tasa más alta aplica sólo después de alcanzar la meta y dura hasta el final del mes.
+  min_amount: '100'
+  max_amount: '30000'
+  rate_kind: fija
+  compounding: daily
+  source_url: https://www.uala.mx/cuenta-con-rendimiento
+  format: html
+  pattern: |-
+    GAT Tasa Plus\. Tasa de rendimiento (?P<rate>[0-9]{1,2}(?:\.[0-9]{1,2})?)% anual fija, antes de impuestos, GAT NOMINAL (?P<gat_nominal>-?[0-9]{1,2}(?:\.[0-9]{1,2})?)% y GAT REAL (?P<gat_real>-?[0-9]{1,2}(?:\.[0-9]{1,2})?)%, antes de impuestos\. Saldo diario mínimo de \$100\.00 M\.N\., previo a acreditar un consumo mínimo de \$3,000\.00 M\.N\., y hasta por un saldo máximo de \$30,000\.00 M\.N\. para generar rendimientos\.
+  requires:
+  - Cuenta con rendimiento
+  - La meta se reinicia cada mes
+  - Ten activa la portabilidad de tu nómina en Ualá
+  - La tasa se mantiene hasta el último día del mes\.
+  valid_until_pattern: Oferta vigente al (?P<valid_until>[0-9]{1,2} de [a-záéíóúü]{3,20} de [0-9]{4})
+  context_fingerprints:
+    pattern: 6181bd190420d4e1267e36694da4e7f1c9b4b2a8057c851dd87a274eee5f9794
+    requires:
+    - 2ba65e4e1430dd1053fa34a2aa85640b8437e6bf874de49d4561bfc3d03f5c7d
+    - 13ba54c0db3964bcfe8e80cd535658a878b278367d39fd41d8609ac48c8f17fe
+    - cba59d700d1f85e7adc3c3abc9f7c9d85dfbd3baf8d726a4d73b77df3765057b
+    - 82a276a24faed754f3a29865a5e76cb11ca9243eb8d73febe21fa97b40d5001a
+    valid_until: dfbb5dd7f329b7a977453d7d0713934b20b2873ac8c502a64a2acc2172950ece
+- id: uala_cuenta_con_rendimiento_tasa_base
+  institution_id: uala
+  name: Cuenta con rendimiento – Tasa Base
+  term_days: null
+  conditions: |-
+    Tasa base sin meta de consumo o nómina; saldo diario mínimo $100; tope $30,000; rendimientos diarios.
+  min_amount: '100'
+  max_amount: '30000'
+  rate_kind: fija
+  compounding: daily
+  source_url: https://www.uala.mx/cuenta-con-rendimiento
+  format: html
+  pattern: |-
+    GAT Tasa Base\. Tasa de rendimiento (?P<rate>[0-9]{1,2}(?:\.[0-9]{1,2})?)% anual fija, antes de impuestos, GAT NOMINAL (?P<gat_nominal>-?[0-9]{1,2}(?:\.[0-9]{1,2})?)% y GAT REAL (?P<gat_real>-?[0-9]{1,2}(?:\.[0-9]{1,2})?)%, antes de impuestos\. Saldo diario mínimo de \$100\.00 M\.N\. y hasta por un saldo máximo de \$30,000\.00 M\.N\. para generar rendimientos\.
+  requires:
+  - Cuenta con rendimiento
+  - La meta se reinicia cada mes
+  - rendimientos diarios
+  valid_until_pattern: Oferta vigente al (?P<valid_until>[0-9]{1,2} de [a-záéíóúü]{3,20} de [0-9]{4})
+  context_fingerprints:
+    pattern: 4c879d5bf50a39ffba66107af8411925c6c3a161d90bde3e09c2231eeb4253f7
+    requires:
+    - 2ba65e4e1430dd1053fa34a2aa85640b8437e6bf874de49d4561bfc3d03f5c7d
+    - 13ba54c0db3964bcfe8e80cd535658a878b278367d39fd41d8609ac48c8f17fe
+    - 5ad027c4c7263eb88bcd5770367dcd44c117fe61de6f564df9220cdd8631d183
+    valid_until: dfbb5dd7f329b7a977453d7d0713934b20b2873ac8c502a64a2acc2172950ece
+- id: uala_reserva_a_plazo_365_dias
+  institution_id: uala
+  name: Reserva a plazo 365 días
+  term_days: 365
+  conditions: Tasa fija anual; monto mínimo para obtener la tasa $10; monto máximo acumulado $3,000,000; disponible para mayores de 18 años con la cuenta habilitada; el dinero no puede retirarse ni la reserva cancelarse antes del vencimiento.
+  min_amount: '10'
+  max_amount: '3000000'
+  rate_kind: fija
+  compounding: at_term
+  source_url: https://www.uala.mx/reserva-a-plazo
+  format: html
+  pattern: |-
+    folleto informativo de reserva a plazo\. Tasa de rendimiento (?P<rate>[0-9]{1,2}(?:\.[0-9]{1,2})?)% anual fija, antes de impuestos\. GAT NOMINAL (?P<gat_nominal>-?[0-9]{1,2}(?:\.[0-9]{1,2})?)% y GAT REAL (?P<gat_real>-?[0-9]{1,2}(?:\.[0-9]{1,2})?)% antes de impuestos, monto mínimo para obtener la tasa \$10\.00 M\.N\., a un plazo de 365 días\.
+  requires:
+  - Reserva a plazo
+  - Puedes apartar desde \$10
+  - \$3,000,000 MXN
+  - Está disponible para mayores de 18 años con la cuenta habilitada\.
+  - no es posible cancelarla ni retirar antes\.
+  valid_until_pattern: |-
+    Calculado el [0-9]{1,2} de [a-záéíóúü]{3,20} de [0-9]{4} y oferta vigente al (?P<valid_until>[0-9]{1,2} de [a-záéíóúü]{3,20} de [0-9]{4})
+  context_fingerprints:
+    pattern: 7e47ede516b389cd56d504da67890bbb4ff139346c91b7e5f381266143b05004
+    requires:
+    - 157e7d27136567a45f2eb271b72950dae23908fa9d57eee8d9f9cccc02a709f0
+    - a8842bd74b767451c691983d4d7029d4dc71db82995a1ba4b958aac0db9f45f5
+    - 3cbce78d492e40d1de9219522d7b15189f91e88c36f9d5ea3bacffc1eea20afc
+    - e6116080d33d66d3ccff407fa9b6f5b1b3c2a4ad93e269873324fa94649bd49c
+    - b2b1e1c40586458fcca733282f8158ab638ace3548f1031d495c7ac597397538
+    valid_until: 7688a32914aa1f8cbfb02a3fd44668cda5006f6d3be45fe7dd6a834bb7d44b91
+- id: hey_ahorro_hey_a_la_vista
+  institution_id: hey_banco
+  name: Ahorro Hey (a la vista)
+  term_days: null
+  conditions: |-
+    Rendimiento anual garantizado; sin plazos forzosos; retirar, pausar, cancelar o editar cuando se quiera; hasta 5 metas.
+  min_amount: '1'
+  max_amount: '3000000'
+  rate_kind: fija
+  compounding: daily
+  source_url: https://banco.hey.inc/universo-hey/ahorra-e-invierte/ahorro-hey
+  format: html
+  link_only: true
+  link_only_reason: |-
+    The page's GAT footnote names Cuenta Hey Plus, not Ahorro Hey, so it is not certain they are the same product.
+- id: hey_inversion_hey_28_dias_fan_hey_hey_pro
+  institution_id: hey_banco
+  name: Inversión Hey 28 días – Fan Hey / Hey Pro
+  term_days: 28
+  conditions: Exclusivo clientes Hey Pro y Membresía Fan; tasa por tiempo limitado; rango $1,000 a $50,000,000; al vencimiento se decide retirar o reinvertir; sin comisiones.
+  min_amount: '1000'
+  max_amount: '50000000'
+  rate_kind: promocional
+  # compounding inferred from the published GAT
+  compounding: monthly
+  source_url: https://banco.hey.inc/universo-hey/ahorra-e-invierte/inversion-hey
+  format: html
+  pattern: |-
+    \*Tasa exclusiva para clientes Hey Pro y Membresía Fan\. Hey Pro / Fan Hey 28 días Ganancia Anual Total: GAT nominal (?P<gat_nominal>-?[0-9]{1,2}(?:\.[0-9]{1,2})?)% / GAT real (?P<gat_real>-?[0-9]{1,2}(?:\.[0-9]{1,2})?)% antes de impuestos por un rango de \$1,000 a \$50,000,000 de pesos y un periodo de 28 días\. La GAT real es el rendimiento que obtendría después de descontar la inflación estimada\. Cálculo realizado el [0-9]{1,2} de [a-záéíóúü]{3,20} de [0-9]{4}\. Tasa de Rendimiento Anual Fija (?P<rate>[0-9]{1,2}(?:\.[0-9]{1,2})?)% antes de impuestos\.
+  requires:
+  - Inversión Hey
+  - por tiempo limitado
+  expected_warnings:
+  - por tiempo limitado
+  context_fingerprints:
+    pattern: 01fd71597d74d41d130d7b2d48878de58d47bf97d6ae766c3eb963ad2027b290
+    requires:
+    - c33efd099907088d207a822d5a512762b74f0dfccefc132721c8f618e2a728a0
+    - fd3d68dbd6da2166af815c7c15bb7cc0fd2ac3bb31f0fb9f370f40f3fe340bb1
+- id: hey_inversion_hey_28_dias_cliente_hey
+  institution_id: hey_banco
+  name: Inversión Hey 28 días – Cliente Hey
+  term_days: 28
+  conditions: Sin membresía Fan/Hey Pro; rango $1,000 a $50,000,000; al vencimiento se decide retirar o reinvertir; sin comisiones.
+  min_amount: '1000'
+  max_amount: '50000000'
+  rate_kind: fija
+  # compounding inferred from the published GAT
+  compounding: monthly
+  source_url: https://banco.hey.inc/universo-hey/ahorra-e-invierte/inversion-hey
+  format: html
+  pattern: |-
+    Cliente Hey 28 días Ganancia Anual Total: GAT nominal (?P<gat_nominal>-?[0-9]{1,2}(?:\.[0-9]{1,2})?)% / GAT real (?P<gat_real>-?[0-9]{1,2}(?:\.[0-9]{1,2})?)% antes de impuestos por un rango de \$1,000 a \$50,000,000 de pesos y un periodo de 28 días\. La GAT real es el rendimiento que obtendría después de descontar la inflación estimada\. Cálculo realizado el [0-9]{1,2} de [a-záéíóúü]{3,20} de [0-9]{4}\. Tasa de Rendimiento Anual Fija (?P<rate>[0-9]{1,2}(?:\.[0-9]{1,2})?)% antes de impuestos\.
+  requires:
+  - Inversión Hey
+  context_fingerprints:
+    pattern: da28bad044b866e51447d20c748641e20b3c9ab88ec4e5b4ac500dcc5bf4aa74
+    requires:
+    - c33efd099907088d207a822d5a512762b74f0dfccefc132721c8f618e2a728a0
+- id: openbank_apartados_open_primeros_30_000_con_compra
+  institution_id: openbank
+  name: Apartados Open – primeros $30,000 con compra
+  term_days: null
+  conditions: |-
+    Tasa promocional: una compra, pago de servicios o recarga al mes con tarjeta Openbank; sin plazo; sin comisiones.
+  min_amount: '0.01'
+  max_amount: '30000'
+  rate_kind: promocional
+  compounding: daily
+  source_url: https://www.openbank.mx/cuenta-debito-open-plus
+  format: pdf
+  link_only: true
+  link_only_reason: |-
+    The HTML page has the purchase condition but no GAT; the linked leaflet is served from assets.santandermedia.com, outside openbank.mx official domains, and has no purchase condition.
+- id: openbank_apartados_open_tasa_ordinaria_hasta_1_000_000
+  institution_id: openbank
+  name: Apartados Open – tasa ordinaria hasta $1,000,000
+  term_days: null
+  conditions: Tasa ordinaria sin condición de compra; sin vencimiento ni plazo definido; sin comisiones.
+  min_amount: '0.01'
+  max_amount: '1000000'
+  rate_kind: fija
+  compounding: daily
+  source_url: https://www.openbank.mx/cuenta-debito-open-plus
+  format: pdf
+  link_only: true
+  link_only_reason: |-
+    The HTML page has no GAT and its leaflet link points to assets.santandermedia.com, outside openbank.mx official domains; address of the document not found inside the official domains.
+- id: openbank_apartados_open_saldo_mayor_a_1_000_000
+  institution_id: openbank
+  name: Apartados Open – saldo mayor a $1,000,000
+  term_days: null
+  conditions: Tasa ordinaria; sin vencimiento ni plazo definido; sin comisiones.
+  min_amount: '1000000.01'
+  max_amount: null
+  rate_kind: fija
+  compounding: daily
+  source_url: https://www.openbank.mx/cuenta-debito-open-plus
+  format: pdf
+  link_only: true
+  link_only_reason: |-
+    The HTML page has no GAT and its leaflet link points to assets.santandermedia.com, outside openbank.mx official domains; address of the document not found inside the official domains.
+- id: revolut_rendimientos_diarios_planes_plus_premium_metal_ultra
+  institution_id: revolut
+  name: Rendimientos Diarios – planes Plus/Premium/Metal/Ultra
+  term_days: null
+  conditions: |-
+    Solo con un plan de paga (Plus, Premium, Metal o Ultra) y mientras lo pagues; Premium cuesta $1,788 + IVA al año y Metal $4,188 + IVA.
+  min_amount: '0.01'
+  max_amount: '25000'
+  rate_kind: fija
+  compounding: daily
+  source_url: https://www.revolut.com/es-MX/legal/instantaccesssavingspromotion/
+  format: pdf
+  link_only: true
+  link_only_reason: |-
+    The official savings promotion terms say the rate applies to all plans while current help limits it to paid plans; contradictory official pages.
+- id: revolut_rendimientos_diarios_plan_estandar_con_tasa_mejorada
+  institution_id: revolut
+  name: Rendimientos Diarios – Plan Estándar con tasa mejorada
+  term_days: null
+  conditions: |-
+    Plan Estándar; tasa mejorada 30 días al abrir o tras 4 pagos elegibles de al menos $50 cada uno en 30 días y agregar la tarjeta a Google Pay o Apple Pay; si no se cumplen, aplica la tasa estándar.
+  min_amount: null
+  max_amount: '25000'
+  rate_kind: promocional
+  compounding: daily
+  source_url: |-
+    https://help.revolut.com/es-MX/help/app-features/savings-vaults/question-how-do-savings-conditions-work/
+  format: html
+  link_only: true
+  link_only_reason: |-
+    The help page publishes no GAT and no second passage, and does not state an on-demand or withdrawal term.
+- id: revolut_rendimientos_diarios_plan_estandar_base
+  institution_id: revolut
+  name: Rendimientos Diarios – Plan Estándar base
+  term_days: null
+  conditions: Plan Estándar sin pagos elegibles; tasa estándar anual fija antes de impuestos hasta $25,000.
+  min_amount: null
+  max_amount: '25000'
+  rate_kind: fija
+  compounding: daily
+  source_url: |-
+    https://help.revolut.com/es-MX/help/app-features/savings-vaults/question-how-do-savings-conditions-work/
+  format: html
+  link_only: true
+  link_only_reason: |-
+    The help page publishes no GAT and no second passage, and does not state an on-demand or withdrawal term.
+- id: plata_plata_cuenta_primeros_20_000_con_plata
+  institution_id: plata
+  name: Plata Cuenta – primeros $20,000 con Plata+
+  term_days: null
+  conditions: Clientes inscritos en el Programa Plata+; tasa sobre los primeros $20,000.
+  min_amount: null
+  max_amount: '20000'
+  rate_kind: fija
+  # compounding inferred from the published GAT
+  compounding: monthly
+  source_url: https://bancoplata.mx/es/cuenta
+  format: html
+  pattern: |-
+    Tasa Anual Fija: (?P<rate>[0-9]{1,2}(?:\.[0-9]{1,2})?)%\. GAT Nominal (?P<gat_nominal>-?[0-9]{1,2}(?:\.[0-9]{1,2})?)% y GAT Real (?P<gat_real>-?[0-9]{1,2}(?:\.[0-9]{1,2})?)%\. Antes de impuestos\. GAT: Ganancia Anual Total\. La GAT Real es el rendimiento que obtendría después de descontar la inflación estimada\. Calculada el [0-9]{1,2} de [a-záéíóúü]{3,20} de [0-9]{4}\. La tasa mencionada estará vigente a partir del día [0-9]{1,2} de [a-záéíóúü]{3,20} de [0-9]{4}, y se mantendrá vigente hasta en tanto Banco Plata, S\.A\., notifique un cambio a la misma\. Tasa de Plata Cuenta para clientes inscritos en el Programa Plata\+\.
+  guard_until: 'Tasa Anual Fija promocional:'
+  requires:
+  - sobre los primeros \$20,000 con Plata\+
+  context_fingerprints:
+    pattern: 2a6ba135ca67191758deadf1921cc5a709cef9f97fa767426982c249a2d24583
+    requires:
+    - 39021e03e10b0b9c037ac2e2e9ed80bcbc0152a28ebb2aac83180fa759d30a3d
+- id: plata_ahorro_flexible_con_plata
+  institution_id: plata
+  name: Ahorro Flexible con Plata+
+  term_days: null
+  conditions: Clientes del Programa Plata+; sin monto máximo.
+  min_amount: null
+  max_amount: null
+  rate_kind: fija
+  # compounding inferred from the published GAT
+  compounding: monthly
+  source_url: https://bancoplata.mx/es/cuenta
+  format: html
+  pattern: |-
+    Tasa Anual Fija: (?P<rate>[0-9]{1,2}(?:\.[0-9]{1,2})?)%\. GAT Nominal (?P<gat_nominal>-?[0-9]{1,2}(?:\.[0-9]{1,2})?)% y GAT Real (?P<gat_real>-?[0-9]{1,2}(?:\.[0-9]{1,2})?)%\. Antes de impuestos\. GAT: Ganancia Anual Total\. La GAT Real es el rendimiento que obtendría después de descontar la inflación estimada\. Calculada al [0-9]{1,2} de [a-záéíóúü]{3,20} de [0-9]{4}\. La tasa mencionada estará vigente a partir del día [0-9]{1,2} de [a-záéíóúü]{3,20} de [0-9]{4}, y se mantendrá vigente hasta en tanto Banco Plata, S\.A\., notifique un cambio a la misma\. Tasa de Ahorro Flexible para clientes inscritos en el Programa Plata\+\.
+  guard_until: '“Ahorro Ultra”.'
+  requires:
+  - Ahorro Flexible
+  context_fingerprints:
+    pattern: 6e6bfd75c803fc32ada00a3209cddc6904e0e84a68d6b859f3be42214e0a362a
+    requires:
+    - 8f1c325a6a657436c1640a9b07215559de4b6d8c534aff388b5025e7d6bc40aa
+- id: kapital_inversion_pagare_28_dias_1_000_49_999_99
+  institution_id: kapital_bank
+  name: Inversión Pagaré 28 días ($1,000-$49,999.99)
+  term_days: 28
+  conditions: Pagaré; tasa fija bruta anual antes de impuestos; rango de inversión $1,000-$49,999.99; sujeta al cumplimiento del perfil de cliente y condiciones de elegibilidad.
+  min_amount: '1000'
+  max_amount: '49999.99'
+  rate_kind: fija
+  # compounding inferred from the published GAT
+  compounding: at_term
+  source_url: https://kapital.com/recursos/nuestras-tasas
+  format: html
+  pattern: |-
+    Pagaré Tasas Monto Inferior Monto Superior 7 Días 28 Días 60 Días 90 Días 180 Días 270 Días 360 Días\* 720 Días \$1,000\.00 \$49,999\.99 [0-9]{1,2}(?:\.[0-9]{1,2})?%\*? (?P<rate>[0-9]{1,2}(?:\.[0-9]{1,2})?)%\*? [0-9]{1,2}(?:\.[0-9]{1,2})?%\*? [0-9]{1,2}(?:\.[0-9]{1,2})?%\*? [0-9]{1,2}(?:\.[0-9]{1,2})?%\*? [0-9]{1,2}(?:\.[0-9]{1,2})?%\*? [0-9]{1,2}(?:\.[0-9]{1,2})?%\*? [0-9]{1,2}(?:\.[0-9]{1,2})?%\*?
+  gat_pattern: |-
+    (?:Ganancia Anual Total Nominal Antes de impuestos solo para fines informativos\. Monto Inferior Monto Superior 1 Día 7 Días 28 Días 60 Días 90 Días 180 Días 270 Días 360 Días 720 Días \$1,000\.00 \$49,999\.99 -?[0-9]{1,2}(?:\.[0-9]{1,2})?% -?[0-9]{1,2}(?:\.[0-9]{1,2})?% (?P<gat_nominal>-?[0-9]{1,2}(?:\.[0-9]{1,2})?)% -?[0-9]{1,2}(?:\.[0-9]{1,2})?% -?[0-9]{1,2}(?:\.[0-9]{1,2})?% -?[0-9]{1,2}(?:\.[0-9]{1,2})?% -?[0-9]{1,2}(?:\.[0-9]{1,2})?% -?[0-9]{1,2}(?:\.[0-9]{1,2})?% -?[0-9]{1,2}(?:\.[0-9]{1,2})?%)|(?:Ganancia Anual Total Real Antes de impuestos solo para fines informativos\. Monto Inferior Monto Superior 1 Día 7 Días 28 Días 60 Días 90 Días 180 Días 270 Días 360 Días 720 Días \$1,000\.00 \$49,999\.99 -?[0-9]{1,2}(?:\.[0-9]{1,2})?% -?[0-9]{1,2}(?:\.[0-9]{1,2})?% (?P<gat_real>-?[0-9]{1,2}(?:\.[0-9]{1,2})?)% -?[0-9]{1,2}(?:\.[0-9]{1,2})?% -?[0-9]{1,2}(?:\.[0-9]{1,2})?% -?[0-9]{1,2}(?:\.[0-9]{1,2})?% -?[0-9]{1,2}(?:\.[0-9]{1,2})?% -?[0-9]{1,2}(?:\.[0-9]{1,2})?% -?[0-9]{1,2}(?:\.[0-9]{1,2})?%)
+  requires:
+  - Las tasas son anuales y fijas durante el plazo invertido
+  - La contratación está sujeta al cumplimiento del perfil de cliente y condiciones de elegibilidad
+  - a un plazo de 7 días
+  valid_until_pattern: vigente hasta el (?P<valid_until>[0-9]{1,2} de [a-záéíóúü]{1,20} de [0-9]{4})
+  context_fingerprints:
+    pattern: fc515b0febff77ba8042c56a48a28478f265a22c6e42362b859f5e375dd4f6e5
+    gat_pattern: 246294d471bf1be2e9645d265834f5da0f1d2886fc98a461ea17e1cef63a0a7e
+    requires:
+    - d9e86dbbbe4b11c99024b8ec11b245c77a6e37e6c2b4b423d840a6b233d2f788
+    - b77a37fb5d8e2b9e066b24a990b159d45f24943f569822586bb97f21a293ccd4
+    - 5082393e8e1e3f3313567b1c6d1c49bcd3e586ba270e23ad2694fce74f27a279
+    valid_until: 7fc5de3d108d156c199d12bed09c00e9b55724ace7b7cbbaca6fa915378908de
+- id: kapital_inversion_pagare_90_dias_1_000_49_999_99
+  institution_id: kapital_bank
+  name: Inversión Pagaré 90 días ($1,000-$49,999.99)
+  term_days: 90
+  conditions: Pagaré; tasa fija bruta anual antes de impuestos; rango de inversión $1,000-$49,999.99; sujeta al cumplimiento del perfil de cliente y condiciones de elegibilidad.
+  min_amount: '1000'
+  max_amount: '49999.99'
+  rate_kind: fija
+  # compounding inferred from the published GAT
+  compounding: at_term
+  source_url: https://kapital.com/recursos/nuestras-tasas
+  format: html
+  pattern: |-
+    Pagaré Tasas Monto Inferior Monto Superior 7 Días 28 Días 60 Días 90 Días 180 Días 270 Días 360 Días\* 720 Días \$1,000\.00 \$49,999\.99 [0-9]{1,2}(?:\.[0-9]{1,2})?%\*? [0-9]{1,2}(?:\.[0-9]{1,2})?%\*? [0-9]{1,2}(?:\.[0-9]{1,2})?%\*? (?P<rate>[0-9]{1,2}(?:\.[0-9]{1,2})?)%\*? [0-9]{1,2}(?:\.[0-9]{1,2})?%\*? [0-9]{1,2}(?:\.[0-9]{1,2})?%\*? [0-9]{1,2}(?:\.[0-9]{1,2})?%\*? [0-9]{1,2}(?:\.[0-9]{1,2})?%\*?
+  gat_pattern: |-
+    (?:Ganancia Anual Total Nominal Antes de impuestos solo para fines informativos\. Monto Inferior Monto Superior 1 Día 7 Días 28 Días 60 Días 90 Días 180 Días 270 Días 360 Días 720 Días \$1,000\.00 \$49,999\.99 -?[0-9]{1,2}(?:\.[0-9]{1,2})?% -?[0-9]{1,2}(?:\.[0-9]{1,2})?% -?[0-9]{1,2}(?:\.[0-9]{1,2})?% -?[0-9]{1,2}(?:\.[0-9]{1,2})?% (?P<gat_nominal>-?[0-9]{1,2}(?:\.[0-9]{1,2})?)% -?[0-9]{1,2}(?:\.[0-9]{1,2})?% -?[0-9]{1,2}(?:\.[0-9]{1,2})?% -?[0-9]{1,2}(?:\.[0-9]{1,2})?% -?[0-9]{1,2}(?:\.[0-9]{1,2})?%)|(?:Ganancia Anual Total Real Antes de impuestos solo para fines informativos\. Monto Inferior Monto Superior 1 Día 7 Días 28 Días 60 Días 90 Días 180 Días 270 Días 360 Días 720 Días \$1,000\.00 \$49,999\.99 -?[0-9]{1,2}(?:\.[0-9]{1,2})?% -?[0-9]{1,2}(?:\.[0-9]{1,2})?% -?[0-9]{1,2}(?:\.[0-9]{1,2})?% -?[0-9]{1,2}(?:\.[0-9]{1,2})?% (?P<gat_real>-?[0-9]{1,2}(?:\.[0-9]{1,2})?)% -?[0-9]{1,2}(?:\.[0-9]{1,2})?% -?[0-9]{1,2}(?:\.[0-9]{1,2})?% -?[0-9]{1,2}(?:\.[0-9]{1,2})?% -?[0-9]{1,2}(?:\.[0-9]{1,2})?%)
+  requires:
+  - Las tasas son anuales y fijas durante el plazo invertido
+  - La contratación está sujeta al cumplimiento del perfil de cliente y condiciones de elegibilidad
+  - a un plazo de 7 días
+  valid_until_pattern: vigente hasta el (?P<valid_until>[0-9]{1,2} de [a-záéíóúü]{1,20} de [0-9]{4})
+  context_fingerprints:
+    pattern: fc515b0febff77ba8042c56a48a28478f265a22c6e42362b859f5e375dd4f6e5
+    gat_pattern: 246294d471bf1be2e9645d265834f5da0f1d2886fc98a461ea17e1cef63a0a7e
+    requires:
+    - d9e86dbbbe4b11c99024b8ec11b245c77a6e37e6c2b4b423d840a6b233d2f788
+    - b77a37fb5d8e2b9e066b24a990b159d45f24943f569822586bb97f21a293ccd4
+    - 5082393e8e1e3f3313567b1c6d1c49bcd3e586ba270e23ad2694fce74f27a279
+    valid_until: 7fc5de3d108d156c199d12bed09c00e9b55724ace7b7cbbaca6fa915378908de
+- id: kapital_inversion_pagare_360_dias_desde_1_000
+  institution_id: kapital_bank
+  name: Inversión Pagaré 360 días ($1,000-$49,999.99)
+  term_days: 360
+  conditions: |-
+    Pagaré; tasa fija bruta anual antes de impuestos; rango de inversión $1,000-$49,999.99; sujeta a perfil de cliente y condiciones de elegibilidad.
+  min_amount: '1000'
+  max_amount: '49999.99'
+  rate_kind: fija
+  # compounding inferred from the published GAT
+  compounding: at_term
+  source_url: https://kapital.com/recursos/nuestras-tasas
+  format: html
+  pattern: |-
+    Pagaré Tasas Monto Inferior Monto Superior 7 Días 28 Días 60 Días 90 Días 180 Días 270 Días 360 Días\* 720 Días \$1,000\.00 \$49,999\.99 [0-9]{1,2}(?:\.[0-9]{1,2})?%\*? [0-9]{1,2}(?:\.[0-9]{1,2})?%\*? [0-9]{1,2}(?:\.[0-9]{1,2})?%\*? [0-9]{1,2}(?:\.[0-9]{1,2})?%\*? [0-9]{1,2}(?:\.[0-9]{1,2})?%\*? [0-9]{1,2}(?:\.[0-9]{1,2})?%\*? (?P<rate>[0-9]{1,2}(?:\.[0-9]{1,2})?)%\*? [0-9]{1,2}(?:\.[0-9]{1,2})?%\*?
+  gat_pattern: |-
+    (?:Ganancia Anual Total Nominal Antes de impuestos solo para fines informativos\. Monto Inferior Monto Superior 1 Día 7 Días 28 Días 60 Días 90 Días 180 Días 270 Días 360 Días 720 Días \$1,000\.00 \$49,999\.99 -?[0-9]{1,2}(?:\.[0-9]{1,2})?% -?[0-9]{1,2}(?:\.[0-9]{1,2})?% -?[0-9]{1,2}(?:\.[0-9]{1,2})?% -?[0-9]{1,2}(?:\.[0-9]{1,2})?% -?[0-9]{1,2}(?:\.[0-9]{1,2})?% -?[0-9]{1,2}(?:\.[0-9]{1,2})?% -?[0-9]{1,2}(?:\.[0-9]{1,2})?% (?P<gat_nominal>-?[0-9]{1,2}(?:\.[0-9]{1,2})?)% -?[0-9]{1,2}(?:\.[0-9]{1,2})?%)|(?:Ganancia Anual Total Real Antes de impuestos solo para fines informativos\. Monto Inferior Monto Superior 1 Día 7 Días 28 Días 60 Días 90 Días 180 Días 270 Días 360 Días 720 Días \$1,000\.00 \$49,999\.99 -?[0-9]{1,2}(?:\.[0-9]{1,2})?% -?[0-9]{1,2}(?:\.[0-9]{1,2})?% -?[0-9]{1,2}(?:\.[0-9]{1,2})?% -?[0-9]{1,2}(?:\.[0-9]{1,2})?% -?[0-9]{1,2}(?:\.[0-9]{1,2})?% -?[0-9]{1,2}(?:\.[0-9]{1,2})?% -?[0-9]{1,2}(?:\.[0-9]{1,2})?% (?P<gat_real>-?[0-9]{1,2}(?:\.[0-9]{1,2})?)% -?[0-9]{1,2}(?:\.[0-9]{1,2})?%)
+  requires:
+  - Las tasas son anuales y fijas durante el plazo invertido
+  - La contratación está sujeta al cumplimiento del perfil de cliente y condiciones de elegibilidad
+  valid_until_pattern: vigente hasta el (?P<valid_until>[0-9]{1,2} de [a-záéíóúü]{1,20} de [0-9]{4})
+  context_fingerprints:
+    pattern: fc515b0febff77ba8042c56a48a28478f265a22c6e42362b859f5e375dd4f6e5
+    gat_pattern: 246294d471bf1be2e9645d265834f5da0f1d2886fc98a461ea17e1cef63a0a7e
+    requires:
+    - d9e86dbbbe4b11c99024b8ec11b245c77a6e37e6c2b4b423d840a6b233d2f788
+    - b77a37fb5d8e2b9e066b24a990b159d45f24943f569822586bb97f21a293ccd4
+    valid_until: 7fc5de3d108d156c199d12bed09c00e9b55724ace7b7cbbaca6fa915378908de
+- id: didi_didi_cuenta_primeros_10_000
+  institution_id: didi_cuenta
+  name: DiDi Cuenta – primeros $10,000
+  term_days: null
+  conditions: |-
+    Cuenta de depósitos de J.P. Sofiexpress S.A. de C.V. S.F.P.; primeros $10,000 del saldo; sin comisiones, saldo mínimo ni plazos forzosos; tope de depósitos 3,000 UDIS al mes (~$25,000).
+  min_amount: null
+  max_amount: '10000'
+  rate_kind: fija
+  compounding: daily
+  source_url: https://web.didiglobal.com/mx/jpsofiexpress/didi-cuenta/
+  format: html
+  link_only: true
+  link_only_reason: The saved page keeps the needed legal text inside a hidden block; no visible evidence passage can be fingerprinted.
+- id: didi_didi_cuenta_resto_del_saldo
+  institution_id: didi_cuenta
+  name: DiDi Cuenta – resto del saldo
+  term_days: null
+  conditions: |-
+    Cuenta de depósitos de J.P. Sofiexpress S.A. de C.V. S.F.P.; saldo que excede $10,000; sin compras mínimas, depósitos obligatorios ni membresías; tope de depósitos 3,000 UDIS al mes (~$25,000).
+  min_amount: '10000.01'
+  max_amount: null
+  rate_kind: fija
+  compounding: daily
+  source_url: https://web.didiglobal.com/mx/jpsofiexpress/didi-cuenta/
+  format: html
+  link_only: true
+  link_only_reason: The saved page keeps the needed legal text inside a hidden block; no visible evidence passage can be fingerprinted.
+- id: finsus_inversion_plazo_fijo_360_dias
+  institution_id: finsus
+  name: Inversión Plazo Fijo 360 días
+  term_days: 360
+  conditions: |-
+    Tasa anual fija antes de impuestos; monto mínimo $100; protegido por el Fondo de Protección hasta 25,000 UDIS.
+  min_amount: '100'
+  max_amount: null
+  rate_kind: fija
+  # compounding inferred from the published GAT
+  compounding: at_term
+  source_url: https://finsus.mx/personas/inversiones
+  format: html
+  link_only: true
+  link_only_reason: |-
+    The simulator shows 8.69% for a $500,000 investment (yield $43,450); the page says rates are valid only for the stated amounts, so that rate cannot be attributed to the $100 minimum.
+- id: finsus_mis_metas_apartado_a_la_vista
+  institution_id: finsus
+  name: Mis Metas (apartado a la vista)
+  term_days: null
+  conditions: |-
+    Abona o retira desde $1.00 cuando quieras; disponibilidad 24/7; sin comisiones; monto mínimo para abonar $1.00; sin límite de reglas de ahorro por meta.
+  min_amount: '1'
+  max_amount: null
+  rate_kind: no_dice
+  compounding: daily
+  source_url: https://finsus.mx/personas/metas
+  format: html
+  link_only: true
+  link_only_reason: |-
+    The page publishes no GAT and no second passage, and puts the rate and conditions in separate sections more than 600 characters apart.
+- id: kubo_kubo_plazofijo_30_dias
+  institution_id: kubo
+  name: kubo.plazofijo 30 días
+  term_days: 30
+  conditions: kubo.plazofijo; tasa anual fija antes de impuestos; monto mínimo $50.
+  min_amount: '50'
+  max_amount: '1000000000'
+  rate_kind: fija
+  compounding: at_term
+  source_url: https://www.kubofinanciero.com/ley-transparencia/kubo-plazofijo-tasas
+  format: json
+  link_only: true
+  link_only_reason: address of the document not found
+- id: kubo_kubo_plazofijo_3_meses_90_dias
+  institution_id: kubo
+  name: kubo.plazofijo 3 meses (90 días)
+  term_days: 90
+  conditions: kubo.plazofijo; tasa anual fija antes de impuestos; monto mínimo $50.
+  min_amount: '50'
+  max_amount: '1000000000'
+  rate_kind: fija
+  compounding: at_term
+  source_url: https://www.kubofinanciero.com/ley-transparencia/kubo-plazofijo-tasas
+  format: json
+  link_only: true
+  link_only_reason: address of the document not found
+- id: kubo_kubo_plazofijo_1_ano_365_dias
+  institution_id: kubo
+  name: kubo.plazofijo 1 año (365 días)
+  term_days: 365
+  conditions: kubo.plazofijo; tasa anual fija antes de impuestos; monto mínimo $50.
+  min_amount: '50'
+  max_amount: '1000000000'
+  rate_kind: fija
+  compounding: at_term
+  source_url: https://www.kubofinanciero.com/ley-transparencia/kubo-plazofijo-tasas
+  format: json
+  link_only: true
+  link_only_reason: address of the document not found
+- id: bbva_pagare_digital_28_dias_2_000_49_999_99
+  institution_id: bbva
+  name: Pagaré Digital 28 días ($2,000-$49,999.99)
+  term_days: 28
+  conditions: Tramo mínimo de monto; tasa fija anual; tasas revisables diariamente.
+  min_amount: '2000'
+  max_amount: '49999.99'
+  rate_kind: fija
+  compounding: at_term
+  source_url: https://www.bbva.mx/personas/productos/inversion/inversion-a-plazo.html
+  format: pdf
+  link_only: true
+  link_only_reason: |-
+    The linked Tasas y GAT PDF is the real document, but its extracted table headers are in scrambled order and its tier is labeled '$2 mil a $49 mil', so minimum, maximum, rate and GAT cannot be linked in one bounded passage.
+- id: bbva_pagare_digital_91_dias_2_000_49_999_99
+  institution_id: bbva
+  name: Pagaré Digital 91 días ($2,000-$49,999.99)
+  term_days: 91
+  conditions: Tramo mínimo de monto; tasa fija anual; tasas revisables diariamente.
+  min_amount: '2000'
+  max_amount: '49999.99'
+  rate_kind: fija
+  compounding: at_term
+  source_url: https://www.bbva.mx/personas/productos/inversion/inversion-a-plazo.html
+  format: pdf
+  link_only: true
+  link_only_reason: |-
+    The linked Tasas y GAT PDF is the real document, but its extracted table headers are in scrambled order and its tier is labeled '$2 mil a $49 mil', so minimum, maximum, rate and GAT cannot be linked in one bounded passage.
+- id: bbva_pagare_tradicional_360_dias_2_000_49_999_99
+  institution_id: bbva
+  name: Pagaré Tradicional 360 días ($2,000-$49,999.99)
+  term_days: 360
+  conditions: Tramo mínimo de monto; tasa fija anual; tasas revisables diariamente.
+  min_amount: '2000'
+  max_amount: '49999.99'
+  rate_kind: fija
+  compounding: at_term
+  source_url: https://www.bbva.mx/personas/productos/inversion/inversion-a-plazo.html
+  format: pdf
+  link_only: true
+  link_only_reason: |-
+    The linked Tasas y GAT PDF is the real document, but its extracted table headers are in scrambled order and its tier is labeled '$2 mil a $49 mil', so minimum, maximum, rate and GAT cannot be linked in one bounded passage.
+- id: inbursa_pagare_inbursa_28_dias
+  institution_id: inbursa
+  name: Pagaré Inbursa 28 días
+  term_days: 28
+  conditions: |-
+    Pagaré Inbursa; tramo mínimo $30,000-$199,999.99; tasa fija antes de impuestos; requiere cuenta Inversión Múltiple Inbursa, Cuenta con Sanborns o Cuenta con Walmart activa; retiro sólo al vencimiento.
+  min_amount: '30000'
+  max_amount: '199999.99'
+  rate_kind: fija
+  compounding: at_term
+  source_url: https://www.inbursa.com/sites/gfi/cuenta-pagareinbursa
+  format: html
+  pattern: |-
+    Tasa bruta Monto de Inversión Pagaré 28 Pagaré 91 Pagaré 182 Pagaré 360 De \$30,000\.00 a \$199,999\.99 (?P<rate>[0-9]{1,2}(?:\.[0-9]{1,2})?)% [0-9]{1,2}(?:\.[0-9]{1,2})?% [0-9]{1,2}(?:\.[0-9]{1,2})?% [0-9]{1,2}(?:\.[0-9]{1,2})?%
+  gat_pattern: |-
+    GAT Monto de Inversión Pagaré 28 Pagaré 91 Pagaré 182 Pagaré 360 De \$30,000\.00 a \$199,999\.99 GN (?P<gat_nominal>-?[0-9]{1,2}(?:\.[0-9]{1,2})?)% GR (?P<gat_real>-?[0-9]{1,2}(?:\.[0-9]{1,2})?)% GN -?[0-9]{1,2}(?:\.[0-9]{1,2})?% GR -?[0-9]{1,2}(?:\.[0-9]{1,2})?% GN -?[0-9]{1,2}(?:\.[0-9]{1,2})?% GR -?[0-9]{1,2}(?:\.[0-9]{1,2})?% GN -?[0-9]{1,2}(?:\.[0-9]{1,2})?% GR -?[0-9]{1,2}(?:\.[0-9]{1,2})?%
+  requires:
+  - Pagaré Inbursa
+  - 'Depósito inicial mínimo: \$30,000 M\.N\. Plazos: 28, 91, 182 y 360 días\.'
+  - Tasa Fija antes de impuestos expresada en forma anual
+  - |-
+    Cuenta activa: Tener una cuenta Inversión Múltiple Inbursa, Cuenta con Sanborns o Cuenta con Walmart activa\.
+  - Los retiros podrán realizarse únicamente en el plazo pactado
+  valid_until_pattern: Vigentes del [0-9]{1,2} al (?P<valid_until>[0-9]{1,2} de [a-záéíóúü]{1,20} de [0-9]{4})
+  context_fingerprints:
+    pattern: c8766313fac5e5041df0824e2d58bec24e7571eb0bd9fbb57c9a57c5876f05a1
+    gat_pattern: b06eed0a857fdaae2421aca5a810a30be1c977751c42e6e4d08fea24be375f75
+    requires:
+    - 10df0e3727a6f5fb4574edb9adfed5c1f3709a5c6bb6a204dd947d26bb043c8d
+    - f0394e9de09cbcf84f08d73d06ae89a58533ce94e4687ff0bec3f6e507fba166
+    - 22989641d9d883d3ff23e33fa39f2e6aa29ebcbb51ce7806cf9360fb62b311fe
+    - de30ef339ab5ae6941260d4f5cadd170e638947d0a51a74527073042cf4da969
+    - f70e6347528b0fe9e16912e07fdcff8e098cd3b2f69cf1caa1d2b0744c5ab8a8
+    valid_until: a9c9a324f14430cbe0362c7e16b7a34fdc7efedf03a1c378a690bfa2f1295240
+- id: inbursa_pagare_inbursa_91_dias
+  institution_id: inbursa
+  name: Pagaré Inbursa 91 días
+  term_days: 91
+  conditions: |-
+    Pagaré Inbursa; tramo mínimo $30,000-$199,999.99; tasa fija antes de impuestos; requiere cuenta Inversión Múltiple Inbursa, Cuenta con Sanborns o Cuenta con Walmart activa; retiro sólo al vencimiento.
+  min_amount: '30000'
+  max_amount: '199999.99'
+  rate_kind: fija
+  compounding: at_term
+  source_url: https://www.inbursa.com/sites/gfi/cuenta-pagareinbursa
+  format: html
+  pattern: |-
+    Tasa bruta Monto de Inversión Pagaré 28 Pagaré 91 Pagaré 182 Pagaré 360 De \$30,000\.00 a \$199,999\.99 [0-9]{1,2}(?:\.[0-9]{1,2})?% (?P<rate>[0-9]{1,2}(?:\.[0-9]{1,2})?)% [0-9]{1,2}(?:\.[0-9]{1,2})?% [0-9]{1,2}(?:\.[0-9]{1,2})?%
+  gat_pattern: |-
+    GAT Monto de Inversión Pagaré 28 Pagaré 91 Pagaré 182 Pagaré 360 De \$30,000\.00 a \$199,999\.99 GN -?[0-9]{1,2}(?:\.[0-9]{1,2})?% GR -?[0-9]{1,2}(?:\.[0-9]{1,2})?% GN (?P<gat_nominal>-?[0-9]{1,2}(?:\.[0-9]{1,2})?)% GR (?P<gat_real>-?[0-9]{1,2}(?:\.[0-9]{1,2})?)% GN -?[0-9]{1,2}(?:\.[0-9]{1,2})?% GR -?[0-9]{1,2}(?:\.[0-9]{1,2})?% GN -?[0-9]{1,2}(?:\.[0-9]{1,2})?% GR -?[0-9]{1,2}(?:\.[0-9]{1,2})?%
+  requires:
+  - Pagaré Inbursa
+  - 'Depósito inicial mínimo: \$30,000 M\.N\. Plazos: 28, 91, 182 y 360 días\.'
+  - Tasa Fija antes de impuestos expresada en forma anual
+  - |-
+    Cuenta activa: Tener una cuenta Inversión Múltiple Inbursa, Cuenta con Sanborns o Cuenta con Walmart activa\.
+  - Los retiros podrán realizarse únicamente en el plazo pactado
+  valid_until_pattern: Vigentes del [0-9]{1,2} al (?P<valid_until>[0-9]{1,2} de [a-záéíóúü]{1,20} de [0-9]{4})
+  context_fingerprints:
+    pattern: c8766313fac5e5041df0824e2d58bec24e7571eb0bd9fbb57c9a57c5876f05a1
+    gat_pattern: b06eed0a857fdaae2421aca5a810a30be1c977751c42e6e4d08fea24be375f75
+    requires:
+    - 10df0e3727a6f5fb4574edb9adfed5c1f3709a5c6bb6a204dd947d26bb043c8d
+    - f0394e9de09cbcf84f08d73d06ae89a58533ce94e4687ff0bec3f6e507fba166
+    - 22989641d9d883d3ff23e33fa39f2e6aa29ebcbb51ce7806cf9360fb62b311fe
+    - de30ef339ab5ae6941260d4f5cadd170e638947d0a51a74527073042cf4da969
+    - f70e6347528b0fe9e16912e07fdcff8e098cd3b2f69cf1caa1d2b0744c5ab8a8
+    valid_until: a9c9a324f14430cbe0362c7e16b7a34fdc7efedf03a1c378a690bfa2f1295240
+- id: inbursa_pagare_inbursa_360_dias
+  institution_id: inbursa
+  name: Pagaré Inbursa 360 días
+  term_days: 360
+  conditions: |-
+    Pagaré Inbursa; tramo mínimo $30,000-$199,999.99; tasa fija antes de impuestos; requiere cuenta Inversión Múltiple Inbursa, Cuenta con Sanborns o Cuenta con Walmart activa; retiro sólo al vencimiento.
+  min_amount: '30000'
+  max_amount: '199999.99'
+  rate_kind: fija
+  compounding: at_term
+  source_url: https://www.inbursa.com/sites/gfi/cuenta-pagareinbursa
+  format: html
+  pattern: |-
+    Tasa bruta Monto de Inversión Pagaré 28 Pagaré 91 Pagaré 182 Pagaré 360 De \$30,000\.00 a \$199,999\.99 [0-9]{1,2}(?:\.[0-9]{1,2})?% [0-9]{1,2}(?:\.[0-9]{1,2})?% [0-9]{1,2}(?:\.[0-9]{1,2})?% (?P<rate>[0-9]{1,2}(?:\.[0-9]{1,2})?)%
+  gat_pattern: |-
+    GAT Monto de Inversión Pagaré 28 Pagaré 91 Pagaré 182 Pagaré 360 De \$30,000\.00 a \$199,999\.99 GN -?[0-9]{1,2}(?:\.[0-9]{1,2})?% GR -?[0-9]{1,2}(?:\.[0-9]{1,2})?% GN -?[0-9]{1,2}(?:\.[0-9]{1,2})?% GR -?[0-9]{1,2}(?:\.[0-9]{1,2})?% GN -?[0-9]{1,2}(?:\.[0-9]{1,2})?% GR -?[0-9]{1,2}(?:\.[0-9]{1,2})?% GN (?P<gat_nominal>-?[0-9]{1,2}(?:\.[0-9]{1,2})?)% GR (?P<gat_real>-?[0-9]{1,2}(?:\.[0-9]{1,2})?)%
+  requires:
+  - Pagaré Inbursa
+  - 'Depósito inicial mínimo: \$30,000 M\.N\. Plazos: 28, 91, 182 y 360 días\.'
+  - Tasa Fija antes de impuestos expresada en forma anual
+  - |-
+    Cuenta activa: Tener una cuenta Inversión Múltiple Inbursa, Cuenta con Sanborns o Cuenta con Walmart activa\.
+  - Los retiros podrán realizarse únicamente en el plazo pactado
+  valid_until_pattern: Vigentes del [0-9]{1,2} al (?P<valid_until>[0-9]{1,2} de [a-záéíóúü]{1,20} de [0-9]{4})
+  context_fingerprints:
+    pattern: c8766313fac5e5041df0824e2d58bec24e7571eb0bd9fbb57c9a57c5876f05a1
+    gat_pattern: b06eed0a857fdaae2421aca5a810a30be1c977751c42e6e4d08fea24be375f75
+    requires:
+    - 10df0e3727a6f5fb4574edb9adfed5c1f3709a5c6bb6a204dd947d26bb043c8d
+    - f0394e9de09cbcf84f08d73d06ae89a58533ce94e4687ff0bec3f6e507fba166
+    - 22989641d9d883d3ff23e33fa39f2e6aa29ebcbb51ce7806cf9360fb62b311fe
+    - de30ef339ab5ae6941260d4f5cadd170e638947d0a51a74527073042cf4da969
+    - f70e6347528b0fe9e16912e07fdcff8e098cd3b2f69cf1caa1d2b0744c5ab8a8
+    valid_until: a9c9a324f14430cbe0362c7e16b7a34fdc7efedf03a1c378a690bfa2f1295240
+- id: compartamos_inversiones_compartamos_360_dias
+  institution_id: compartamos
+  name: Inversiones Compartamos 360 días
+  term_days: 360
+  conditions: Tasa anual fija antes de impuestos; inversión mínima $1,000 a un año; requiere ser mayor de 18 años, identificación oficial (INE) y tener una cuenta Mis Ahorros Compartamos; pago de rendimientos e intereses al concluir el plazo contratado; protegida por el IPAB.
+  min_amount: '1000'
+  max_amount: null
+  rate_kind: fija
+  # compounding inferred from the published GAT
+  compounding: monthly
+  source_url: https://www.compartamos.com.mx/cuentas/inversiones-compartamos
+  format: html
+  pattern: |-
+    Finanzas transparentes Tasa de interés anual fija (?P<rate>[0-9]{1,2}(?:\.[0-9]{1,2})?)% antes de impuestos Para ser beneficiado con esta tasa se requiere de una inversión mínima de \$1,000 MXN a un plazo de un año\. \*GAT Nominal (?P<gat_nominal>-?[0-9]{1,2}(?:\.[0-9]{1,2})?)% antes de impuestos \*\*GAT Real (?P<gat_real>-?[0-9]{1,2}(?:\.[0-9]{1,2})?)% antes de impuestos
+  requires:
+  - Inversiones Compartamos
+  - Ser mayor de 18 años\.
+  - Identificación oficial \(INE\)\.
+  - Tener una cuenta Mis Ahorros Compartamos\.
+  valid_until_pattern: Vigencia (?P<valid_until>[0-9]{1,2} de [a-záéíóúü]{1,20} de [0-9]{4})
+  context_fingerprints:
+    pattern: c0a179709f2e03a750010ba76698e305440a99917da517c3acea6d3dd7ee20fe
+    requires:
+    - e868eaa5c43faae549e3cbe28436441278d07b47b467839b52e99464832c581e
+    - f252c9d7bede66d51b3c1d6032906e8b882b2b5353306c758ea43667d26e20fe
+    - c0a3bb7f6c0755b35a986f3c8d587620deb84ec9a02b146b6a6c3bc965b767f2
+    - 2f87425b100b6a50bab5a5f179917e61dbaa195c324f2ec555221fd5af267bf9
+    valid_until: 952eff7f2ea762cf1c623e90fd4a320242050f4719e69e221436e5a8b486eafe
