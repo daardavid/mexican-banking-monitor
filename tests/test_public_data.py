@@ -655,7 +655,7 @@ def test_check_public_data_rejects_unknown_kind_and_invalid_json(tmp_path: Path)
         ["check-public-data", "--kind", "otro", "--new", str(valid)],
     )
     assert unknown.exit_code == 1
-    assert "tasas or banxico" in unknown.output
+    assert "--kind must be" in unknown.output
 
 
 def _workflow(name: str) -> tuple[str, dict[str, object]]:

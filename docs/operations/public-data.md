@@ -1,19 +1,24 @@
 # Public data files
 
-Two small public files are refreshed by GitHub Actions and read by the static site:
+Three small public files are refreshed by GitHub Actions and read by the static site:
 
 - `tasas.json` is refreshed every Monday by `Read savings rates`.
 - `banxico.json` is refreshed every day by `Read Banxico indicators`.
+- `tarjetas.json` is refreshed weekly by `Read Banxico credit cards`; see
+  `docs/operations/banxico-cards-public.md`.
 
-Both files are published in the orphan branch `datos` of this repository. The branch holds
-only `tasas.json`, `banxico.json`, and a short `README.md`. They are ordinary public data:
-they contain no personal data, database credentials, or API tokens. The raw Banxico response
-and CSV are never uploaded or published; only the built `banxico.json` is.
+All files are published in the orphan branch `datos` of this repository. The branch holds
+only `tasas.json`, `banxico.json`, `tarjetas.json`, `cambios-tarjetas.json`, and a short
+`README.md`. They are ordinary public data: they contain no personal data, database
+credentials, or API tokens. The raw Banxico response and CSV are never uploaded or published;
+only the built JSON files are.
 
 Public URLs:
 
 - https://raw.githubusercontent.com/daardavid/mexican-banking-monitor/datos/tasas.json
 - https://raw.githubusercontent.com/daardavid/mexican-banking-monitor/datos/banxico.json
+- https://raw.githubusercontent.com/daardavid/mexican-banking-monitor/datos/tarjetas.json
+- https://raw.githubusercontent.com/daardavid/mexican-banking-monitor/datos/cambios-tarjetas.json
 
 ## Commands
 
@@ -22,7 +27,10 @@ mbm read-savings-rates --output rates.json --state state.json
 mbm export-public-rates --rates rates.json --output tasas.json
 mbm read-banxico --from 2021-01 --to YYYY-MM --output banxico.csv --save-response response.json
 mbm export-public-banxico --response response.json --read-on YYYY-MM-DD --output banxico.json
-mbm check-public-data --kind tasas|banxico --new FILE [--current FILE]
+mbm download-banxico-cards --output cards
+mbm read-banxico-cards --files cards --output tarjetas.csv
+mbm export-public-cards --cards tarjetas.csv --output tarjetas.json [--force]
+mbm check-public-data --kind tasas|banxico|tarjetas --new FILE [--current FILE]
 ```
 
 `export-public-rates` validates `rates.json` and removes `cita`; all other fields and the JSON
@@ -56,12 +64,16 @@ clear message. The workflow script runs this gate before touching the `datos` br
   included. It exports and uploads only `banxico.json` as the `banxico` artifact. Its
   `publish` job has `contents: write` only at job level and uses no secrets.
 
-Both workflows share the concurrency group `public-data` with `cancel-in-progress: false`.
+`read-banxico-cards.yml` runs weekly on Wednesdays at 15:23 UTC and by `workflow_dispatch`;
+its scheduled runs stay off until repository variable `AUTO_CARDS` equals `on`, and manual
+runs publish only when the boolean `publish` input is checked. All three workflows share the
+concurrency group `public-data` with `cancel-in-progress: false`.
 The shared script `scripts/publish_public_data.sh` takes the file that the workflow downloaded, gets the
 current file from branch `datos` (a missing branch is created as an orphan branch on the
 first publication; any other fetch failure stops), runs `mbm check-public-data`, replaces
-only its own file, commits as `github-actions[bot]`, and pushes only to `datos` without
-force. If a push is rejected it fetches once and retries once; a conflict fails for review.
+only its own file (and for tarjetas writes the same-month history in the same commit), commits
+as `github-actions[bot]`, and pushes only to `datos` without force. If a push is rejected it
+fetches once and retries once; a conflict fails for review.
 Top-level permissions remain read-only and there are no `pull_request` or
 `pull_request_target` triggers. If `BANXICO_API_KEY` is missing, the `read` job prints a
 `::warning::` naming the secret and where to add it, finishes successfully, and the `publish`

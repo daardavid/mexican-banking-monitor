@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import calendar
 import contextlib
+import csv
+import io
 import json
 import os
 import re
@@ -108,11 +111,11 @@ class BanxicoDocument:
     inflacion: BanxicoSeries
 
 
-def _reject_constant(value: str) -> object:
+def reject_json_constant(value: str) -> object:
     raise PublicDataError(f"JSON contains a non-finite number: {value}")
 
 
-def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+def unique_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
     result: dict[str, object] = {}
     for key, value in pairs:
         if key in result:
@@ -121,7 +124,7 @@ def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
     return result
 
 
-def _parse_json_bytes(raw: bytes, *, label: str) -> object:
+def parse_json_bytes(raw: bytes, *, label: str) -> object:
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError:
@@ -129,8 +132,8 @@ def _parse_json_bytes(raw: bytes, *, label: str) -> object:
     try:
         return json.loads(
             text,
-            object_pairs_hook=_unique_object,
-            parse_constant=_reject_constant,
+            object_pairs_hook=unique_json_object,
+            parse_constant=reject_json_constant,
         )
     except PublicDataError:
         raise
@@ -138,19 +141,38 @@ def _parse_json_bytes(raw: bytes, *, label: str) -> object:
         raise PublicDataError(f"{label}: file is not valid JSON") from None
 
 
-def _read_json_file(path: Path, *, label: str, enforce_size: bool) -> object:
+def read_file_bytes(
+    path: Path,
+    *,
+    label: str,
+    max_bytes: int | None = None,
+) -> bytes:
+    """Read a regular input file, rejecting symbolic links and oversized files."""
     if path.is_symlink():
-        raise PublicDataError(f"{label}: refusing symlinked file {path}")
+        raise PublicDataError(f"{label}: input must not be a symlink: {path}")
     try:
         raw = path.read_bytes()
     except OSError:
         raise PublicDataError(f"{label}: could not read {path}") from None
-    if enforce_size and len(raw) >= MAX_PUBLIC_FILE_BYTES:
+    if max_bytes is not None and len(raw) >= max_bytes:
+        if max_bytes == MAX_PUBLIC_FILE_BYTES:
+            raise PublicDataError(
+                f"{label}: file is {len(raw)} bytes; it must be under 1 MB "
+                f"({MAX_PUBLIC_FILE_BYTES} bytes)"
+            )
         raise PublicDataError(
-            f"{label}: file is {len(raw)} bytes; it must be under 1 MB "
-            f"({MAX_PUBLIC_FILE_BYTES} bytes)"
+            f"{label}: file is {len(raw)} bytes; it must be under {max_bytes} bytes"
         )
-    return _parse_json_bytes(raw, label=label)
+    return raw
+
+
+def read_json_file(path: Path, *, label: str, enforce_size: bool) -> object:
+    raw = read_file_bytes(
+        path,
+        label=label,
+        max_bytes=MAX_PUBLIC_FILE_BYTES if enforce_size else None,
+    )
+    return parse_json_bytes(raw, label=label)
 
 
 def _mapping(value: object, label: str) -> dict[str, object]:
@@ -235,8 +257,6 @@ def _decimal(
 
 
 # Public names of the strict JSON helpers shared with other public export modules.
-parse_json_bytes = _parse_json_bytes
-read_json_file = _read_json_file
 mapping = _mapping
 list_value = _list
 exact_keys = _exact_keys
@@ -268,6 +288,28 @@ def _https_url(mapping: dict[str, object], key: str, label: str) -> str:
         or parts.password is not None
     ):
         raise PublicDataError(f"{label}: {key} must be an absolute https URL")
+    return value
+
+
+def _http_url(mapping: dict[str, object], key: str, label: str) -> str:
+    value = mapping[key]
+    if not isinstance(value, str) or not value:
+        raise PublicDataError(f"{label}: {key} must be an http or https URL")
+    if _PRINTABLE_URL_FORBIDDEN.search(value) is not None:
+        raise PublicDataError(f"{label}: {key} must be an http or https URL without spaces")
+    try:
+        parts = urlsplit(value)
+    except ValueError:
+        raise PublicDataError(f"{label}: {key} must be an absolute http or https URL") from None
+    if (
+        parts.scheme not in {"http", "https"}
+        or not parts.hostname
+        or parts.username is not None
+        or parts.password is not None
+    ):
+        raise PublicDataError(
+            f"{label}: {key} must be an absolute http or https URL without credentials"
+        )
     return value
 
 
@@ -636,7 +678,7 @@ def check_tasas_file(
     official_domains: dict[str, tuple[str, ...]],
     today: date,
 ) -> RatesDocument:
-    new_payload = _read_json_file(new_path, label="new tasas.json", enforce_size=True)
+    new_payload = read_json_file(new_path, label="new tasas.json", enforce_size=True)
     new_document = validate_rates_payload(
         new_payload,
         require_cita=False,
@@ -645,7 +687,7 @@ def check_tasas_file(
     )
     _check_rates_dates_not_future(new_document, today, label="new tasas.json")
     if current_path is not None:
-        current_payload = _read_json_file(
+        current_payload = read_json_file(
             current_path,
             label="current tasas.json",
             enforce_size=True,
@@ -692,14 +734,14 @@ def check_banxico_file(
     today: date,
     accept_revisions: bool = False,
 ) -> BanxicoDocument:
-    new_payload = _read_json_file(new_path, label="new banxico.json", enforce_size=True)
+    new_payload = read_json_file(new_path, label="new banxico.json", enforce_size=True)
     new_document = validate_banxico_payload(new_payload, label="new banxico.json")
     if new_document.leido_en > today:
         raise PublicDataError(
             f"new banxico.json leido_en {new_document.leido_en.isoformat()} is in the future"
         )
     if current_path is not None:
-        current_payload = _read_json_file(
+        current_payload = read_json_file(
             current_path,
             label="current banxico.json",
             enforce_size=True,
@@ -746,10 +788,679 @@ def check_banxico_file(
     return new_document
 
 
-def write_payload_atomic(path: Path, payload: object) -> None:
-    """Serialize payload and replace path atomically; write nothing on failure."""
-    text = json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
-    data = text.encode("utf-8")
+CARDS_SOURCE: Final = "Banco de México"
+CARDS_SOURCE_URL: Final = "https://www.banxico.org.mx/tarjetascat/"
+CARDS_GROUPS: Final[tuple[tuple[str, str], ...]] = (
+    ("classic_up_to_4500", "Clásica, límite hasta $4,500"),
+    ("classic_4501_to_8000", "Clásica, de $4,501 a $8,000"),
+    ("classic_8001_to_15000", "Clásica, de $8,001 a $15,000"),
+    ("classic_over_15000", "Clásica, más de $15,000"),
+    ("gold", "Oro"),
+    ("platinum", "Platino"),
+)
+CARD_GROUP_IDS: Final = tuple(group_id for group_id, _ in CARDS_GROUPS)
+CARD_GROUP_ORDER: Final[dict[str, int]] = {
+    group_id: index for index, group_id in enumerate(CARD_GROUP_IDS)
+}
+CARDS_TOP_KEYS: Final = ("source", "url", "data_month", "generado", "groups", "cards")
+CARDS_GROUP_KEYS: Final = ("id", "label")
+CARDS_CARD_KEYS: Final = ("group", "name", "fee", "cat", "url")
+CARDS_CHANGE_KEYS: Final = (
+    "detectado",
+    "data_month",
+    "group",
+    "name",
+    "campo",
+    "antes",
+    "ahora",
+)
+CARDS_CHANGE_FIELDS: Final = ("fee", "cat", "url")
+# The June 2026 edition prints 1,540.8% for one secured card without a fee.
+MAX_CARD_CAT: Final = Decimal("5000")
+MAX_CARD_FEE: Final = 50000
+# A data month older than this many calendar months is stale.
+MAX_CARD_AGE_MONTHS: Final = 24
+# A newer file must keep at least this share of the current cards in each group.
+MIN_GROUP_CARD_RATIO: Final = Decimal("0.60")
+# A newer file must keep at least this share of the current cards in total.
+MIN_TOTAL_CARD_RATIO: Final = Decimal("0.75")
+# For the same data month, at most this share of shared cards may change CAT or fee.
+MAX_SAME_MONTH_CHANGE_RATIO: Final = Decimal("0.30")
+# For a newer data month, shared cards may move by this many CAT points at the median.
+MAX_NEWER_MONTH_MEDIAN_CAT_CHANGE: Final = Decimal("15")
+# For a newer data month, at least this share of current cards must remain by name.
+MIN_NEWER_MONTH_RETAINED_RATIO: Final = Decimal("0.50")
+# The change history keeps the newest entries only.
+MAX_CARD_CHANGES: Final = 500
+
+_CARD_FEE_RE: Final = re.compile(r"^(?:0|[1-9]\d*)$")
+_CARD_CAT_RE: Final = re.compile(r"^(?:0|[1-9]\d*)(?:\.\d)?$")
+_CARDS_CSV_DATE_RE: Final = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_CARDS_CSV_POSITION_RE: Final = re.compile(r"^[1-9]\d*$")
+_CARDS_CSV_URL_RE: Final = re.compile(r"^(?:https?://|www\.)[^\s]+$", re.IGNORECASE)
+_CARDS_CSV_REQUIRED: Final = (
+    "data_month",
+    "card_group",
+    "position",
+    "card_name",
+    "information_url",
+    "annual_fee_mxn",
+    "advertised_cat_percent",
+)
+
+
+@dataclass(frozen=True, slots=True)
+class PublicCard:
+    group: str
+    name: str
+    fee: str
+    cat: str
+    url: str
+    fee_value: int
+    cat_value: Decimal
+
+
+@dataclass(frozen=True, slots=True)
+class CardsDocument:
+    generado: date
+    data_month: date
+    cards: tuple[PublicCard, ...]
+
+    def counts(self) -> dict[str, int]:
+        result = {group_id: 0 for group_id in CARD_GROUP_IDS}
+        for card in self.cards:
+            result[card.group] += 1
+        return result
+
+
+def validate_cards_payload(payload: object, *, label: str) -> CardsDocument:
+    """Validate the strict public tarjetas.json contract."""
+    root = _mapping(payload, label)
+    _exact_keys(root, CARDS_TOP_KEYS, label)
+    if root["source"] != CARDS_SOURCE:
+        raise PublicDataError(f"{label}: source must be {CARDS_SOURCE!r}")
+    if root["url"] != CARDS_SOURCE_URL:
+        raise PublicDataError(f"{label}: url must be {CARDS_SOURCE_URL!r}")
+    data_month = _parse_iso_date(root["data_month"], f"{label}: data_month")
+    generado = _parse_iso_date(root["generado"], f"{label}: generado")
+    raw_groups = _list(root["groups"], f"{label}: groups")
+    if len(raw_groups) != len(CARDS_GROUPS):
+        raise PublicDataError(f"{label}: groups must list the six card groups in order")
+    for index, (raw_group, (group_id, group_label)) in enumerate(
+        zip(raw_groups, CARDS_GROUPS, strict=True),
+        start=1,
+    ):
+        where = f"{label}: groups[{index}]"
+        group = _mapping(raw_group, where)
+        _exact_keys(group, CARDS_GROUP_KEYS, where)
+        if group["id"] != group_id or group["label"] != group_label:
+            raise PublicDataError(f"{where}: expected id {group_id!r} and label {group_label!r}")
+
+    raw_cards = _list(root["cards"], f"{label}: cards")
+    if not raw_cards:
+        raise PublicDataError(f"{label}: cards must contain at least one card")
+    cards: list[PublicCard] = []
+    seen: set[tuple[str, str]] = set()
+    counts = {group_id: 0 for group_id in CARD_GROUP_IDS}
+    previous_position = -1
+    for index, raw_card in enumerate(raw_cards, start=1):
+        where = f"{label}: cards[{index}]"
+        card = _mapping(raw_card, where)
+        _exact_keys(card, CARDS_CARD_KEYS, where)
+        group_name = _text(card, "group", where)
+        assert group_name is not None
+        if group_name not in CARD_GROUP_ORDER:
+            raise PublicDataError(f"{where}: unknown group {group_name!r}")
+        position = CARD_GROUP_ORDER[group_name]
+        if position < previous_position:
+            raise PublicDataError(
+                f"{where}: cards must be ordered and contiguous by canonical group order"
+            )
+        previous_position = position
+        name = _text(card, "name", where)
+        assert name is not None
+        fee = _text(card, "fee", where)
+        assert fee is not None
+        if _CARD_FEE_RE.fullmatch(fee) is None:
+            raise PublicDataError(f"{where}: fee must be a whole-peso string")
+        fee_value = int(fee)
+        if fee_value > MAX_CARD_FEE:
+            raise PublicDataError(f"{where}: fee must be between 0 and {MAX_CARD_FEE}")
+        cat = _text(card, "cat", where)
+        assert cat is not None
+        if _CARD_CAT_RE.fullmatch(cat) is None:
+            raise PublicDataError(f"{where}: CAT must be a decimal string with at most one decimal")
+        cat_value = Decimal(cat)
+        if not cat_value.is_finite() or not (Decimal("0") < cat_value <= MAX_CARD_CAT):
+            raise PublicDataError(f"{where}: CAT must be greater than 0 and at most 5000")
+        url = _http_url(card, "url", where)
+        key = (group_name, name)
+        if key in seen:
+            raise PublicDataError(
+                f"{where}: repeated card for group {group_name!r} and name {name!r}"
+            )
+        seen.add(key)
+        counts[group_name] += 1
+        cards.append(
+            PublicCard(
+                group=group_name,
+                name=name,
+                fee=fee,
+                cat=cat,
+                url=url,
+                fee_value=fee_value,
+                cat_value=cat_value,
+            )
+        )
+    missing = [group_id for group_id in CARD_GROUP_IDS if counts[group_id] == 0]
+    if missing:
+        raise PublicDataError(
+            f"{label}: every card group must have at least one card; missing {', '.join(missing)}"
+        )
+    return CardsDocument(
+        generado=generado,
+        data_month=data_month,
+        cards=tuple(cards),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class _CardsCsvRow:
+    line: int
+    data_month: str
+    group: str
+    position: int
+    name: str
+    url: str
+    fee: str
+    cat: str
+
+
+def _clean_required(
+    row: dict[str | None, str | list[str] | None],
+    column: str,
+    line: int,
+) -> str:
+    value = row.get(column)
+    if value is None:
+        raise PublicDataError(f"línea {line}: falta la columna {column}")
+    text = str(value).strip()
+    if not text:
+        raise PublicDataError(f"línea {line}: {column} está vacío")
+    return text
+
+
+def _parse_cards_data_month(text: str, line: int) -> str:
+    text = text.strip()
+    if _CARDS_CSV_DATE_RE.match(text) is None:
+        raise PublicDataError(f"línea {line}: data_month inválido: {text!r}")
+    try:
+        date.fromisoformat(text)
+    except ValueError as exc:
+        raise PublicDataError(f"línea {line}: data_month inválido: {text!r}") from exc
+    return text
+
+
+def _parse_cards_group(text: str, line: int) -> str:
+    if text not in CARD_GROUP_ORDER:
+        raise PublicDataError(f"línea {line}: grupo desconocido: {text!r}")
+    return text
+
+
+def _parse_cards_position(text: str, line: int) -> int:
+    if _CARDS_CSV_POSITION_RE.match(text) is None:
+        raise PublicDataError(f"línea {line}: posición inválida: {text!r}")
+    return int(text)
+
+
+def _parse_cards_fee(text: str, line: int) -> str:
+    try:
+        value = Decimal(text)
+    except ArithmeticError as exc:
+        raise PublicDataError(f"línea {line}: anualidad inválida: {text!r}") from exc
+    if not value.is_finite():
+        raise PublicDataError(f"línea {line}: anualidad inválida: {text!r}")
+    if value < 0:
+        raise PublicDataError(f"línea {line}: la anualidad no puede ser negativa: {text!r}")
+    if value != value.to_integral_value():
+        raise PublicDataError(f"línea {line}: la anualidad debe ser un peso entero: {text!r}")
+    return str(int(value))
+
+
+def _format_card_decimal(value: Decimal) -> str:
+    text = format(value.normalize(), "f")
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    return text
+
+
+def _parse_cards_cat(text: str, line: int) -> str:
+    try:
+        value = Decimal(text)
+    except ArithmeticError as exc:
+        raise PublicDataError(f"línea {line}: CAT inválido: {text!r}") from exc
+    if not value.is_finite() or value <= 0:
+        raise PublicDataError(f"línea {line}: el CAT debe ser mayor que cero: {text!r}")
+    return _format_card_decimal(value)
+
+
+def _parse_cards_url(text: str, line: int) -> str:
+    raw = text.strip()
+    if not raw or _CARDS_CSV_URL_RE.match(raw) is None:
+        raise PublicDataError(f"línea {line}: URL inválida (se requiere http(s) o www.): {text!r}")
+    if raw.lower().startswith("www."):
+        raw = "https://" + raw
+    if _CARDS_CSV_URL_RE.match(raw) is None:
+        raise PublicDataError(f"línea {line}: URL inválida: {text!r}")
+    return raw
+
+
+def load_cards_csv_rows(path: Path) -> list[_CardsCsvRow]:
+    """Read and validate the CSV produced by read-banxico-cards."""
+    raw = read_file_bytes(path, label="cards CSV", max_bytes=MAX_PUBLIC_FILE_BYTES)
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise PublicDataError("cards CSV: file is not valid UTF-8") from None
+    reader = csv.DictReader(io.StringIO(text, newline=""))
+    if reader.fieldnames is None:
+        raise PublicDataError("el CSV está vacío o no tiene encabezados")
+    missing = [column for column in _CARDS_CSV_REQUIRED if column not in reader.fieldnames]
+    if missing:
+        raise PublicDataError(f"faltan columnas en el CSV: {', '.join(missing)}")
+    rows: list[_CardsCsvRow] = []
+    for row in reader:
+        line = reader.line_num
+        if None in row:
+            raise PublicDataError(f"línea {line}: sobran columnas")
+        if not any((value or "").strip() for value in row.values() if isinstance(value, str)):
+            continue
+        rows.append(
+            _CardsCsvRow(
+                line=line,
+                data_month=_parse_cards_data_month(_clean_required(row, "data_month", line), line),
+                group=_parse_cards_group(_clean_required(row, "card_group", line), line),
+                position=_parse_cards_position(_clean_required(row, "position", line), line),
+                name=_clean_required(row, "card_name", line),
+                url=_parse_cards_url(_clean_required(row, "information_url", line), line),
+                fee=_parse_cards_fee(_clean_required(row, "annual_fee_mxn", line), line),
+                cat=_parse_cards_cat(_clean_required(row, "advertised_cat_percent", line), line),
+            )
+        )
+    if not rows:
+        raise PublicDataError("el CSV no tiene filas de tarjetas")
+    return rows
+
+
+def _validate_export_cards_payload(payload: dict[str, object]) -> None:
+    if payload.get("source") != CARDS_SOURCE:
+        raise PublicDataError("source inválido")
+    if payload.get("url") != CARDS_SOURCE_URL:
+        raise PublicDataError("url inválida")
+    data_month = payload.get("data_month")
+    if not isinstance(data_month, str) or _CARDS_CSV_DATE_RE.match(data_month) is None:
+        raise PublicDataError("data_month inválido")
+    try:
+        date.fromisoformat(data_month)
+    except ValueError as exc:
+        raise PublicDataError("data_month inválido") from exc
+    generado = payload.get("generado")
+    if not isinstance(generado, str) or _CARDS_CSV_DATE_RE.match(generado) is None:
+        raise PublicDataError("generado inválido")
+    try:
+        date.fromisoformat(generado)
+    except ValueError as exc:
+        raise PublicDataError("generado inválido") from exc
+    groups = payload.get("groups")
+    if groups != [{"id": group_id, "label": label} for group_id, label in CARDS_GROUPS]:
+        raise PublicDataError("groups inválido")
+    cards = payload.get("cards")
+    if not isinstance(cards, list) or not cards:
+        raise PublicDataError("cards debe ser una lista con al menos una tarjeta")
+    counts = {group_id: 0 for group_id in CARD_GROUP_IDS}
+    for index, raw_card in enumerate(cards, start=1):
+        if not isinstance(raw_card, dict):
+            raise PublicDataError(f"tarjeta {index}: inválida")
+        card = cast(dict[str, object], raw_card)
+        if card.get("group") not in CARD_GROUP_ORDER:
+            raise PublicDataError(f"tarjeta {index}: grupo desconocido")
+        name = card.get("name")
+        if not isinstance(name, str) or not name.strip():
+            raise PublicDataError(f"tarjeta {index}: nombre inválido")
+        fee = card.get("fee")
+        if not isinstance(fee, str) or re.match(r"^\d+$", fee) is None:
+            raise PublicDataError(f"tarjeta {index}: anualidad inválida")
+        cat = card.get("cat")
+        if not isinstance(cat, str) or not cat:
+            raise PublicDataError(f"tarjeta {index}: CAT inválido")
+        try:
+            cat_value = Decimal(cat)
+        except ArithmeticError as exc:
+            raise PublicDataError(f"tarjeta {index}: CAT inválido") from exc
+        if not cat_value.is_finite() or cat_value <= 0:
+            raise PublicDataError(f"tarjeta {index}: CAT inválido")
+        url = card.get("url")
+        if not isinstance(url, str) or _CARDS_CSV_URL_RE.match(url) is None:
+            raise PublicDataError(f"tarjeta {index}: URL inválida")
+        if url.lower().startswith("www."):
+            raise PublicDataError(f"tarjeta {index}: la URL debe empezar con http(s)://")
+        group_value = cast(str, card["group"])
+        counts[group_value] += 1
+    for group_id, count in counts.items():
+        if count == 0:
+            continue
+        group_cards = [card for card in cards if card.get("group") == group_id]
+        start = cards.index(group_cards[0])
+        if cards[start : start + count] != group_cards:
+            raise PublicDataError(f"el grupo {group_id} no es contiguo")
+
+
+def build_public_cards_payload(
+    cards_path: Path,
+    *,
+    generado: date,
+) -> dict[str, object]:
+    """Build the public tarjetas.json payload from a read-banxico-cards CSV."""
+    rows = load_cards_csv_rows(cards_path)
+    months = {row.data_month for row in rows}
+    if len(months) != 1:
+        raise PublicDataError(
+            f"data_month debe ser el mismo en todas las filas: {sorted(months)!r}"
+        )
+    data_month = months.pop()
+    by_group: dict[str, list[_CardsCsvRow]] = {}
+    for row in rows:
+        by_group.setdefault(row.group, []).append(row)
+    for group_id, group_rows in by_group.items():
+        positions = [row.position for row in group_rows]
+        expected = list(range(1, len(group_rows) + 1))
+        if len(set(positions)) != len(positions) or sorted(positions) != expected:
+            raise PublicDataError(
+                f"el grupo {group_id} debe tener posiciones 1..{len(group_rows)} "
+                "sin huecos ni repetidas"
+            )
+    cards: list[dict[str, object]] = []
+    for group_id in CARD_GROUP_IDS:
+        group_rows = sorted(by_group.get(group_id, []), key=lambda row: row.position)
+        for row in group_rows:
+            cards.append(
+                {
+                    "group": group_id,
+                    "name": row.name,
+                    "fee": row.fee,
+                    "cat": row.cat,
+                    "url": row.url,
+                }
+            )
+    payload: dict[str, object] = {
+        "source": CARDS_SOURCE,
+        "url": CARDS_SOURCE_URL,
+        "data_month": data_month,
+        "generado": generado.isoformat(),
+        "groups": [{"id": group_id, "label": label} for group_id, label in CARDS_GROUPS],
+        "cards": cards,
+    }
+    _validate_export_cards_payload(payload)
+    return payload
+
+
+def _subtract_months(day: date, months: int) -> date:
+    total = day.year * 12 + day.month - 1 - months
+    year, month_index = divmod(total, 12)
+    month = month_index + 1
+    last_day = calendar.monthrange(year, month)[1]
+    return date(year, month, min(day.day, last_day))
+
+
+def _median(values: list[Decimal]) -> Decimal:
+    ordered = sorted(values)
+    midpoint = len(ordered) // 2
+    if len(ordered) % 2 == 1:
+        return ordered[midpoint]
+    return (ordered[midpoint - 1] + ordered[midpoint]) / Decimal(2)
+
+
+def check_cards_file(
+    new_path: Path,
+    current_path: Path | None,
+    *,
+    today: date,
+    accept_revisions: bool = False,
+) -> CardsDocument:
+    new_payload = read_json_file(new_path, label="new tarjetas.json", enforce_size=True)
+    new_document = validate_cards_payload(new_payload, label="new tarjetas.json")
+    if new_document.data_month > today:
+        raise PublicDataError(
+            f"new tarjetas.json data_month {new_document.data_month.isoformat()} "
+            f"is in the future (today in Mexico City is {today.isoformat()})"
+        )
+    oldest = _subtract_months(today, MAX_CARD_AGE_MONTHS)
+    if new_document.data_month < oldest:
+        raise PublicDataError(
+            f"new tarjetas.json data_month {new_document.data_month.isoformat()} "
+            f"is older than {MAX_CARD_AGE_MONTHS} months "
+            f"(oldest accepted is {oldest.isoformat()})"
+        )
+    if current_path is None:
+        return new_document
+    current_payload = read_json_file(
+        current_path,
+        label="current tarjetas.json",
+        enforce_size=True,
+    )
+    current_document = validate_cards_payload(current_payload, label="current tarjetas.json")
+    if current_document.data_month > today:
+        raise PublicDataError(
+            f"current tarjetas.json data_month {current_document.data_month.isoformat()} "
+            f"is in the future (today in Mexico City is {today.isoformat()})"
+        )
+    if new_document.data_month < current_document.data_month:
+        raise PublicDataError(
+            f"new tarjetas.json data_month {new_document.data_month.isoformat()} "
+            f"is older than current data_month {current_document.data_month.isoformat()}"
+        )
+    if new_document.generado < current_document.generado:
+        raise PublicDataError(
+            f"new tarjetas.json was generated on {new_document.generado.isoformat()}, "
+            f"before the current file ({current_document.generado.isoformat()})"
+        )
+    if accept_revisions:
+        # A person checked the new edition: only the comparison limits below are skipped.
+        return new_document
+    new_counts = new_document.counts()
+    current_counts = current_document.counts()
+    for group_id in CARD_GROUP_IDS:
+        new_count = new_counts[group_id]
+        current_count = current_counts[group_id]
+        if Decimal(new_count) < Decimal(current_count) * MIN_GROUP_CARD_RATIO:
+            raise PublicDataError(
+                f"new tarjetas.json group {group_id} has {new_count} cards; "
+                f"must be at least {int(MIN_GROUP_CARD_RATIO * Decimal(100))}% "
+                f"of the current {current_count}"
+            )
+    if (
+        Decimal(len(new_document.cards))
+        < Decimal(len(current_document.cards)) * MIN_TOTAL_CARD_RATIO
+    ):
+        raise PublicDataError(
+            f"new tarjetas.json has {len(new_document.cards)} cards; must be at least "
+            f"{int(MIN_TOTAL_CARD_RATIO * Decimal(100))}% of the current "
+            f"{len(current_document.cards)}"
+        )
+    current_by_key = {(card.group, card.name): card for card in current_document.cards}
+    new_by_key = {(card.group, card.name): card for card in new_document.cards}
+    shared_keys = [key for key in new_by_key if key in current_by_key]
+    if new_document.data_month == current_document.data_month:
+        changed = sum(
+            1
+            for key in shared_keys
+            if new_by_key[key].fee_value != current_by_key[key].fee_value
+            or new_by_key[key].cat_value != current_by_key[key].cat_value
+        )
+        if Decimal(changed) > Decimal(len(shared_keys)) * MAX_SAME_MONTH_CHANGE_RATIO:
+            raise PublicDataError(
+                f"new tarjetas.json changed CAT or fee for {changed} of "
+                f"{len(shared_keys)} shared cards; at most "
+                f"{int(MAX_SAME_MONTH_CHANGE_RATIO * Decimal(100))}% may change for the same "
+                "data_month"
+            )
+    else:
+        if (
+            Decimal(len(shared_keys))
+            < Decimal(len(current_document.cards)) * MIN_NEWER_MONTH_RETAINED_RATIO
+        ):
+            raise PublicDataError(
+                f"new tarjetas.json keeps {len(shared_keys)} of "
+                f"{len(current_document.cards)} current cards; at least "
+                f"{int(MIN_NEWER_MONTH_RETAINED_RATIO * Decimal(100))}% must remain present "
+                "by (group, name)"
+            )
+        if shared_keys:
+            median_change = _median(
+                [
+                    abs(new_by_key[key].cat_value - current_by_key[key].cat_value)
+                    for key in shared_keys
+                ]
+            )
+            if median_change > MAX_NEWER_MONTH_MEDIAN_CAT_CHANGE:
+                raise PublicDataError(
+                    f"new tarjetas.json median absolute CAT change for shared cards is "
+                    f"{median_change} points; maximum is "
+                    f"{MAX_NEWER_MONTH_MEDIAN_CAT_CHANGE}"
+                )
+    return new_document
+
+
+def validate_cards_history(payload: object, *, label: str) -> list[dict[str, str]]:
+    """Validate the cambios-tarjetas.json list."""
+    raw_entries = _list(payload, label)
+    entries: list[dict[str, str]] = []
+    for index, raw_entry in enumerate(raw_entries, start=1):
+        where = f"{label}[{index}]"
+        entry = _mapping(raw_entry, where)
+        _exact_keys(entry, CARDS_CHANGE_KEYS, where)
+        detectado = _parse_iso_date(entry["detectado"], f"{where}: detectado")
+        data_month = _parse_iso_date(entry["data_month"], f"{where}: data_month")
+        group_name = _text(entry, "group", where)
+        assert group_name is not None
+        if group_name not in CARD_GROUP_ORDER:
+            raise PublicDataError(f"{where}: unknown group {group_name!r}")
+        name = _text(entry, "name", where)
+        assert name is not None
+        campo = _text(entry, "campo", where)
+        if campo not in CARDS_CHANGE_FIELDS:
+            raise PublicDataError(f"{where}: unknown campo {campo!r}")
+        antes = _text(entry, "antes", where)
+        ahora = _text(entry, "ahora", where)
+        assert antes is not None and ahora is not None
+        entries.append(
+            {
+                "detectado": detectado.isoformat(),
+                "data_month": data_month.isoformat(),
+                "group": group_name,
+                "name": name,
+                "campo": campo,
+                "antes": antes,
+                "ahora": ahora,
+            }
+        )
+    return entries
+
+
+def _read_cards_history(path: Path) -> list[dict[str, str]]:
+    if path.is_symlink():
+        raise PublicDataError(f"cambios-tarjetas.json: input must not be a symlink: {path}")
+    if not path.exists():
+        return []
+    payload = read_json_file(path, label="cambios-tarjetas.json", enforce_size=True)
+    return validate_cards_history(payload, label="cambios-tarjetas.json")
+
+
+def cards_equal_ignoring_generado(new_payload: object, current_payload: object) -> bool:
+    new_root = dict(_mapping(new_payload, "new tarjetas.json"))
+    current_root = dict(_mapping(current_payload, "current tarjetas.json"))
+    new_root.pop("generado", None)
+    current_root.pop("generado", None)
+    return new_root == current_root
+
+
+def card_changes(
+    current_document: CardsDocument,
+    new_document: CardsDocument,
+    *,
+    today: date,
+) -> list[dict[str, str]]:
+    """Return one change entry per changed value for the same data month."""
+    if new_document.data_month != current_document.data_month:
+        return []
+    current_by_key = {(card.group, card.name): card for card in current_document.cards}
+    entries: list[dict[str, str]] = []
+    data_month = new_document.data_month.isoformat()
+    for card in new_document.cards:
+        previous = current_by_key.get((card.group, card.name))
+        if previous is None:
+            continue
+        fields = (
+            ("fee", previous.fee_value != card.fee_value, previous.fee, card.fee),
+            ("cat", previous.cat_value != card.cat_value, previous.cat, card.cat),
+            ("url", previous.url != card.url, previous.url, card.url),
+        )
+        for campo, changed, before, after in fields:
+            if changed:
+                entries.append(
+                    {
+                        "detectado": today.isoformat(),
+                        "data_month": data_month,
+                        "group": card.group,
+                        "name": card.name,
+                        "campo": campo,
+                        "antes": before,
+                        "ahora": after,
+                    }
+                )
+    return entries
+
+
+def apply_public_cards_update(
+    new_path: Path,
+    target_path: Path,
+    history_path: Path,
+    *,
+    today: date,
+) -> bool:
+    """Apply a validated tarjetas update to the work folder; False means no change."""
+    new_raw = read_file_bytes(
+        new_path,
+        label="new tarjetas.json",
+        max_bytes=MAX_PUBLIC_FILE_BYTES,
+    )
+    new_payload = parse_json_bytes(new_raw, label="new tarjetas.json")
+    new_document = validate_cards_payload(new_payload, label="new tarjetas.json")
+    entries: list[dict[str, str]] = []
+    if target_path.exists() or target_path.is_symlink():
+        current_raw = read_file_bytes(
+            target_path,
+            label="current tarjetas.json",
+            max_bytes=MAX_PUBLIC_FILE_BYTES,
+        )
+        current_payload = parse_json_bytes(current_raw, label="current tarjetas.json")
+        current_document = validate_cards_payload(
+            current_payload,
+            label="current tarjetas.json",
+        )
+        if cards_equal_ignoring_generado(new_payload, current_payload):
+            return False
+        entries = _read_cards_history(history_path)
+        entries.extend(card_changes(current_document, new_document, today=today))
+    else:
+        entries = _read_cards_history(history_path)
+    write_payload_atomic(history_path, entries[-MAX_CARD_CHANGES:])
+    write_bytes_atomic(target_path, new_raw)
+    return True
+
+
+def write_bytes_atomic(path: Path, data: bytes) -> None:
+    """Write bytes and replace path atomically; write nothing on failure."""
     parent = path.parent
     temp_path: Path | None = None
     try:
@@ -768,3 +1479,9 @@ def write_payload_atomic(path: Path, payload: object) -> None:
         if temp_path is not None:
             with contextlib.suppress(OSError):
                 temp_path.unlink()
+
+
+def write_payload_atomic(path: Path, payload: object) -> None:
+    """Serialize payload and replace path atomically; write nothing on failure."""
+    text = json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
+    write_bytes_atomic(path, text.encode("utf-8"))
