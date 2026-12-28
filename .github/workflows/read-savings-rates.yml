@@ -1,6 +1,6 @@
 name: Read savings rates
 
-# Reads public pages only: no secrets, no database, no publication of the site.
+# Reads public pages only: no keys, no database, no publication of the site.
 on:
   workflow_dispatch:
   schedule:
