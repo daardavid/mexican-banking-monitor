@@ -85,7 +85,10 @@ def bank_capital_records(months: Iterable[CapitalMonth]) -> tuple[IndicatorRecor
         if month.status == "conflict":
             continue
         period_end = _month_end(month.period)
-        for row in month.rows:
+        for row, disputed in [
+            *((item, False) for item in month.rows),
+            *((item, True) for item in month.disputed),
+        ]:
             sources = tuple(
                 IndicatorSource(
                     file_name=item.filename,
@@ -105,11 +108,11 @@ def bank_capital_records(months: Iterable[CapitalMonth]) -> tuple[IndicatorRecor
                         subject_code=row.bank_code,
                         subject_label=row.bank_label,
                         period_end=period_end,
-                        indicator_value=value,
+                        indicator_value=None if disputed else value,
                         unit_code="percent",
-                        verification_status=month.status,
-                        status_reason=None,
-                        category=row.category,
+                        verification_status="not_verified" if disputed else month.status,
+                        status_reason="official files disagree" if disputed else None,
+                        category=None if disputed else row.category,
                         sources=sources,
                     )
                 )

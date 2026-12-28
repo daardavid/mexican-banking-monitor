@@ -12,7 +12,7 @@ import io
 import re
 import unicodedata
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal, InvalidOperation
 from hashlib import sha256
 from numbers import Real
@@ -250,6 +250,8 @@ class CapitalMonth:
     files: tuple[str, ...]
     rows: tuple[CapitalReconciledRow, ...]
     differences: tuple[str, ...] = ()
+    # Rows that two files print with different numbers. They never carry a value downstream.
+    disputed: tuple[CapitalReconciledRow, ...] = ()
 
     @property
     def values(self) -> tuple[CapitalReconciledRow, ...]:
@@ -1026,6 +1028,63 @@ def _reconcile_period(period: str, tables: list[CapitalTable]) -> CapitalMonth:
         files=files,
         rows=tuple(reconciled),
     )
+
+
+def _isolate_disputed(period: str, tables: list[CapitalTable], limit: int) -> CapitalMonth | None:
+    """Reconcile the month without the few banks that the files print with different numbers."""
+    by_table = [_row_map(table) for table in tables]
+    if any(set(rows) != set(by_table[0]) for rows in by_table[1:]):
+        return None
+    pdf = next(table for table in tables if table.kind == "pdf")
+    disputed: set[str] = set()
+    for key, base in _row_map(pdf).items():
+        for rows in by_table:
+            other = rows[key]
+            pairs = ((base.ccf, other.ccf), (base.ccb, other.ccb), (base.icap, other.icap))
+            if base.category != other.category or any(abs(b - a) > _TOLERANCE for a, b in pairs):
+                disputed.add(key)
+    if len(disputed - {_TOTAL_CODE}) > limit:
+        return None
+    kept = [
+        replace(table, rows=tuple(row for row in table.rows if _table_key(row) not in disputed))
+        for table in tables
+    ]
+    month = _reconcile_period(period, kept)
+    if month.status != "verified_two_files":
+        return None
+    disputed_rows = tuple(
+        _reconstruct_row(
+            row,
+            tuple(
+                CapitalObservation(table.filename, table.sha256, found[key].locator, table.kind)
+                for table, found in zip(tables, by_table, strict=True)
+            ),
+            pdf.sha256,
+        )
+        for key, row in _row_map(pdf).items()
+        if key in disputed
+    )
+    return replace(month, disputed=disputed_rows)
+
+
+def isolate_capital_conflicts(
+    tables: Iterable[CapitalTable], months: Iterable[CapitalMonth], *, max_banks: int
+) -> tuple[CapitalMonth, ...]:
+    """Replace a conflict month when one PDF and its bulletins disagree on at most max_banks."""
+    grouped: dict[str, list[CapitalTable]] = {}
+    for table in tables:
+        grouped.setdefault(table.period, []).append(table)
+    result: list[CapitalMonth] = []
+    for month in months:
+        found = sorted(grouped.get(month.period, []), key=lambda table: table.filename)
+        kinds = [table.kind for table in found]
+        isolated = None
+        if month.status == "conflict" and kinds.count("pdf") == 1 and "bulletin" in kinds:
+            isolated = _isolate_disputed(month.period, found, max_banks)
+        result.append(
+            month if isolated is None else replace(isolated, differences=month.differences)
+        )
+    return tuple(result)
 
 
 def reconcile_capital(tables: Iterable[CapitalTable]) -> tuple[CapitalMonth, ...]:

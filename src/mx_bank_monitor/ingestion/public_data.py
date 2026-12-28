@@ -139,6 +139,8 @@ def _parse_json_bytes(raw: bytes, *, label: str) -> object:
 
 
 def _read_json_file(path: Path, *, label: str, enforce_size: bool) -> object:
+    if path.is_symlink():
+        raise PublicDataError(f"{label}: refusing symlinked file {path}")
     try:
         raw = path.read_bytes()
     except OSError:
@@ -187,12 +189,17 @@ def _text(
     label: str,
     *,
     allow_null: bool = False,
+    max_length: int | None = None,
 ) -> str | None:
     value = mapping[key]
     if value is None and allow_null:
         return None
     if not isinstance(value, str) or not value.strip():
         raise PublicDataError(f"{label}: {key} must be non-empty text")
+    if max_length is not None and len(value) > max_length:
+        raise PublicDataError(
+            f"{label}: {key} is too long ({len(value)} > {max_length} characters)"
+        )
     return value
 
 
@@ -225,6 +232,17 @@ def _decimal(
     if not number.is_finite():
         raise PublicDataError(f"{label}: {key} must be finite")
     return number
+
+
+# Public names of the strict JSON helpers shared with other public export modules.
+parse_json_bytes = _parse_json_bytes
+read_json_file = _read_json_file
+mapping = _mapping
+list_value = _list
+exact_keys = _exact_keys
+text = _text
+parse_iso_date = _parse_iso_date
+decimal = _decimal
 
 
 def _plazo_dias(mapping: dict[str, object], label: str) -> int | None:
