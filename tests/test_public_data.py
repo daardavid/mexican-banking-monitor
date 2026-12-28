@@ -710,6 +710,14 @@ def test_read_banxico_workflow_keeps_secret_out_of_publish_and_skips_cleanly() -
     read_job = workflow["jobs"]["read"]
     publish_job = workflow["jobs"]["publish"]
     assert "secrets" not in repr(read_job.get("env", {})).lower()
+    assert read_job["environment"] == "production"
+    assert "github.ref == 'refs/heads/main'" in read_job["if"]
+    assert "github.event.repository.fork == false" in read_job["if"]
+    assert "environment" not in publish_job
+    expressions = re.findall(r"\$\{\{.*?\}\}", text, flags=re.DOTALL)
+    assert {item for item in expressions if "secrets" in item.lower()} == {
+        "${{ secrets.BANXICO_API_KEY }}"
+    }
     assert read_job["outputs"] == {"available": "${{ steps.key.outputs.available }}"}
     secret_steps = [
         step
@@ -723,7 +731,7 @@ def test_read_banxico_workflow_keeps_secret_out_of_publish_and_skips_cleanly() -
     assert check_step["id"] == "key"
     assert "::warning::" in check_step["run"]
     assert "BANXICO_API_KEY" in check_step["run"]
-    assert "Settings > Secrets and variables > Actions > New repository secret" in check_step["run"]
+    assert "Settings > Environments > production > Environment secrets" in check_step["run"]
     assert "available=false" in check_step["run"]
     assert "available=true" in check_step["run"]
     assert "mbm read-banxico" in read_step["run"]

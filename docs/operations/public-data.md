@@ -48,8 +48,9 @@ clear message. The workflow script runs this gate before touching the `datos` br
   `rates.json` and `state.json`, exports `tasas.json`, and uploads the `savings-rates`
   artifact. Its `publish` job runs only from `main` in the non-fork repository, has
   `contents: write` only at job level, and uses no secrets.
-- `read-banxico.yml` runs daily at 13:41 UTC and by `workflow_dispatch`. Its `read` job uses
-  the repository secret `BANXICO_API_KEY` only in the step that checks whether it is present
+- `read-banxico.yml` runs daily at 13:41 UTC and by `workflow_dispatch`. Its `read` job runs
+  only from `main` in the GitHub environment `production`, names no other secret of that
+  environment, and uses `BANXICO_API_KEY` only in the step that checks whether it is present
   and in the one step that calls `mbm read-banxico --save-response`; the request covers
   January 2021 through the end of next month so that UDI days published in advance are
   included. It exports and uploads only `banxico.json` as the `banxico` artifact. Its
@@ -71,7 +72,8 @@ job is skipped; nothing changes.
 The owner adds the free Banxico SIE API token by hand in GitHub:
 
 1. Open the repository on GitHub.
-2. Go to **Settings > Secrets and variables > Actions > New repository secret**.
+2. Go to **Settings > Environments > production > Environment secrets**. This value wins over
+   a repository secret with the same name.
 3. Name it `BANXICO_API_KEY` and paste the official token.
 4. Do not commit the token, put it in docs or logs, or print it. The workflow emits a
    warning and skips publication until the secret exists.
