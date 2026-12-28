@@ -1,0 +1,217 @@
+name: Read bank health
+
+# Builds salud.json in a throwaway local Supabase database and publishes it to the datos branch.
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish salud.json to the datos branch after all checks pass
+        type: boolean
+        default: false
+      accept_revisions:
+        description: Accept many past values corrected at once, after a person checked them
+        type: boolean
+        default: false
+  schedule:
+    # Thursdays 14:47 UTC, 08:47 in Mexico City. Off until AUTO_HEALTH equals on.
+    - cron: "47 14 * * 4"
+
+permissions: {}
+
+concurrency:
+  group: public-data
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build public bank health data
+    if: ${{ github.ref == 'refs/heads/main' && github.event.repository.fork == false && (github.event_name != 'schedule' || vars.AUTO_HEALTH == 'on') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    env:
+      NO_COLOR: "1"
+      MBM_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+      HEALTH_FILES_DIR: health-files
+      CURRENT_PUBLIC_FILE: previous-public/salud.json
+      PUBLIC_HEALTH_FILE: salud.json
+
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Install Supabase CLI
+        uses: supabase/setup-cli@3c2f5e2ae34c34e428e8e206e2c4d21fa2d20fbf # v2.1.1
+        with:
+          version: "2.115.0"
+
+      - name: Start local database
+        run: supabase db start
+
+      - name: Rebuild database from migrations
+        run: supabase db reset --local --no-seed
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          version: "0.12.6"
+          python-version: "3.12.14"
+          enable-cache: false
+
+      - name: Install locked dependencies
+        run: uv sync --locked --no-dev
+
+      - name: Publish reviewed definitions
+        run: uv run --no-sync mbm publish-definitions
+
+      - name: Download health source files
+        run: uv run --no-sync mbm download-health-files --output "$HEALTH_FILES_DIR" --months 20
+
+      - name: Find the closed month window
+        id: window
+        shell: bash
+        run: |
+          set -euo pipefail
+          output="$(uv run --no-sync mbm closed-months --source cnbv_portfolio --count 25)"
+          printf '%s\n' "$output"
+          printf '%s\n' "$output" >> "$GITHUB_STEP_SUMMARY"
+          printf '%s\n' "$output" >> "$GITHUB_OUTPUT"
+
+      - name: Load the closed window
+        id: load
+        shell: bash
+        env:
+          FROM_MONTH: ${{ steps.window.outputs.from_month }}
+          TO_MONTH: ${{ steps.window.outputs.to_month }}
+        run: |
+          set -euo pipefail
+          uv run --no-sync mbm backfill --source cnbv_portfolio \
+            --from "$FROM_MONTH" --to "$TO_MONTH" --store local --closed-months-only
+
+      # Also runs after a failed load, when the report is needed most. The later steps do not.
+      - name: Require a clean quality report
+        if: ${{ !cancelled() && steps.load.outcome != 'skipped' }}
+        shell: bash
+        env:
+          FROM_MONTH: ${{ steps.window.outputs.from_month }}
+          TO_MONTH: ${{ steps.window.outputs.to_month }}
+        run: |
+          set -euo pipefail
+          uv run --no-sync mbm backfill-report --source cnbv_portfolio \
+            --from "$FROM_MONTH" --to "$TO_MONTH" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Calculate metrics
+        run: uv run --no-sync mbm calculate-metrics
+
+      - name: Publish metrics
+        run: uv run --no-sync mbm publish-metrics
+
+      - name: Load bank capital indicators
+        run: >-
+          uv run --no-sync mbm load-official-indicators
+          --capital-files "$HEALTH_FILES_DIR/banks" --isolate-capital-conflicts
+
+      - name: Load SOFIPO indicators
+        run: uv run --no-sync mbm load-official-indicators --sofipo-files "$HEALTH_FILES_DIR/sofipos"
+
+      - name: Publish official indicators
+        run: uv run --no-sync mbm publish-official-indicators
+
+      - name: Fetch current salud.json from datos
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p previous-public
+          # A failed request stops the job. Only a listing without the file means a first publication.
+          names="$(gh api "repos/${GITHUB_REPOSITORY}/contents?ref=datos" --jq '.[].name')"
+          if grep -qx "salud.json" <<< "$names"; then
+            gh api -H "Accept: application/vnd.github.raw" \
+              "repos/${GITHUB_REPOSITORY}/contents/salud.json?ref=datos" \
+              > "$CURRENT_PUBLIC_FILE"
+            echo "fetched current salud.json from datos"
+          else
+            echo "no current salud.json on datos; first publication"
+          fi
+
+      - name: Export public health data
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -f "$CURRENT_PUBLIC_FILE" ]]; then
+            uv run --no-sync mbm export-public-health \
+              --output "$PUBLIC_HEALTH_FILE" --current "$CURRENT_PUBLIC_FILE" --force
+          else
+            uv run --no-sync mbm export-public-health \
+              --output "$PUBLIC_HEALTH_FILE" --force
+          fi
+
+      - name: Check public health data
+        shell: bash
+        env:
+          ACCEPT_REVISIONS: ${{ inputs.accept_revisions || false }}
+        run: |
+          set -euo pipefail
+          extra=()
+          if [[ "$ACCEPT_REVISIONS" == "true" ]]; then extra+=(--accept-revisions); fi
+          if [[ -f "$CURRENT_PUBLIC_FILE" ]]; then
+            uv run --no-sync mbm check-public-data --kind salud \
+              --new "$PUBLIC_HEALTH_FILE" --current "$CURRENT_PUBLIC_FILE" "${extra[@]}"
+          else
+            uv run --no-sync mbm check-public-data --kind salud \
+              --new "$PUBLIC_HEALTH_FILE"
+          fi
+
+      - name: Upload public salud file
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: salud
+          path: salud.json
+          retention-days: 7
+
+      - name: Stop local database
+        if: ${{ always() }}
+        continue-on-error: true
+        run: supabase stop --no-backup --project-id mexican-banking-monitor
+
+  publish:
+    name: Publish public bank health data
+    needs: build
+    if: ${{ needs.build.result == 'success' && (github.event_name != 'workflow_dispatch' || inputs.publish) && github.ref == 'refs/heads/main' && github.event.repository.fork == false && (github.event_name != 'schedule' || vars.AUTO_HEALTH == 'on') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          version: "0.12.6"
+          python-version: "3.12.14"
+          enable-cache: false
+
+      - name: Install locked dependencies
+        run: uv sync --locked --no-dev
+
+      - name: Download public salud artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: salud
+          path: artifact
+
+      - name: Publish salud.json to datos
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          ACCEPT_REVISIONS: ${{ inputs.accept_revisions || false }}
+        run: |
+          set -euo pipefail
+          uv run --no-sync bash scripts/publish_public_data.sh salud artifact/salud.json

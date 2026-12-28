@@ -65,6 +65,7 @@ from mx_bank_monitor.ingestion.cnbv_capital import (
     CapitalMonth,
     CapitalTable,
     CapitalTableError,
+    isolate_capital_conflicts,
     parse_capital_bulletin,
     parse_capital_pdf,
     reconcile_capital,
@@ -84,6 +85,11 @@ from mx_bank_monitor.ingestion.cnbv_sofipo import (
     write_series_csv,
 )
 from mx_bank_monitor.ingestion.discovery import DiscoveryError
+from mx_bank_monitor.ingestion.health_files import (
+    DEFAULT_MONTHS,
+    HealthFilesError,
+    download_health_files,
+)
 from mx_bank_monitor.ingestion.http import HttpArtifactClient
 from mx_bank_monitor.ingestion.public_data import (
     PublicDataError,
@@ -93,6 +99,7 @@ from mx_bank_monitor.ingestion.public_data import (
     check_tasas_file,
     write_payload_atomic,
 )
+from mx_bank_monitor.ingestion.public_health import check_health_file
 from mx_bank_monitor.ingestion.savings_rates import (
     PoliteHttpReader,
     SavedPagesReader,
@@ -130,6 +137,10 @@ from mx_bank_monitor.persistence.official_indicators import (
     sofipo_series_records,
 )
 from mx_bank_monitor.persistence.postgres import DatabasePreflightError, PostgresRepository
+from mx_bank_monitor.persistence.public_health import (
+    PublicHealthPersistenceError,
+    export_public_health,
+)
 from mx_bank_monitor.persistence.public_metrics import PublicMetricsError, publish_bank_metrics
 from mx_bank_monitor.persistence.quality_issues import (
     QualityIssueError,
@@ -446,7 +457,9 @@ def _write_capital_csv(path: Path, months: tuple[CapitalMonth, ...]) -> None:
                 )
 
 
-def _read_capital_months(files: Path) -> tuple[tuple[CapitalMonth, ...], bool]:
+def _read_capital_months(
+    files: Path, *, isolate_conflicts: bool = False
+) -> tuple[tuple[CapitalMonth, ...], bool]:
     tables: list[CapitalTable] = []
     fatal = False
     for path in _capital_input_files(files):
@@ -471,10 +484,14 @@ def _read_capital_months(files: Path) -> tuple[tuple[CapitalMonth, ...], bool]:
             continue
         tables.append(table)
     months = reconcile_capital(tables)
+    if isolate_conflicts:
+        months = isolate_capital_conflicts(tables, months)
     for month in months:
         typer.echo(f"period {month.period} {month.status} banks={len(month.rows)}")
         for difference in month.differences:
             typer.echo(f"  difference: {difference}")
+        for row in month.disputed:
+            typer.echo(f"  left without a value: {row.bank_code}")
     return months, fatal
 
 
@@ -1373,6 +1390,14 @@ def load_official_indicators_command(
             help="Record that the source withdrew stored values. Review the list first.",
         ),
     ] = False,
+    isolate_capital_conflict: Annotated[
+        bool,
+        typer.Option(
+            "--isolate-capital-conflicts",
+            help="Capital files: store no value for the banks whose files disagree, instead of "
+            "stopping. Only for the throwaway public build.",
+        ),
+    ] = False,
     config_dir: Path = Path("config"),
 ) -> None:
     """Load bank capital, SOFIPO, or Banxico indicators."""
@@ -1393,7 +1418,9 @@ def load_official_indicators_command(
         if not capital_files.is_dir():
             typer.echo(f"capital folder not found: {capital_files}", err=True)
             raise typer.Exit(code=1)
-        months, fatal = _read_capital_months(capital_files)
+        months, fatal = _read_capital_months(
+            capital_files, isolate_conflicts=isolate_capital_conflict
+        )
         if fatal or any(month.status == "conflict" for month in months):
             raise typer.Exit(code=1)
         records.extend(bank_capital_records(months))
@@ -1462,6 +1489,63 @@ def publish_official_indicators_command() -> None:
     typer.echo(
         f"official indicators published: inserted={report.inserted} removed={report.removed} "
         f"unchanged={report.unchanged}"
+    )
+
+
+@app.command("download-health-files")
+def download_health_files_command(
+    output: Annotated[
+        Path,
+        typer.Option("--output", help="Directory for the CNBV health source files."),
+    ],
+    months: Annotated[
+        int,
+        typer.Option("--months", help="Number of months up to the current Mexico City month."),
+    ] = DEFAULT_MONTHS,
+) -> None:
+    """Download the CNBV bank and SOFIPO files used for public health data."""
+    try:
+        records = download_health_files(output, months=months)
+    except HealthFilesError as error:
+        _fail("health file download failed", error)
+    typer.echo("month    kind            file                    status         bytes")
+    for record in records:
+        size = "" if record.size_bytes is None else str(record.size_bytes)
+        typer.echo(
+            f"{record.month:<8} {record.kind:<15} {record.filename:<23} {record.status:<14} {size}"
+        )
+
+
+@app.command("export-public-health")
+def export_public_health_command(
+    output: Annotated[Path, typer.Option("--output", help="Public salud.json to write.")],
+    current: Annotated[
+        Path | None,
+        typer.Option("--current", help="Currently published salud.json for merging."),
+    ] = None,
+    force: Annotated[
+        bool, typer.Option("--force", help="Overwrite an existing output file.")
+    ] = False,
+) -> None:
+    """Export the public bank health JSON from the configured database."""
+    database_url = _require_database(get_settings())
+    try:
+        with PostgresRepository(database_url).connection() as connection:
+            result = export_public_health(
+                connection,
+                output=output,
+                current_path=current,
+                force=force,
+            )
+    except (
+        PublicDataError,
+        PublicHealthPersistenceError,
+        DatabasePreflightError,
+    ) as error:
+        _fail("public health export failed", error)
+    typer.echo(
+        f"public health written: output={output} changed={str(result.changed).lower()} "
+        f"changes={len(result.changes)}"
     )
 
 
@@ -1620,7 +1704,7 @@ def _reject_json_constant(value: str) -> object:
 @app.command("check-public-data")
 def check_public_data_command(
     kind: Annotated[
-        str, typer.Option("--kind", help="Public file kind: tasas or banxico.")
+        str, typer.Option("--kind", help="Public file kind: tasas, banxico, or salud.")
     ],
     new_file: Annotated[
         Path, typer.Option("--new", help="Candidate public JSON file.")
@@ -1633,15 +1717,24 @@ def check_public_data_command(
         bool,
         typer.Option(
             "--accept-revisions",
-            help="Accept past values that Banxico changed, after a person checked them.",
+            help="Accept past values that were changed after a person checked them.",
         ),
     ] = False,
+    changes_output: Annotated[
+        Path | None,
+        typer.Option(
+            "--changes-output",
+            help="Write accepted salud change records to this JSON file.",
+        ),
+    ] = None,
     config_dir: Annotated[
         Path, typer.Option("--config-dir", help="Editorial configuration directory.")
     ] = Path("config"),
 ) -> None:
     """Validate the last gate before publishing a public data file."""
     try:
+        if kind != "salud" and changes_output is not None:
+            raise PublicDataError("--changes-output is only for --kind salud")
         if kind == "tasas":
             try:
                 document = load_savings_rates_document(config_dir / "savings_rates.yml")
@@ -1666,9 +1759,19 @@ def check_public_data_command(
                 today=today,
                 accept_revisions=accept_revisions,
             )
+        elif kind == "salud":
+            today = mexico_city_date(datetime.now(UTC))
+            _, changes = check_health_file(
+                new_file,
+                current_file,
+                accept_revisions=accept_revisions,
+                today=today,
+            )
+            if changes_output is not None:
+                write_payload_atomic(changes_output, changes)
         else:
-            raise PublicDataError("--kind must be tasas or banxico")
-    except PublicDataError as error:
+            raise PublicDataError("--kind must be tasas or banxico or salud")
+    except (PublicDataError, PublicHealthPersistenceError) as error:
         _fail("public data check failed", error)
     typer.echo(
         f"public data check passed: kind={kind} new={new_file}"

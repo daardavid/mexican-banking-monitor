@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import csv
 import io
+from dataclasses import replace
 from decimal import Decimal
 from hashlib import sha256
 from pathlib import Path
@@ -18,12 +19,15 @@ from mx_bank_monitor import cli
 from mx_bank_monitor.ingestion.cnbv_capital import (
     BANK_INSTITUTION_CODES,
     CapitalRow,
+    CapitalTable,
     CapitalTableError,
+    isolate_capital_conflicts,
     normalize_bank_name,
     parse_capital_bulletin,
     parse_capital_pdf,
     reconcile_capital,
 )
+from mx_bank_monitor.persistence.official_indicators import bank_capital_records
 
 ROOT = Path(__file__).resolve().parents[1]
 runner = CliRunner()
@@ -745,3 +749,54 @@ def test_corrupt_files_and_wrong_bulletin_months_have_their_own_code() -> None:
     assert _error_code(parse_capital_bulletin, b"x", "BE_BM_202401.xlsx") == "file_corrupt"
     late = _xlsx_bytes(rows=_xlsx_rows())
     assert _error_code(parse_capital_bulletin, late, "BE_BM_202404.xlsx") == "period_mismatch"
+
+
+def _conflict_table(kind: str, values: dict[str, str]) -> CapitalTable:
+    return CapitalTable(
+        period="202501",
+        kind="pdf" if kind == "pdf" else "bulletin",
+        filename="ICAP_BM_202501.pdf" if kind == "pdf" else "BE_BM_202502.xlsx",
+        sha256=("a" if kind == "pdf" else "b") * 64,
+        rows=tuple(
+            CapitalRow(code, code, Decimal(value), Decimal(value), Decimal(value), "I", code)
+            for code, value in values.items()
+        ),
+    )
+
+
+def test_isolate_capital_conflicts_leaves_only_the_disputed_bank_without_a_value() -> None:
+    pdf = _conflict_table("pdf", {"hsbc": "15.00", "bankaool": "8.79", "banorte": "20.00"})
+    bulletin = _conflict_table("xlsx", {"hsbc": "15.00", "bankaool": "14.05", "banorte": "20.00"})
+    months = reconcile_capital([pdf, bulletin])
+    assert months[0].status == "conflict"
+    (month,) = isolate_capital_conflicts([pdf, bulletin], months)
+    assert month.status == "verified_two_files"
+    assert [row.institution_code for row in month.rows] == ["hsbc", "banorte"]
+    assert [row.institution_code for row in month.disputed] == ["bankaool"]
+    records = {
+        (item.subject_code, item.indicator_code): item for item in bank_capital_records([month])
+    }
+    disputed = records[("bankaool", "bank_icap")]
+    assert disputed.indicator_value is None
+    assert disputed.verification_status == "not_verified"
+    assert disputed.category is None
+    assert records[("hsbc", "bank_icap")].indicator_value == Decimal("15.00")
+
+
+def test_isolate_capital_conflicts_disputes_a_bank_present_in_one_file_only() -> None:
+    pdf = _conflict_table("pdf", {"hsbc": "15.00", "bankaool": "8.79"})
+    bulletin = _conflict_table("xlsx", {"hsbc": "15.00", "banorte": "20.00"})
+    months = reconcile_capital([pdf, bulletin])
+    (month,) = isolate_capital_conflicts([pdf, bulletin], months)
+    assert [row.institution_code for row in month.rows] == ["hsbc"]
+    assert [row.institution_code for row in month.disputed] == ["bankaool", "banorte"]
+
+
+def test_isolate_capital_conflicts_without_a_pdf_disputes_every_bank() -> None:
+    first = _conflict_table("xlsx", {"hsbc": "15.00"})
+    second = replace(first, filename="BE_BM_202503.xlsx")
+    months = reconcile_capital([first, second])
+    (month,) = isolate_capital_conflicts([first, second], months)
+    assert month.rows == ()
+    assert [row.institution_code for row in month.disputed] == ["hsbc"]
+    assert all(item.indicator_value is None for item in bank_capital_records([month]))

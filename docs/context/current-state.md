@@ -407,6 +407,10 @@ not a changelog and does not make the roadmap executable.
   `read-banxico --save-response` steps, and one shared `scripts/publish_public_data.sh` that
   publishes only `tasas.json` and `banxico.json` plus a README to the orphan `datos` branch
   without force. No database or migration.
+- `feat/public-bank-health` adds the public `salud.json` path with no production access or keys
+  (`docs/operations/bank-health.md`): file download, export, gate, and the weekly `Read bank health`
+  workflow on a throwaway local database. Its schedule is off unless the repository variable
+  `AUTO_HEALTH` is `on`. Accepted corrections go to `cambios-salud.json` in the same commit.
 - Production has real facts, calculated metrics, and the public v1 dataset. See "Production data".
 
 ## Architecture status

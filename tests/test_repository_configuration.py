@@ -706,9 +706,13 @@ def test_only_the_public_rate_reading_has_a_schedule_trigger() -> None:
             triggers = set(trigger)
         else:
             triggers = set(trigger or {})
-        # Only the two public data refreshes are scheduled; their own tests restrict their
-        # secrets and write access to the publish jobs.
-        expected = path.name in {"read-savings-rates.yml", "read-banxico.yml"}
+        # Only the public data refreshes are scheduled; the bank health schedule is off
+        # unless AUTO_HEALTH is on, and its own tests restrict secrets and write access.
+        expected = path.name in {
+            "read-savings-rates.yml",
+            "read-banxico.yml",
+            "read-bank-health.yml",
+        }
         assert ("schedule" in triggers) is expected, path.name
 
 
