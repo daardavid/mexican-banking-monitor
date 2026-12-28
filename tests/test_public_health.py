@@ -1545,3 +1545,33 @@ def test_check_rejects_a_file_generated_before_the_current_one() -> None:
     new["generado"] = "2026-01-01"
     with pytest.raises(public_health.PublicHealthError, match="before the current file"):
         public_health.check_health_payload(new, current, today=_today())
+
+
+@pytest.mark.parametrize("newest_state", ["single_file", "not_verified"])
+def test_merge_headline_follows_the_newest_publishable_month(newest_state: str) -> None:
+    current = _baseline()
+    new = copy.deepcopy(current)
+    inst_id = _bank_ids(new)[0]
+    # The published headline is the month before; that month is corrected in the new files.
+    old_inst = next(item for item in current["instituciones"] if item["id"] == inst_id)
+    previous = current["historia"][inst_id]["capital"][-2]
+    current["historia"][inst_id]["capital"].pop()
+    old_inst["capital"].update(periodo=previous["periodo"], valor=previous["valor"])
+    new["historia"][inst_id]["capital"][-2].update(valor="11.00", estado="verified_two_files")
+    _set_capital(new, inst_id, "90.00" if newest_state == "single_file" else None, newest_state)
+    merged, _ = public_health.merge_with_current(new, current)
+    inst = next(item for item in merged["instituciones"] if item["id"] == inst_id)
+    assert (inst["capital"]["periodo"], inst["capital"]["valor"]) == (previous["periodo"], "11.00")
+    assert inst["categoria"] is None
+    public_health.validate_health_payload(merged)
+
+
+def test_check_blocks_a_mass_disagreement_between_files() -> None:
+    current = _baseline()
+    new = copy.deepcopy(current)
+    for inst_id in _bank_ids(new)[:11]:
+        _set_capital(new, inst_id, None, "not_verified")
+    merged, _ = public_health.merge_with_current(new, current)
+    with pytest.raises(public_health.PublicHealthError, match="disagree on 11 banks"):
+        public_health.check_health_payload(merged, current, today=_today())
+    public_health.check_health_payload(merged, current, today=_today(), accept_revisions=True)

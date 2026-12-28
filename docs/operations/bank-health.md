@@ -42,7 +42,8 @@ from the last month confirmed by two files, is held in the same way until a seco
 ## What stops a publication
 
 The last published file stays, and the failed run shows the reason, when: a source file is damaged
-or of another month; a month or the generation date goes back; one of the eight big banks is missing or has no number;
+or of another month; a month or the generation date goes back; the two CNBV files disagree on more than 10 banks in
+one of the two newest months; one of the eight big banks is missing or has no number;
 more than 2 banks or 3 SOFIPOs are missing; more than 20% of the numbers shown would be lost;
 more than 25% of the published values of one indicator are corrected; more than 3 bank capital
 values jump at once; a value is out of range; or the typical bank moves more than 5 points of

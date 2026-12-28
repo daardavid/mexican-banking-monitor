@@ -106,6 +106,7 @@ WILD_CAPITAL_POINTS: Final = Decimal("5")
 WILD_CAPITAL_RATIO: Final = Decimal("0.5")
 # In the 13 months to October 2026 at most one bank a month was held. Many mean a misread file.
 MAX_HELD_BANKS: Final = 3
+MAX_DISPUTED_BANKS: Final = 10
 # A revision is not blocked for one or a few corrected values; only a large share blocks.
 MAX_NEW_NULL_SHARE: Final = Decimal("0.20")
 MAX_REVISED_SHARE: Final = Decimal("0.25")
@@ -1159,6 +1160,33 @@ def _wild_capital_change(old_value: str, new_value: str) -> bool:
     return difference / abs(old) > WILD_CAPITAL_RATIO
 
 
+def _set_headline_capital(
+    new_item: dict[str, Any], old_item: Mapping[str, Any], entries: list[dict[str, Any]]
+) -> None:
+    """Show the newest month that has a publishable value, not an outdated copy."""
+    old_capital = cast(dict[str, Any], old_item["capital"])
+    with_value = [entry for entry in entries if entry.get("valor") is not None]
+    newest = max(with_value, key=lambda entry: str(entry["periodo"]), default=None)
+    if (
+        newest is None
+        or str(newest["periodo"]) < str(old_capital["periodo"])
+        or (newest["periodo"], newest["valor"]) == (old_capital["periodo"], old_capital["valor"])
+    ):
+        new_item["capital"] = deepcopy(old_capital)
+        new_item["categoria"] = old_item.get("categoria")
+        return
+    # The history has no file name, date, or category for that month, so none is claimed.
+    new_item["capital"] = {
+        "valor": newest["valor"],
+        "periodo": newest["periodo"],
+        "estado": newest["estado"],
+        "publicado": None,
+        "fuente": old_capital["fuente"],
+        "url": old_capital["url"],
+    }
+    new_item["categoria"] = None
+
+
 def _hold_unconfirmed_capital(
     inst_id: str,
     new_item: dict[str, Any],
@@ -1209,8 +1237,7 @@ def _hold_unconfirmed_capital(
         and isinstance(old_capital, dict)
         and str(new_capital.get("periodo")) in held
     ):
-        new_item["capital"] = deepcopy(old_capital)
-        new_item["categoria"] = old_item.get("categoria")
+        _set_headline_capital(new_item, old_item, entries)
     return f"capital de {inst_id} retenido: un solo archivo, {'; '.join(held.values())}"
 
 
@@ -1326,8 +1353,7 @@ def _keep_disputed_capital(
         and new_capital.get("estado") == "not_verified"
         and old_capital.get("valor") is not None
     ):
-        new_item["capital"] = deepcopy(old_capital)
-        new_item["categoria"] = old_item.get("categoria")
+        _set_headline_capital(new_item, old_item, entries)
         note = f"capital de {inst_id} en {new_capital.get('periodo')}: archivos distintos"
         if note not in notes:
             notes.append(note)
@@ -1549,6 +1575,29 @@ def _check_group_changes(
         )
 
 
+def _check_disputed_banks(payload: Mapping[str, Any]) -> None:
+    """Many banks that differ between the two files at once suggest a misread file."""
+    notes = set(payload["avisos"])
+    for period in sorted(_top_two_capital_periods(payload, "banco")):
+        disputed = [
+            str(inst["id"])
+            for inst in payload["instituciones"]
+            if inst["tipo"] == "banco"
+            and (
+                f"capital de {inst['id']} en {period}: archivos distintos" in notes
+                or any(
+                    entry["periodo"] == period and entry["estado"] == "not_verified"
+                    for entry in payload["historia"][inst["id"]]["capital"]
+                )
+            )
+        ]
+        if len(disputed) > MAX_DISPUTED_BANKS:
+            raise PublicHealthError(
+                f"the official files disagree on {len(disputed)} banks in {period} "
+                f"(limit {MAX_DISPUTED_BANKS}); review and use --accept-revisions"
+            )
+
+
 def check_health_payload(
     new_payload: dict[str, Any],
     current_payload: dict[str, Any] | None,
@@ -1636,6 +1685,9 @@ def check_health_payload(
                 f"or legitimately dropped (limit {MAX_MISSING_SOFIPOS}): "
                 + ", ".join(sorted(missing_by_type["sofipo"]))
             )
+
+    if not accept_revisions:
+        _check_disputed_banks(new_payload)
 
     carried_ids = {str(item) for item in new_payload["arrastradas"]}
     for kind, limit in (("banco", MAX_MISSING_BANKS), ("sofipo", MAX_MISSING_SOFIPOS)):
