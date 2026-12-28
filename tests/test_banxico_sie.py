@@ -740,7 +740,7 @@ def test_cli_error_never_shows_token_value_from_either_name(
 
 def test_cli_save_response_writes_exact_api_bytes(tmp_path, monkeypatch) -> None:
     content = _payload_bytes()
-    settings = Settings(_env_file=None, banxico_token=SecretStr(TOKEN))
+    settings = Settings(_env_file=None, mbm_banxico_token=SecretStr(TOKEN))
     monkeypatch.setattr(cli, "get_settings", lambda: settings)
     monkeypatch.setattr(cli.httpx, "Client", _DummyClient)
     monkeypatch.setattr(
@@ -776,7 +776,7 @@ def test_cli_save_response_refuses_overwrite_without_force_and_force_works(
     tmp_path, monkeypatch
 ) -> None:
     content = _payload_bytes()
-    settings = Settings(_env_file=None, banxico_token=SecretStr(TOKEN))
+    settings = Settings(_env_file=None, mbm_banxico_token=SecretStr(TOKEN))
     monkeypatch.setattr(cli, "get_settings", lambda: settings)
     monkeypatch.setattr(cli.httpx, "Client", _DummyClient)
     monkeypatch.setattr(
@@ -842,7 +842,7 @@ def test_cli_save_response_never_writes_when_content_contains_the_key(
     payload = _official_payload()
     payload["leak"] = TOKEN
     content = _payload_bytes(payload)
-    settings = Settings(_env_file=None, banxico_token=SecretStr(TOKEN))
+    settings = Settings(_env_file=None, mbm_banxico_token=SecretStr(TOKEN))
     monkeypatch.setattr(cli, "get_settings", lambda: settings)
     monkeypatch.setattr(cli.httpx, "Client", _DummyClient)
     monkeypatch.setattr(
@@ -879,7 +879,7 @@ def test_cli_fetches_live_when_token_is_configured_without_leaking_it(
     tmp_path, monkeypatch
 ) -> None:
     content = _payload_bytes()
-    settings = Settings(_env_file=None, banxico_token=SecretStr(TOKEN))
+    settings = Settings(_env_file=None, mbm_banxico_token=SecretStr(TOKEN))
     monkeypatch.setattr(cli, "get_settings", lambda: settings)
     seen: list[dict[str, object]] = []
 
@@ -933,7 +933,7 @@ def test_cli_fetches_live_when_token_is_configured_without_leaking_it(
 
 
 def test_cli_saved_response_does_not_use_or_leak_configured_token(tmp_path, monkeypatch) -> None:
-    settings = Settings(_env_file=None, banxico_token=SecretStr(TOKEN))
+    settings = Settings(_env_file=None, mbm_banxico_token=SecretStr(TOKEN))
     monkeypatch.setattr(cli, "get_settings", lambda: settings)
     response_path, _ = _write_saved_response(tmp_path)
     output = tmp_path / "saved.csv"

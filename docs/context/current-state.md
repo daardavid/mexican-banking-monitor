@@ -54,7 +54,7 @@ not a changelog and does not make the roadmap executable.
   `20261227010000_official_indicators.sql`. One load from the owner's computer added 9,021 bank capital rows and 19,912
   SOFIPO rows, and published the same 28,933 rows in `public.official_indicators_v1`: capital from January 2022 to
   October 2026, other SOFIPO data to December 2025. The rows equal a separate local load. 24 months of bank capital come
-  from a single CNBV file and are marked `single_file`. CETES, inflation, and UDI wait for the owner's Banxico token.
+  from a single CNBV file and are marked `single_file`. CETES, inflation, and UDI no longer wait for the token; they wait for an approved production load.
 - The `rows_sha256` of the 57 months equals the one of a separate local load of the CNBV file.
 - Sentences below that call a production table, view, or the Storage bucket empty, or that report zero
   production rows, describe the day of that deployment, before these loads.

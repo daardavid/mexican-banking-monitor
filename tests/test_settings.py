@@ -89,6 +89,34 @@ def test_mbm_banxico_token_wins_when_both_names_are_set(
     assert settings.banxico_token.get_secret_value() == "first-token"
 
 
+def test_mbm_banxico_token_in_env_file_wins_over_api_key_in_environment(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    _clear_banxico_env(monkeypatch)
+    monkeypatch.setenv("BANXICO_API_KEY", "process-api-key")
+    env_file = tmp_path / ".env"
+    env_file.write_text("MBM_BANXICO_TOKEN=file-token\n", encoding="utf-8")
+
+    settings = Settings(_env_file=env_file)
+
+    assert settings.banxico_token is not None
+    assert settings.banxico_token.get_secret_value() == "file-token"
+
+
+def test_spaces_only_mbm_banxico_token_in_env_file_does_not_hide_api_key(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    _clear_banxico_env(monkeypatch)
+    monkeypatch.setenv("BANXICO_API_KEY", "process-api-key")
+    env_file = tmp_path / ".env"
+    env_file.write_text('MBM_BANXICO_TOKEN="   "\n', encoding="utf-8")
+
+    settings = Settings(_env_file=env_file)
+
+    assert settings.banxico_token is not None
+    assert settings.banxico_token.get_secret_value() == "process-api-key"
+
+
 @pytest.mark.parametrize("env_name", ["MBM_BANXICO_TOKEN", "BANXICO_API_KEY"])
 def test_blank_banxico_token_is_not_configured(
     monkeypatch: pytest.MonkeyPatch, env_name: str

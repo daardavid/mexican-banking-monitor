@@ -35,9 +35,9 @@ mbm read-banxico --from YYYY-MM --to YYYY-MM --output FILE.csv
 
 - `--response FILE.json` reads a saved SIE JSON response and needs no token.
 - Without `--response`, the command needs `MBM_BANXICO_TOKEN` or `BANXICO_API_KEY` and calls the
-  official API over HTTPS. If both are set, `MBM_BANXICO_TOKEN` wins, and an empty
-  `MBM_BANXICO_TOKEN` does not hide `BANXICO_API_KEY`. Blank values mean that the token is not
-  configured. It refuses redirects, sends the token only in the `Bmx-Token` header, and makes
+  official API over HTTPS. If both are set, `MBM_BANXICO_TOKEN` wins, and an empty or
+  whitespace-only `MBM_BANXICO_TOKEN` does not hide `BANXICO_API_KEY`. Blank or whitespace-only
+  values mean that the token is not configured. It refuses redirects, sends the token only in the `Bmx-Token` header, and makes
   at most three attempts for 429, 5xx, or transport errors. The token is never printed in the
   CSV, error messages, or settings repr.
 - `--save-response FILE.json` writes the exact response bytes (the API bytes on a live call) so
@@ -74,24 +74,28 @@ workflow uses it yet.
 ## Checked with a real response (27 December 2026)
 
 The real response was checked locally and compared with a small fixture in
-`tests/fixtures/banxico/banxico_sie_real_sample.json`:
+`tests/fixtures/banxico/banxico_sie_real_sample.json`. These values were compared with Banxico's
+public web page and were equal:
 
-| Series | Date | Value |
-| --- | --- | --- |
-| UDI | 2026-12-26 | 8.994510 |
-| UDI | 2022-01-01 | 7.108676 |
-| CETES 28 days | 2026-12-24 | 6.35% |
-| CETES 28 days | 2022-01-06 | 5.51% |
-| INPC | 2022-01 | 118.002 |
-| INPC | 2026-11 | 148.176 |
-| Annual inflation | 2026-11 | 3.8774580251673735% |
-| Annual inflation | 2022-01 | 7.0701388258778695% |
+| Series | Date | Value in response | Public web page |
+| --- | --- | --- | --- |
+| UDI | 2026-12-27 | 9.000216 | 9.000216 |
+| CETES 28 days | 2026-12-24 | 6.35% | 6.35% |
+| Annual inflation | 2026-11 | 3.8774580251673735% | 3.88% |
+| Annual inflation | 2022-01 | 7.0701388258778695% | 7.07% |
+
+The response's 2022 values of UDI (2022-01-01, 7.108676) and CETES 28 days (2022-01-06, 5.51%)
+come from the API response and were not compared with the public web page: the page answered
+empty or asked to wait.
 
 The response also matched the reviewed titles, covered UDI from 2021-01-01 through 2026-12-31
 (including days after the download day), INPC through 2026-11, and CETES through 2026-12-24. It
-had no `N/E` values. Nothing was stored or published in production.
+had no `N/E` values. On 2026-12-27 the response was loaded in a local database: 2,633 rows, and a
+second load changed nothing. Nothing was stored or published in production.
 
 ## Still to check
 
+- The 2022 values of UDI and CETES against the public web page. They come from the API response
+  only; the page answered empty or asked to wait.
 - A live request from a laptop with the real token. The local checks used the saved response.
 - Empty ranges and `N/E` gaps in a real response. The saved response has no `N/E` values.
