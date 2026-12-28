@@ -85,6 +85,14 @@ from mx_bank_monitor.ingestion.cnbv_sofipo import (
 )
 from mx_bank_monitor.ingestion.discovery import DiscoveryError
 from mx_bank_monitor.ingestion.http import HttpArtifactClient
+from mx_bank_monitor.ingestion.public_data import (
+    PublicDataError,
+    build_banxico_payload,
+    build_public_rates_payload,
+    check_banxico_file,
+    check_tasas_file,
+    write_payload_atomic,
+)
 from mx_bank_monitor.ingestion.savings_rates import (
     PoliteHttpReader,
     SavedPagesReader,
@@ -1516,6 +1524,156 @@ def read_savings_rates_command(
     report = format_report(document, run.evaluations)
     typer.echo(report)
     typer.echo(f"written: output={output} state={state}")
+
+
+def _public_read_on(raw: str) -> date:
+    if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", raw) is None:
+        raise PublicDataError("--read-on must use YYYY-MM-DD format")
+    try:
+        return date.fromisoformat(raw)
+    except ValueError:
+        raise PublicDataError("--read-on must be a valid YYYY-MM-DD date") from None
+
+
+@app.command("export-public-banxico")
+def export_public_banxico_command(
+    response_path: Annotated[
+        Path, typer.Option("--response", help="Saved Banxico SIE JSON response.")
+    ],
+    read_on: Annotated[
+        str, typer.Option("--read-on", help="Reading date in YYYY-MM-DD format.")
+    ],
+    output: Annotated[Path, typer.Option("--output", help="Public banxico.json to write.")],
+) -> None:
+    """Build the public banxico.json file from a saved Banxico SIE response."""
+    try:
+        parsed_read_on = _public_read_on(read_on)
+        today = mexico_city_date(datetime.now(UTC))
+        if parsed_read_on > today:
+            raise PublicDataError(
+                f"--read-on {parsed_read_on.isoformat()} is in the future "
+                f"(today in Mexico City is {today.isoformat()})"
+            )
+        try:
+            content = response_path.read_bytes()
+        except OSError:
+            raise PublicDataError(
+                f"the Banxico response file could not be read: {response_path}"
+            ) from None
+        payload = build_banxico_payload(
+            content,
+            read_on=parsed_read_on,
+            source_file=response_path.name,
+        )
+        write_payload_atomic(output, payload)
+    except (PublicDataError, SieError) as error:
+        _fail("public banxico export failed", error)
+    typer.echo(f"public banxico written: output={output} read_on={read_on}")
+
+
+@app.command("export-public-rates")
+def export_public_rates_command(
+    rates_path: Annotated[
+        Path, typer.Option("--rates", help="rates.json produced by read-savings-rates.")
+    ],
+    output: Annotated[Path, typer.Option("--output", help="Public tasas.json to write.")],
+) -> None:
+    """Remove cita from rates.json and write the public tasas.json file."""
+    try:
+        try:
+            raw = rates_path.read_bytes()
+        except OSError:
+            raise PublicDataError(f"the rates file could not be read: {rates_path}") from None
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            raise PublicDataError("rates file is not valid UTF-8") from None
+        try:
+            payload = json.loads(
+                text,
+                object_pairs_hook=_strict_json_object,
+                parse_constant=_reject_json_constant,
+            )
+        except (json.JSONDecodeError, RecursionError):
+            raise PublicDataError("rates file is not valid JSON") from None
+        today = mexico_city_date(datetime.now(UTC))
+        public_payload = build_public_rates_payload(payload, today=today)
+        write_payload_atomic(output, public_payload)
+    except PublicDataError as error:
+        _fail("public rates export failed", error)
+    typer.echo(f"public rates written: output={output}")
+
+
+def _strict_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise PublicDataError(f"rates file contains a duplicate key: {key!r}")
+        result[key] = value
+    return result
+
+
+def _reject_json_constant(value: str) -> object:
+    raise PublicDataError(f"rates file contains a non-finite number: {value}")
+
+
+@app.command("check-public-data")
+def check_public_data_command(
+    kind: Annotated[
+        str, typer.Option("--kind", help="Public file kind: tasas or banxico.")
+    ],
+    new_file: Annotated[
+        Path, typer.Option("--new", help="Candidate public JSON file.")
+    ],
+    current_file: Annotated[
+        Path | None,
+        typer.Option("--current", help="Currently published public JSON file."),
+    ] = None,
+    accept_revisions: Annotated[
+        bool,
+        typer.Option(
+            "--accept-revisions",
+            help="Accept past values that Banxico changed, after a person checked them.",
+        ),
+    ] = False,
+    config_dir: Annotated[
+        Path, typer.Option("--config-dir", help="Editorial configuration directory.")
+    ] = Path("config"),
+) -> None:
+    """Validate the last gate before publishing a public data file."""
+    try:
+        if kind == "tasas":
+            try:
+                document = load_savings_rates_document(config_dir / "savings_rates.yml")
+            except ConfigValidationError as error:
+                raise PublicDataError(f"cannot load official domains: {error}") from None
+            official_domains = {
+                institution.name: institution.official_domains
+                for institution in document.institutions
+            }
+            today = mexico_city_date(datetime.now(UTC))
+            check_tasas_file(
+                new_file,
+                current_file,
+                official_domains=official_domains,
+                today=today,
+            )
+        elif kind == "banxico":
+            today = mexico_city_date(datetime.now(UTC))
+            check_banxico_file(
+                new_file,
+                current_file,
+                today=today,
+                accept_revisions=accept_revisions,
+            )
+        else:
+            raise PublicDataError("--kind must be tasas or banxico")
+    except PublicDataError as error:
+        _fail("public data check failed", error)
+    typer.echo(
+        f"public data check passed: kind={kind} new={new_file}"
+        + (f" current={current_file}" if current_file is not None else "")
+    )
 
 
 def _console_safe_text(text: str) -> str:

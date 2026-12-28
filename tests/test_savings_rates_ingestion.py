@@ -544,15 +544,32 @@ def test_workflow_is_weekly_secret_free_and_pins_actions() -> None:
     trigger = workflow.get("on", workflow.get(True))
     assert trigger == {"workflow_dispatch": None, "schedule": [{"cron": "17 14 * * 1"}]}
     assert workflow["permissions"] == {"contents": "read", "actions": "read"}
+    assert workflow["concurrency"] == {
+        "group": "public-data",
+        "cancel-in-progress": False,
+    }
     assert "secrets" not in text
-    for job in workflow["jobs"].values():
-        assert not {"permissions", "environment", "secrets", "uses"} & set(job)
+    assert "pull_request" not in text
+    read_job = workflow["jobs"]["read"]
+    assert not {"permissions", "environment", "secrets", "uses"} & set(read_job)
+    publish_job = workflow["jobs"]["publish"]
+    assert publish_job["needs"] == "read"
+    assert publish_job["permissions"] == {"contents": "write"}
+    assert "secrets" not in repr(publish_job).lower()
+    assert "github.ref == 'refs/heads/main'" in publish_job["if"]
+    assert "github.event.repository.fork == false" in publish_job["if"]
+    assert "scripts/publish_public_data.sh tasas artifact/tasas.json" in text
+    assert "uv run --no-sync mbm export-public-rates --rates rates.json --output tasas.json" in text
+    assert "tasas.json" in repr(
+        next(
+            step["with"]["path"]
+            for step in read_job["steps"]
+            if step.get("uses", "").startswith("actions/upload-artifact@")
+        )
+    )
     assert "GH_TOKEN: ${{ github.token }}" in text
-    assert "gh run list" in text
-    assert (
-        "gh run list --workflow read-savings-rates.yml --branch main "
-        "--status success --limit 1"
-    ) in text
+    assert "actions/artifacts?name=savings-rates" in text
+    assert 'select(.workflow_run.head_branch == "main")' in text
     assert "gh run download" in text
     assert 'gh run download "$last_run" --name savings-rates --dir previous-state' in text
     assert "no previous state artifact in run" not in text

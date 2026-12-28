@@ -1,7 +1,9 @@
 # Banxico SIE reader
 
 The `mbm read-banxico` command reads three official Banco de Mexico (Banxico) SIE series and
-writes a CSV file. It does not touch the database, migrations, publication, or schedules.
+writes a CSV file. The command itself does not touch the database, migrations, publication,
+or schedules. The daily `Read Banxico indicators` workflow saves that response and publishes
+`banxico.json` to the public `datos` branch (ADR 0027, `docs/operations/public-data.md`).
 
 ## What it reads
 
@@ -68,8 +70,10 @@ or:
 BANXICO_API_KEY=
 ```
 
-Or store it as a GitHub secret named `MBM_BANXICO_TOKEN` for a workflow that needs it. No
-workflow uses it yet.
+The daily `Read Banxico indicators` workflow uses a GitHub repository secret named
+`BANXICO_API_KEY` (see `docs/operations/public-data.md` for how to add it by hand). When it is
+missing, the workflow warns and skips publication without changing `banxico.json`. Locally,
+either accepted variable name works.
 
 ## Checked with a real response (27 December 2026)
 

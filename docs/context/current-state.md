@@ -399,6 +399,14 @@ not a changelog and does not make the roadmap executable.
   wrong rate consistently, a no-GAT rate and cross-check changed together, or an isolated
   GAT-real change inside the 2%-8% inflation sanity range (GAT real is never written to
   `rates.json`), and a harmless rewording near a rate hides it until fingerprint review.
+- `feat/public-data-branch` adds the public data publication path for the static site
+  (ADR 0027 Proposed, `docs/operations/public-data.md`): `mbm export-public-banxico`,
+  `mbm export-public-rates` (removes `cita`), `mbm check-public-data` as the last gate, the
+  weekly `Read savings rates` workflow exporting `tasas.json`, the new daily
+  `Read Banxico indicators` workflow using `BANXICO_API_KEY` only in the presence-check and
+  `read-banxico --save-response` steps, and one shared `scripts/publish_public_data.sh` that
+  publishes only `tasas.json` and `banxico.json` plus a README to the orphan `datos` branch
+  without force. No database or migration.
 - Production has real facts, calculated metrics, and the public v1 dataset. See "Production data".
 
 ## Architecture status
