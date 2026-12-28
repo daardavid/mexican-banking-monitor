@@ -70,15 +70,13 @@ Local load of all the files from January 2022 to October 2026:
 - The 28,933 published values equal the CSV files of the readers. Loading twice adds nothing.
 - 24 months of bank capital come from one single file and keep the status `single_file`.
 - Both tables use 25 MB.
-- **Banxico was checked locally with a real response of 27 December 2026, not loaded in
-  production.** The reader and the official-indicator loader use the saved response; the saved
+- **Banxico was checked locally with a real response of 27 December 2026.** The reader and the official-indicator loader use the saved response; the saved
   response contains the three reviewed titles and the values listed in
   `docs/operations/banxico-reader.md`. On 2026-12-27 the response was loaded in a local database:
   2,633 rows, and a second load changed nothing. UDI 2026-12-27, CETES 2026-12-24, and annual
   inflation for November 2026 and January 2022 were compared and equal to Banxico's public web
   page; the 2022 values of UDI and CETES were not compared (see `docs/operations/banxico-reader.md`).
-  CETES, inflation, and UDI are still not stored or published in production, and no live API call
-  was made as part of this local check.
+  No live API call was made as part of this local check.
 
 ## Dashboard
 
@@ -97,5 +95,5 @@ adds a notice that the CNBV adds a note.
 ## Status
 
 The migration is deployed. The bank capital and SOFIPO indicators were loaded and published once on 27 December 2026
-(UTC): 9,021 and 19,912 rows. No Banxico indicator is loaded in production; a real response was
-checked locally only. Load and publish again only when the owner approves it.
+(UTC): 9,021 and 19,912 rows. One Banxico load on 28 December 2026 (UTC) added
+2,204 rows from January 2022. Load and publish again only when the owner approves it.
