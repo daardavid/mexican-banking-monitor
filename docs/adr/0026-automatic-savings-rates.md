@@ -2,6 +2,8 @@
 
 - Status: Proposed
 - Date: 2026-12-27
+- Amended by: ADR 0028 (document domains, script-named documents, amounts and terms,
+  cross-check, and the Openbank, BBVA, and Kubo statements below)
 
 ## Context
 

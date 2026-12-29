@@ -11,8 +11,12 @@ ADR 0026 (Proposed) for the rationale and rules.
 `mbm validate-config` validates it together with the editorial bundle when present.
 
 - Institutions declare `id`, Spanish `name`, `kind` (`banco` or `sofipo`), official https
-  `official_domains`, `public_url`, and optional `link_only` with `link_only_reason`. Nu is
-  `link_only` because its site rejects automated reading.
+  `official_domains`, optional `official_asset_domains`, `public_url`, and optional `link_only`
+  with `link_only_reason`. Nu is `link_only` because its site rejects automated reading.
+  `official_asset_domains` are accepted only for a PDF or JSON document reached through
+  `discover_link` from a page on an official domain, or for a `script_document` and the script
+  that names it, and for their redirects. They are never accepted for `source_url`,
+  `public_url`, the public `url` sent to savers, a `cross_check` URL, or an HTML page.
 - Products declare `id`, `institution_id`, Spanish `name`, `term_days` (null means on-demand),
   Spanish `conditions`, exact decimal strings `min_amount`/`max_amount`, `rate_kind`
   (`fija`, `promocional`, `no_dice`), `compounding` (`daily`, `weekly`, `monthly`, `at_term`),
@@ -49,8 +53,9 @@ ADR 0026 (Proposed) for the rationale and rules.
     with `context_changed`.
 - No rate value is stored in YAML. Every number in `conditions`, `min_amount`, `max_amount`, and
   `term_days` of a readable product must appear as a literal in `pattern`, `gat_pattern`, or
-  `requires`. Normalization treats `$10,000` as `10000`; `un año` or `12 meses` are accepted for
-  360/365-day terms; an exclusive lower bound like "saldo que excede $10,000" may be stored as
+  `requires`. Normalization treats `$10,000` as `10000`, and `$2 mil` as `2000` (only the word
+  `mil` right after the number; `mil millones` and other words are not read as thousands);
+  `un año` or `12 meses` are accepted for 360/365-day terms; `3 meses` stands for exactly 90 days and `1 año` for exactly 365; an exclusive lower bound like "saldo que excede $10,000" may be stored as
   `10000.01` while `10,000` is still required in the evidence. Link-only products are exempt
   from the literal check but their conditions must still be clean.
 - `conditions` contains only lasting conditions in Spanish. Calculation dates, leaflet dates,
@@ -63,14 +68,29 @@ ADR 0026 (Proposed) for the rationale and rules.
 - Stori leaflet discovery patterns match any edition with `\?v=[0-9]{8}`, so two different
   editions in the page links are ambiguous and hide the product.
 - `discover_link: {pattern}` reads the real document linked from an HTML product page. The
-  reader resolves `href` values against the page URL, keeps only https links inside the
-  institution's official domains, and requires exactly one distinct resolved link matching the
-  pattern. Zero or 2+ matching official links hide the product with `quote_found`. The document
+  reader resolves `href` values against the page URL, keeps https links inside the
+  institution's official domains, and also keeps a PDF or JSON link on a declared
+  `official_asset_domains` host, and requires exactly one distinct resolved link matching the
+  pattern. Zero or 2+ matching links hide the product with `quote_found`. The document
   format is inferred from its path extension (`.pdf`, `.json`, otherwise HTML). The saved-pages
   map maps the real document URL to its local copy, while the official URL shown to users stays
   the public product page. If the saved evidence does not show where the document lives, the
   HTML page is used if it has rate and GAT; otherwise the product stays `link_only` with reason
   `address of the document not found`.
+- A configured `cross_check` must match and agree with the rate even when the primary source
+  publishes a GAT, so a product page that changes stops an older linked document from publishing.
+- `script_document: {url, script_pattern}` reads a `.json` or `.pdf` document whose fixed
+  address the official page does not link in its HTML but names in one of its scripts. It needs
+  `format: html` for `source_url`, excludes `discover_link`, and `url` must be on a declared
+  asset domain. On every reading: exactly one `<script src>` of `source_url` (not inside
+  `<template>` or `<noscript>`) must match the whole `script_pattern`; that script is fetched
+  from an official or declared asset domain with the usual `robots.txt` and size rules; it must
+  contain the exact `url` as a quoted string; then the document is read, with redirects only
+  inside asset domains. Any failure hides the product with reason `script_document` (plus the
+  reader code when a fetch failed). Unlike other products, an outage never reuses the earlier
+  value. The script is held in memory only, because it can carry third-party keys: it is never
+  stored, printed, or sent, and neither is the document address. When the site moves to a new
+  document address, the product hides until `url` is reviewed.
 - Compounding must be what the page says or the convention that makes the published GAT agree
   within rounding tolerance. Where the page does not state a convention and the published GAT
   selects one, the YAML has the comment `compounding inferred from the published GAT`; the GAT
@@ -148,7 +168,7 @@ Every rule is evaluated and every failed rule hides the product with its stable 
   shape do not change it, so those still go through the other rules.
 - `in_force`: the page validity date is not past; a page with no validity date is allowed and
   recorded as absent. Validity text present on a product page is captured with
-  `valid_until_pattern`.
+  `valid_until_pattern`, including dates written `02 de Febrero del 2027`.
 - `warning_text`: the word guard is the second layer over the visible text from 300 characters
   before to 300 characters after every matched passage. It hides the product when it finds:
   - an end date in the past or without a year: any `hasta <date>` with or without `vigente`,
@@ -193,7 +213,8 @@ Every rule is evaluated and every failed rule hides the product with its stable 
 
 Reader failures use `unreachable`, `blocked`, `robots_disallowed`,
 `redirect_outside_official_domain`, `redirect_loop`, `too_large`, `invalid_content`,
-`http_error`, and `link_only` (with the configured reason detail).
+`http_error`, and `link_only` (with the configured reason detail). `script_document` marks a
+failed script-named document chain; its detail names the step and carries no address.
 
 ## Output
 

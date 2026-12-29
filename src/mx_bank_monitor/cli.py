@@ -2013,10 +2013,10 @@ def savings_rates_context_command(
     try:
         if saved_pages is not None:
             reader = SavedPagesReader(saved_pages)
-            pages = fetch_savings_rates_pages(document, reader)
+            pages, script_checks = fetch_savings_rates_pages(document, reader)
         else:
             with PoliteHttpReader() as http_reader:
-                pages = fetch_savings_rates_pages(document, http_reader)
+                pages, script_checks = fetch_savings_rates_pages(document, http_reader)
     except SavingsRatesError as error:
         _fail("savings rates context review failed", error)
 
@@ -2028,7 +2028,10 @@ def savings_rates_context_command(
         result = pages.get(product.source_url)
         if isinstance(result, FetchedPage) and product.discover_link is not None:
             found = resolve_discover_link(
-                result, product.discover_link.pattern, institution.official_domains
+                result,
+                product.discover_link.pattern,
+                institution.official_domains,
+                institution.official_asset_domains,
             )
             if found.status == "ok" and found.url is not None:
                 result = pages.get(found.url)
@@ -2036,6 +2039,14 @@ def savings_rates_context_command(
                 result = PageFailure(
                     SavingsReasonCode.QUOTE_FOUND.value,
                     found.detail or "discover_link failed",
+                )
+        if isinstance(result, FetchedPage) and product.script_document is not None:
+            failure = script_checks.get(product.id)
+            if product.id in script_checks and failure is None:
+                result = pages.get(product.script_document.url)
+            else:
+                result = failure or PageFailure(
+                    SavingsReasonCode.SCRIPT_DOCUMENT.value, "script was not checked"
                 )
         cross_text: str | None = None
         if product.cross_check is not None:

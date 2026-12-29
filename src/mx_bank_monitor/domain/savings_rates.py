@@ -77,6 +77,7 @@ class SavingsReasonCode(StrEnum):
     INVALID_CONTENT = "invalid_content"
     HTTP_ERROR = "http_error"
     PREVIOUS_STATE_UNREADABLE = "previous_state_unreadable"
+    SCRIPT_DOCUMENT = "script_document"
 
 
 # Reader failures caused by an unreachable or blocked site keep a previously
@@ -154,6 +155,7 @@ class _VisibleTextParser(HTMLParser):
         self._stack: list[tuple[str, bool]] = []
         self._parts: list[str] = []
         self._links: list[str] = []
+        self._scripts: list[str] = []
         self._title_parts: list[str] = []
         self._in_title = False
         self._next_data_parts: list[str] = []
@@ -180,8 +182,18 @@ class _VisibleTextParser(HTMLParser):
                     return True
         return False
 
+    def _collect_script_src(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        # <template> and <noscript> content is inert: those scripts never run.
+        if tag != "script" or any(name in {"template", "noscript"} for name, _ in self._stack):
+            return
+        for name, value in attrs:
+            if name.lower() == "src" and value is not None:
+                self._scripts.append(value)
+                return
+
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         tag_lower = tag.lower()
+        self._collect_script_src(tag_lower, attrs)
         parent_hidden = self._hidden_now()
         hidden_here = self._has_hidden_attribute(tag_lower, attrs)
         skip_tag = tag_lower in self._SKIP_TAGS
@@ -207,6 +219,7 @@ class _VisibleTextParser(HTMLParser):
 
     def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         tag_lower = tag.lower()
+        self._collect_script_src(tag_lower, attrs)
         if (
             self._hidden_now()
             or tag_lower in self._SKIP_TAGS
@@ -248,6 +261,9 @@ class _VisibleTextParser(HTMLParser):
 
     def links(self) -> tuple[str, ...]:
         return tuple(self._links)
+
+    def scripts(self) -> tuple[str, ...]:
+        return tuple(self._scripts)
 
     def title(self) -> str:
         return "".join(self._title_parts)
@@ -709,6 +725,13 @@ def html_title_and_visible_text(raw: str) -> tuple[str, str]:
 
 
 def page_text_and_links_from_html(raw: str) -> tuple[str, tuple[str, ...]]:
+    text, links, _ = page_text_links_and_scripts_from_html(raw)
+    return text, links
+
+
+def page_text_links_and_scripts_from_html(
+    raw: str,
+) -> tuple[str, tuple[str, ...], tuple[str, ...]]:
     """Visible page text plus text serialized in Next.js page data.
 
     The official Uala page carries its FAQ answers, including the maximum
@@ -722,7 +745,7 @@ def page_text_and_links_from_html(raw: str) -> tuple[str, tuple[str, ...]]:
     embedded = _next_data_visible_text(parser.next_data_text())
     if embedded:
         text = normalize_text(f"{text} {embedded}")
-    return text, parser.links()
+    return text, parser.links(), parser.scripts()
 
 
 def visible_text_from_html(raw: str) -> str:
@@ -736,6 +759,21 @@ def is_official_url(url: str, official_domains: Iterable[str]) -> bool:
         return False
     host = parsed.hostname.lower().rstrip(".")
     return any(host == domain or host.endswith("." + domain) for domain in official_domains)
+
+
+def is_document_url(url: str) -> bool:
+    path = urlsplit(url).path.lower()
+    return path.endswith(".pdf") or path.endswith(".json")
+
+
+def is_discovered_document_url(
+    url: str,
+    official_domains: Iterable[str],
+    asset_domains: Iterable[str] = (),
+) -> bool:
+    if is_official_url(url, official_domains):
+        return True
+    return is_document_url(url) and is_official_url(url, asset_domains)
 
 
 def _parse_decimal(value: str | None) -> Decimal | None:
@@ -1305,16 +1343,18 @@ def resolve_discover_link(
     page: FetchedPage,
     pattern: str,
     official_domains: Iterable[str],
+    asset_domains: Iterable[str] = (),
 ) -> DiscoveredLink:
     compiled = re.compile(pattern)
     domains = tuple(official_domains)
+    assets = tuple(asset_domains)
     matches: list[str] = []
     for href in page.links:
         raw = href.strip()
         if not raw or raw.startswith("#"):
             continue
         resolved = urljoin(page.final_url, raw)
-        if not is_official_url(resolved, domains):
+        if not is_discovered_document_url(resolved, domains, assets):
             continue
         if compiled.search(resolved) is None:
             continue
@@ -1328,6 +1368,40 @@ def resolve_discover_link(
             detail=f"discover_link matched {len(matches)} distinct official links",
         )
     return DiscoveredLink("ok", url=matches[0])
+
+
+def resolve_script_src(
+    page: FetchedPage,
+    pattern: str,
+    domains: Iterable[str],
+) -> str | PageFailure:
+    """Return the address of the one script of the page whose whole src matches."""
+    compiled = re.compile(pattern)
+    matches = [
+        resolved
+        for resolved in (urljoin(page.final_url, src.strip()) for src in page.scripts)
+        if compiled.fullmatch(resolved)
+    ]
+    if not matches:
+        return PageFailure(
+            SavingsReasonCode.SCRIPT_DOCUMENT.value, "no script of the page matched"
+        )
+    if len(matches) > 1:
+        return PageFailure(
+            SavingsReasonCode.SCRIPT_DOCUMENT.value,
+            f"{len(matches)} scripts of the page matched",
+        )
+    if not is_official_url(matches[0], domains):
+        return PageFailure(
+            SavingsReasonCode.OFFICIAL_DOMAIN.value,
+            "script is not on an official or declared asset domain",
+        )
+    return matches[0]
+
+
+def script_names_document(script: str, document_url: str) -> bool:
+    """True only when the exact address is a whole quoted string in the script."""
+    return any(f"{quote}{document_url}{quote}" in script for quote in ('"', "'", "`"))
 
 
 def extract_validity(
@@ -1439,6 +1513,7 @@ class FetchedPage:
     text: str
     sha256: str
     links: tuple[str, ...] = ()
+    scripts: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -1711,6 +1786,64 @@ def _evaluate_page_failures(
     )
 
 
+def _evaluate_script_chain(
+    product: SavingsProduct,
+    institution: SavingsInstitution,
+    source_pages: tuple[PageResult, ...],
+    script_checks: tuple[PageFailure | None, ...],
+    document_pages: tuple[PageResult, ...],
+    history: ProductHistory,
+    reading_date: date,
+    *,
+    needs_confirmation: bool,
+) -> ProductEvaluation | None:
+    """Hide on any failure between the public page and its script-named document.
+
+    Unlike an outage of an ordinary page, no earlier value is reused.  The detail
+    never carries the script's or the document's address.
+    """
+    codes: list[str] = []
+    details: list[str] = []
+    failed_readings = 0
+    for source, script_failure, document in zip(
+        source_pages, script_checks, document_pages, strict=True
+    ):
+        if isinstance(source, PageFailure):
+            step, failure = "source page", source
+        elif script_failure is not None:
+            step, failure = "script", script_failure
+        elif isinstance(document, PageFailure):
+            step, failure = "rate document", document
+        else:
+            continue
+        failed_readings += 1
+        codes.append(failure.code)
+        safe = re.sub(r"https?://\S+", "[address]", failure.detail)
+        details.append(f"{step}: {safe}")
+    if not failed_readings:
+        return None
+    codes.append(SavingsReasonCode.SCRIPT_DOCUMENT.value)
+    if failed_readings == 1:
+        codes.append(SavingsReasonCode.TWO_READINGS.value)
+    return ProductEvaluation(
+        product_id=product.id,
+        institution_id=institution.id,
+        status=SavingsRateStatus.HIDDEN,
+        reason_codes=_unique_codes(codes),
+        reading_date=reading_date,
+        quote=None,
+        sha256=None,
+        expiry=None,
+        detail="; ".join(dict.fromkeys(details)),
+        next_history=ProductHistory(
+            last_published=history.last_published,
+            pending_change=None,
+            withdrawn=True,
+            needs_confirmation=needs_confirmation,
+        ),
+    )
+
+
 def evaluate_product(
     institution: SavingsInstitution,
     product: SavingsProduct,
@@ -1721,6 +1854,7 @@ def evaluate_product(
     *,
     previous_state_unreadable: bool = False,
     discovery_pages: tuple[PageResult, ...] | None = None,
+    script_checks: tuple[PageFailure | None, ...] | None = None,
 ) -> ProductEvaluation:
     """Evaluate every rule for one product and return its decision and next state."""
     current_history = history or ProductHistory()
@@ -1769,10 +1903,16 @@ def evaluate_product(
         if not isinstance(landing1, FetchedPage) or not isinstance(landing2, FetchedPage):
             raise AssertionError("landing fetch failures should have returned earlier")
         link1 = resolve_discover_link(
-            landing1, product.discover_link.pattern, institution.official_domains
+            landing1,
+            product.discover_link.pattern,
+            institution.official_domains,
+            institution.official_asset_domains,
         )
         link2 = resolve_discover_link(
-            landing2, product.discover_link.pattern, institution.official_domains
+            landing2,
+            product.discover_link.pattern,
+            institution.official_domains,
+            institution.official_asset_domains,
         )
         if link1.status != "ok" or link2.status != "ok":
             detail = link1.detail or link2.detail or "discover_link failed"
@@ -1813,6 +1953,24 @@ def evaluate_product(
             )
         discovered_url = link1.url
 
+    if product.script_document is not None:
+        if discovery_pages is None or script_checks is None:
+            raise ValueError("source pages and script checks are required for script_document")
+        landing_pages = discovery_pages
+        chain_failure = _evaluate_script_chain(
+            product,
+            institution,
+            discovery_pages,
+            script_checks,
+            pages,
+            current_history,
+            reading_date,
+            needs_confirmation=needs_confirmation,
+        )
+        if chain_failure is not None:
+            return chain_failure
+        discovered_url = product.script_document.url
+
     failure = _evaluate_page_failures(
         product,
         institution,
@@ -1828,16 +1986,40 @@ def evaluate_product(
     second_page = pages[1]
     if not isinstance(first_page, FetchedPage) or not isinstance(second_page, FetchedPage):
         raise AssertionError("fetch failures should have returned earlier")
-    fetched: tuple[FetchedPage, ...] = (first_page, second_page)
-    if landing_pages is not None:
-        if not all(isinstance(page, FetchedPage) for page in landing_pages):
-            raise AssertionError("landing fetch failures should have returned earlier")
-        fetched = fetched + tuple(page for page in landing_pages if isinstance(page, FetchedPage))
+    if landing_pages is not None and not all(
+        isinstance(page, FetchedPage) for page in landing_pages
+    ):
+        raise AssertionError("landing fetch failures should have returned earlier")
     reasons: list[str] = []
     notes: list[str] = []
 
     # official_domain
-    if not all(is_official_url(page.final_url, institution.official_domains) for page in fetched):
+    landing_ok = True
+    if landing_pages is not None:
+        landing_ok = all(
+            isinstance(page, FetchedPage)
+            and is_official_url(page.final_url, institution.official_domains)
+            for page in landing_pages
+        )
+    document_ok = True
+    for page in (first_page, second_page):
+        if product.discover_link is not None:
+            if not is_discovered_document_url(
+                page.final_url,
+                institution.official_domains,
+                institution.official_asset_domains,
+            ) or not is_discovered_document_url(
+                page.requested_url,
+                institution.official_domains,
+                institution.official_asset_domains,
+            ):
+                document_ok = False
+        elif product.script_document is not None:
+            if not is_official_url(page.final_url, institution.official_asset_domains):
+                document_ok = False
+        elif not is_official_url(page.final_url, institution.official_domains):
+            document_ok = False
+    if not landing_ok or not document_ok:
         reasons.append(SavingsReasonCode.OFFICIAL_DOMAIN.value)
 
     # context_changed (structural guard around every evidence passage)
@@ -1948,8 +2130,9 @@ def evaluate_product(
         if gat_detail:
             notes.append(gat_detail)
 
-    # confirmed_by_second_method
-    if gat_nominal is None:
+    # confirmed_by_second_method. A configured cross_check must agree even when a GAT is read,
+    # otherwise a page that changed its rate would not stop an older document from publishing.
+    if gat_nominal is None or product.cross_check is not None:
         confirmed, confirm_detail = _confirm_cross_check(
             institution,
             product,
@@ -2164,7 +2347,12 @@ def _confirm_cross_check(
         return False, "cross_check page could not be read"
     if not all(is_official_url(page.final_url, institution.official_domains) for page in fetched):
         return False, "cross_check final URL is outside official domains"
-    same_url = product.cross_check is not None and cross.url == product.source_url
+    # With a linked or script-named document the primary passage is not in source_url.
+    same_url = (
+        cross.url == product.source_url
+        and product.discover_link is None
+        and product.script_document is None
+    )
     for page in fetched:
         extraction = extract_pattern(page.text, cross.pattern)
         if extraction.values is None:
@@ -2200,6 +2388,7 @@ def evaluate_document(
     reading_date: date,
     *,
     previous_state_unreadable: bool = False,
+    script_checks: tuple[Mapping[str, PageFailure | None], ...] = ({}, {}),
 ) -> tuple[dict[str, ProductEvaluation], SavingsState]:
     """Evaluate all configured products and produce the next state."""
     evaluations: dict[str, ProductEvaluation] = {}
@@ -2227,6 +2416,7 @@ def evaluate_document(
                         primary_page,
                         product.discover_link.pattern,
                         institution.official_domains,
+                        institution.official_asset_domains,
                     )
                     discovered_urls.append(found.url if found.status == "ok" else None)
                 else:
@@ -2241,6 +2431,19 @@ def evaluate_document(
                     )
                 doc_pages.append(document_page)
             document_pages = (doc_pages[0], doc_pages[1])
+        product_checks: tuple[PageFailure | None, ...] | None = None
+        if product.script_document is not None and not product.link_only:
+            discovery_pages = primary_pages
+            unchecked = PageFailure(
+                SavingsReasonCode.SCRIPT_DOCUMENT.value, "script was not checked"
+            )
+            product_checks = tuple(
+                checks.get(product.id, unchecked) for checks in script_checks
+            )
+            unread = PageFailure(
+                SavingsReasonCode.UNREACHABLE.value, "document was not requested"
+            )
+            document_pages = readings.get(product.script_document.url, (unread, unread))
         evaluation = evaluate_product(
             institution,
             product,
@@ -2250,6 +2453,7 @@ def evaluate_document(
             reading_date,
             previous_state_unreadable=previous_state_unreadable,
             discovery_pages=discovery_pages,
+            script_checks=product_checks,
         )
         evaluations[product.id] = evaluation
         next_products[product.id] = evaluation.next_history

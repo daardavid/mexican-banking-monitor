@@ -57,6 +57,9 @@ _CAUSE_EXPLANATIONS: dict[str, str] = {
     "previous_state_unreadable": (
         "El estado anterior no se pudo leer; el valor espera confirmación."
     ),
+    "script_document": (
+        "No se pudo confirmar, desde la página oficial y su script, el documento de tasas."
+    ),
     "held": "La tasa quedó retenida y no se publicó.",
     "hidden": "La tasa quedó oculta y no se publicó.",
 }
@@ -98,9 +101,13 @@ def explanation_for_cause(cause_code: str, detail: str | None = None) -> str:
 def public_detail(evaluation: ProductEvaluation) -> str | None:
     """Detail safe for a public report.
 
-    Only the robots.txt cause is kept: other details can quote text from the bank's page.
+    Only the robots.txt and script_document causes are kept: other details can quote
+    text from the bank's page.  Script chain details carry no page text or addresses.
     """
-    if SavingsReasonCode.ROBOTS_DISALLOWED.value not in evaluation.reason_codes:
+    if not {
+        SavingsReasonCode.ROBOTS_DISALLOWED.value,
+        SavingsReasonCode.SCRIPT_DOCUMENT.value,
+    } & set(evaluation.reason_codes):
         return None
     return " ".join(evaluation.detail.split()) if evaluation.detail else None
 

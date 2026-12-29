@@ -405,6 +405,11 @@ not a changelog and does not make the roadmap executable.
   2026-12-29 published 25 of 47 and kept 22 `link_only`; GitHub runners get fewer because
   Kapital's robots check fails there. Revolut stays `link_only`: its withdrawal wording is on a
   separate official page, which the current evidence rules do not accept.
+- ADR 0028 (Proposed) adds the nine Openbank, BBVA, and Kubo products: declared document
+  domains (`official_asset_domains`), documents named by an official page's script
+  (`script_document`), `N mil` amounts, and the wording `3 meses`/`1 año` for 90/365 days. A live
+  read from a home connection on 2026-12-29 published 34 of 47. GitHub runners have not been
+  tried against these three sites. No database migration.
 - `feat/public-data-branch` adds the public data publication path for the static site
   (ADR 0027 Proposed, `docs/operations/public-data.md`): `mbm export-public-banxico`,
   `mbm export-public-rates` (removes `cita`), `mbm check-public-data` as the last gate, the
