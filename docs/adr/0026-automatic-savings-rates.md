@@ -264,11 +264,15 @@ rule that every value and condition must come from the official document.
 - The offline run with the saved evidence publishes 21 of 47 products and hides 26, all
   `link_only`. Finsus Plazo Fijo 360 is `link_only` because the simulator's 8.69% belongs to
   $500,000 (yield $43,450); Kapital 360 reads only the first $1,000-$49,999.99 tier like the
-  28/90-day products. Four Stori products and two DiDi Cuenta products are `link_only` without
-  patterns because their only leaflet link or needed legal text sits inside a hidden block,
-  so no visible evidence passage exists to fingerprint; no exception is made. `Openbank`,
-  `Revolut`, `BBVA`, `Kubo`, `Nu`, `Klar Max`, `Ahorro Hey`, `Finsus Mis Metas`, and the other
-  link-only products keep explicit reasons.
+  28/90-day products. Four Stori products are `link_only` without patterns because their only
+  leaflet link or needed legal text sits inside a hidden block, so no visible evidence passage
+  exists to fingerprint; no exception is made. `Openbank`, `Revolut`, `BBVA`, `Kubo`, `Nu`,
+  `Finsus Mis Metas`, and the other link-only products keep explicit reasons.
+- Review of 2026-12-29, without any rule change: the two DiDi Cuenta products now read the
+  official costs PDF linked from the visible product page (`discover_link`), and `Klar Max` and
+  `Ahorro Hey` have reviewed passages with a cross-check. The DiDi leaflet is never the source:
+  its stated rate does not match its own GAT. `Ahorro Hey` publishes no GAT because the page's
+  GAT footnote names another product. The counts above describe the earlier saved evidence.
 - The mutation script over the real saved copies applies 2,738 corruptions across the 21
   published products: rate digits, dropped decimal point, inserted "hasta", swapped rate
   columns/products, changed amounts/numbers, removed required passage, changed term, expired

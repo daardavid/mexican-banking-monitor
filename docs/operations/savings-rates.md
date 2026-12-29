@@ -248,8 +248,9 @@ The context guard fails closed: a harmless rewording near a rate hides it with
 in a reviewed pull request. The context and word guards only see the 300-character skeleton
 window around each matched passage (cut at `guard_until`); a warning farther than that window
 or on another page is not seen, except that a configured `cross_check` page is checked for its
-own passage. Four Stori products and two DiDi Cuenta products whose needed text sits in hidden
-HTML blocks have no visible passage to fingerprint, so they stay `link_only` without patterns.
+own passage. Four Stori products whose needed text sits in hidden HTML blocks have no visible passage
+to fingerprint, so they stay `link_only` without patterns. The two DiDi Cuenta products read the
+official costs PDF found through `discover_link` on the product page.
 
 The rules cannot detect an institution that publishes a wrong rate consistently on all pages,
 with matching GAT and cross-check and identical readings. A product without GAT can also agree

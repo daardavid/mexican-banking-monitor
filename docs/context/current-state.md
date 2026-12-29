@@ -399,6 +399,12 @@ not a changelog and does not make the roadmap executable.
   wrong rate consistently, a no-GAT rate and cross-check changed together, or an isolated
   GAT-real change inside the 2%-8% inflation sanity range (GAT real is never written to
   `rates.json`), and a harmless rewording near a rate hides it until fingerprint review.
+- `feat/savings-rates-first-batch` makes four more products readable (two DiDi Cuenta, `Klar Max`,
+  `Ahorro Hey`) and reviews the two Plata products whose page text changed. Configuration, tests,
+  and docs only: no rule, schema, or database change. A live read from a home connection on
+  2026-12-29 published 25 of 47 and kept 22 `link_only`; GitHub runners get fewer because
+  Kapital's robots check fails there. Revolut stays `link_only`: its withdrawal wording is on a
+  separate official page, which the current evidence rules do not accept.
 - `feat/public-data-branch` adds the public data publication path for the static site
   (ADR 0027 Proposed, `docs/operations/public-data.md`): `mbm export-public-banxico`,
   `mbm export-public-rates` (removes `cita`), `mbm check-public-data` as the last gate, the
