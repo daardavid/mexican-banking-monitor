@@ -668,7 +668,7 @@ def test_public_workflow_triggers_permissions_concurrency_and_pins() -> None:
     banxico_text, banxico = _workflow("read-banxico.yml")
     assert savings.get("on", savings.get(True)) == {
         "workflow_dispatch": None,
-        "schedule": [{"cron": "17 14 * * 1"}],
+        "schedule": [{"cron": "17 14 * * *"}],
     }
     banxico_trigger = banxico.get("on", banxico.get(True))
     revisions = banxico_trigger["workflow_dispatch"]["inputs"].pop("accept_revisions")

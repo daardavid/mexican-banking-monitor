@@ -4,8 +4,8 @@ name: Read savings rates
 on:
   workflow_dispatch:
   schedule:
-    # Mondays 14:17 UTC, 08:17 in Mexico City.
-    - cron: "17 14 * * 1"
+    # Daily 14:17 UTC, 08:17 in Mexico City.
+    - cron: "17 14 * * *"
 
 permissions:
   contents: read
@@ -63,11 +63,36 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          args=(--output rates.json --state state.json)
+          args=(--output rates.json --state state.json --reading reading.json)
           if [[ -f previous-state/state.json ]]; then
             args+=(--previous-state previous-state/state.json)
           fi
           uv run --no-sync mbm read-savings-rates "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Write drop report
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=(
+            --current-reading reading.json
+            --output drops.md
+            --drops drops.json
+          )
+          if [[ -f previous-state/reading.json ]]; then
+            args+=(--previous-reading previous-state/reading.json)
+          elif [[ -f previous-state/rates.json ]]; then
+            args+=(--previous-rates previous-state/rates.json)
+          elif [[ -f previous-state/state.json ]]; then
+            args+=(--previous-state previous-state/state.json)
+          fi
+          if [[ -f previous-state/drops.json ]]; then
+            # Kept as is if the report fails, so open drops are not forgotten.
+            cp previous-state/drops.json drops.json
+            args+=(--previous-drops previous-state/drops.json)
+          fi
+          # The report must never stop publication.
+          uv run --no-sync mbm report-savings-rate-drops "${args[@]}" \
+            || echo "::warning::drop report failed; rates are still published"
 
       - name: Export public rates
         shell: bash
@@ -83,6 +108,9 @@ jobs:
             rates.json
             state.json
             tasas.json
+            reading.json
+            drops.json
+            drops.md
           retention-days: 90
 
   publish:
@@ -122,3 +150,98 @@ jobs:
         run: |
           set -euo pipefail
           uv run --no-sync bash scripts/publish_public_data.sh tasas artifact/tasas.json
+
+  report-drops:
+    name: Report savings rate drops
+    needs: read
+    if: ${{ github.ref == 'refs/heads/main' && github.event.repository.fork == false }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      NO_COLOR: "1"
+
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          version: "0.12.6"
+          python-version: "3.12.14"
+          enable-cache: false
+
+      - name: Install locked dependencies
+        run: uv sync --locked --no-dev
+
+      - name: Download rates artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: savings-rates
+          path: artifact
+
+      - name: Keep one drop issue
+        shell: bash
+        run: |
+          set -euo pipefail
+          label="savings-rate-drop"
+          gh label create "$label" --color "B60205" --description "Advertised savings rates that stopped publishing" >/dev/null 2>&1 || true
+          gh issue list --label "$label" --state open --limit 20 --json number > artifact/open-issues.json
+          uv run --no-sync python - <<'PY'
+          import json
+          from pathlib import Path
+
+          from mx_bank_monitor.domain.savings_rate_drops import (
+              DROP_ISSUE_TITLE,
+              decide_drop_issue_action,
+              parse_drops_snapshot,
+          )
+
+          drops = parse_drops_snapshot(json.loads(Path("artifact/drops.json").read_text(encoding="utf-8")))
+          raw_issues = json.loads(Path("artifact/open-issues.json").read_text(encoding="utf-8"))
+          numbers = tuple(int(item["number"]) for item in raw_issues)
+          action = decide_drop_issue_action(open_issue_numbers=numbers, drop_count=len(drops))
+          Path("artifact/issue-action.json").write_text(
+              json.dumps(
+                  {
+                      "action": action,
+                      "number": numbers[0] if numbers else None,
+                      "title": DROP_ISSUE_TITLE,
+                  },
+                  ensure_ascii=False,
+              )
+              + "\n",
+              encoding="utf-8",
+          )
+          PY
+          action="$(uv run --no-sync python -c "import json; print(json.load(open('artifact/issue-action.json', encoding='utf-8'))['action'])")"
+          number="$(uv run --no-sync python -c "import json; value=json.load(open('artifact/issue-action.json', encoding='utf-8'))['number']; print('' if value is None else value)")"
+          title="$(uv run --no-sync python -c "import json; print(json.load(open('artifact/issue-action.json', encoding='utf-8'))['title'])")"
+          case "$action" in
+            create)
+              gh issue create --title "$title" --body-file artifact/drops.md --label "$label"
+              ;;
+            edit)
+              gh issue view "$number" --json body > artifact/existing-issue.json
+              if uv run --no-sync python -c "import json, pathlib; existing=json.load(open('artifact/existing-issue.json', encoding='utf-8'))['body']; current=pathlib.Path('artifact/drops.md').read_text(encoding='utf-8'); raise SystemExit(0 if existing.strip()==current.strip() else 1)"; then
+                echo "drop issue body unchanged"
+              else
+                gh issue edit "$number" --body-file artifact/drops.md
+              fi
+              ;;
+            close)
+              gh issue close "$number"
+              ;;
+            none)
+              echo "no drop issue change"
+              ;;
+            *)
+              echo "::error::unexpected drop issue action" >&2
+              exit 1
+              ;;
+          esac

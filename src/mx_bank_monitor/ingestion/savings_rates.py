@@ -23,6 +23,11 @@ from mx_bank_monitor.config.savings_models import (
     SavingsRatesDocument,
     SavingsSourceFormat,
 )
+from mx_bank_monitor.domain.savings_rate_drops import (
+    public_detail,
+    reading_to_dict,
+    snapshot_from_evaluations,
+)
 from mx_bank_monitor.domain.savings_rates import (
     FetchedPage,
     PageFailure,
@@ -650,6 +655,26 @@ def state_json(state: SavingsState) -> str:
     return json.dumps(state_to_dict(state), ensure_ascii=False, indent=2, allow_nan=False) + "\n"
 
 
+def reading_json(
+    document: SavingsRatesDocument,
+    evaluations: Mapping[str, ProductEvaluation],
+    generated: date,
+) -> str:
+    institutions = {item.id: item for item in document.institutions}
+    products = [
+        (
+            product.id,
+            institutions[product.institution_id].name,
+            product.name,
+            product.source_url,
+        )
+        for product in document.products
+    ]
+    snapshot = snapshot_from_evaluations(products=products, evaluations=evaluations)
+    payload = reading_to_dict(generated.isoformat(), snapshot)
+    return json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
+
+
 def format_report(
     document: SavingsRatesDocument, evaluations: Mapping[str, ProductEvaluation]
 ) -> str:
@@ -661,6 +686,9 @@ def format_report(
         evaluation = evaluations[product.id]
         institution = institutions[product.institution_id]
         reasons = ",".join(evaluation.reason_codes) if evaluation.reason_codes else "-"
+        detail = public_detail(evaluation)
+        if detail:
+            reasons = f"{reasons} ({detail})"
         lines.append(f"{institution.name} | {product.name} | {evaluation.status.value} | {reasons}")
         status_counts[evaluation.status.value] = status_counts.get(evaluation.status.value, 0) + 1
         for code in evaluation.reason_codes:

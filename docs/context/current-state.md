@@ -371,7 +371,7 @@ not a changelog and does not make the roadmap executable.
 - `feat/automatic-savings-rates` adds `config/savings_rates.yml`, pure savings-rate rules, a
   polite two-reading reader with saved-copy mode, `mbm read-savings-rates`,
   `mbm savings-rates-context` (prints current fingerprints and skeleton text for review without
-  writing YAML), and the weekly `Read savings rates` workflow (ADR 0026 Proposed,
+  writing YAML), and the daily `Read savings rates` workflow (ADR 0026 Proposed,
   `docs/operations/savings-rates.md`). The evidence model combines literal bounded passages
   (no arbitrary `.{0,N}` gaps), optional separate GAT pattern, required bounded passages,
   one-link document discovery, hidden/struck HTML exclusion, and strict challenge detection;
@@ -408,7 +408,7 @@ not a changelog and does not make the roadmap executable.
 - `feat/public-data-branch` adds the public data publication path for the static site
   (ADR 0027 Proposed, `docs/operations/public-data.md`): `mbm export-public-banxico`,
   `mbm export-public-rates` (removes `cita`), `mbm check-public-data` as the last gate, the
-  weekly `Read savings rates` workflow exporting `tasas.json`, the new daily
+  daily `Read savings rates` workflow exporting `tasas.json`, the new daily
   `Read Banxico indicators` workflow using `BANXICO_API_KEY` only in the presence-check and
   `read-banxico --save-response` steps, and one shared `scripts/publish_public_data.sh` that
   publishes only `tasas.json` and `banxico.json` plus a README to the orphan `datos` branch
@@ -421,6 +421,12 @@ not a changelog and does not make the roadmap executable.
   `mbm check-public-data --kind tarjetas`, publishing `tarjetas.json` and the newest 500
   same-month corrections in `cambios-tarjetas.json` (`docs/operations/banxico-cards-public.md`).
   The weekly cards workflow is off until repository variable `AUTO_CARDS` equals `on`; no database or migration.
+- `feat/daily-savings-rates` runs `Read savings rates` every day at 14:17 UTC and keeps one
+  GitHub issue for products that were published and then hidden. `mbm report-savings-rate-drops`
+  writes the Markdown list, `drops.json` keeps an unchanged drop until the product publishes
+  again, and `robots_disallowed` now records the HTTP status or error class of `robots.txt`.
+  Rate rules, `rates.json`/`tasas.json`, and the other workflows are unchanged. No database
+  migration.
 - Production has real facts, calculated metrics, and the public v1 dataset. See "Production data".
 
 ## Architecture status

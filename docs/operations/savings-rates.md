@@ -82,7 +82,11 @@ ADR 0026 (Proposed) for the rationale and rules.
 
 ```text
 mbm read-savings-rates --output rates.json --state state.json
-  [--previous-state state.json] [--saved-pages map.json] [--config-dir config]
+  [--previous-state state.json] [--saved-pages map.json] [--reading reading.json]
+  [--config-dir config]
+mbm report-savings-rate-drops --current-reading reading.json --output drops.md --drops drops.json
+  [--previous-reading reading.json] [--previous-rates rates.json]
+  [--previous-state state.json] [--previous-drops drops.json]
 ```
 
 The command uses no database and no secrets. In normal mode it uses a polite httpx reader:
@@ -212,34 +216,56 @@ as `pending_change` and held with `previous_state_unreadable` until a later Mexi
 confirms the same value. If the site is also down, the product stores `needs_confirmation` so
 the first value read later is held as a pending change until another Mexico City day confirms
 it. Without `--previous-state` the run is a true first run and may publish.
-The command prints one line per product and a table of counts by status and reason.
+The command prints one line per product and a table of counts by status and reason. When a
+product is hidden, the line also includes the technical detail, including the HTTP status or
+error class of `robots.txt` for `robots_disallowed`. That detail never includes page content or
+secrets.
+
+`--reading reading.json` writes the current publication snapshot used by the drop report:
+product id, institution, product name, official URL, whether it was published, reason codes,
+and the technical detail. Older artifacts without `reading.json` still work: the drop command
+can take the previous `rates.json` or `state.json`.
+
+`mbm report-savings-rate-drops` compares the previous reading with the current one. A drop is a
+product published in the previous reading that is not published now. The Markdown report lists
+every currently dropped product until it is published again: institution, product, cause code,
+a plain Spanish explanation, the official URL, and the robots detail when that is the cause.
+A product that was never published is not a drop. The first run has no drops. `drops.json`
+keeps the open list in the same artifact so a later day still reports an unchanged drop.
 
 ## Workflow
 
-`.github/workflows/read-savings-rates.yml` runs every Monday at 14:17 UTC and by
+`.github/workflows/read-savings-rates.yml` runs every day at 14:17 UTC and by
 `workflow_dispatch`. Top-level permissions are `contents: read` and `actions: read`. The `read`
 job uses no secrets, pins the same actions as the other workflows, downloads `state.json`
 from the newest `savings-rates` artifact of `main` (it exists as soon as the reading succeeded)
-and the built-in token, runs the CLI, exports `tasas.json` with
-`mbm export-public-rates --rates rates.json --output tasas.json`, and uploads `rates.json`,
-`state.json`, and `tasas.json` with 90-day retention. No successful run is a true first run; a
-previous run whose artifact cannot be downloaded or lacks `state.json` fails the job instead
-of silently starting over. The separate `publish` job needs the read job, runs only from
-`main` in the non-fork repository with job-level `contents: write` and no secrets, checks the
-new file with `mbm check-public-data` through `scripts/publish_public_data.sh`, and publishes
-only `tasas.json` to the orphan `datos` branch without force (ADR 0027,
-`docs/operations/public-data.md`). Both workflows share concurrency group `public-data`
-without cancellation. The read job never writes to the database; publication writes only the
-public `datos` branch, not the database.
-With one reading per week, a large change stays hidden about 7 days until the next reading
-confirms it. After one failed week, rates expire on day 10 and show only the link until the next
-good reading. If more than 90 days pass without a successful run, the old state artifact expires
+and the built-in token, runs the CLI, writes `reading.json` and the drop report, exports
+`tasas.json` with `mbm export-public-rates --rates rates.json --output tasas.json`, and uploads
+`rates.json`, `state.json`, `tasas.json`, `reading.json`, `drops.json`, and `drops.md` with
+90-day retention. No successful run is a true first run; a previous run whose artifact cannot
+be downloaded or lacks `state.json` fails the job instead of silently starting over. The
+separate `publish` job needs the read job, runs only from `main` in the non-fork repository
+with job-level `contents: write` and no secrets, checks the new file with `mbm check-public-data`
+through `scripts/publish_public_data.sh`, and publishes only `tasas.json` to the orphan `datos`
+branch without force (ADR 0027, `docs/operations/public-data.md`). The separate `report-drops`
+job also needs only the read job, runs only from `main` in the non-fork repository, and has
+job-level `contents: read` plus `issues: write`. It keeps exactly one open issue, found by the
+label `savings-rate-drop`: it creates the issue when there are drops, edits the same issue in
+place when the list changes, and closes it when none remain. It does not add a comment per run.
+The issue body is passed with `--body-file`. A failure of `report-drops` does not block
+`publish`. Both workflows share concurrency group `public-data` without cancellation. The read
+job never writes to the database; publication writes only the public `datos` branch, not the
+database.
+With one reading per day, a large change stays hidden until the next day's reading confirms it.
+After a failed reading, rates still expire on day 10 and show only the link until the next good
+reading. If more than 90 days pass without a successful run, the old state artifact expires
 and the job fails: delete that old run on GitHub, so that the next one starts as a first run.
 
 First run on GitHub, 28 December 2026 (UTC): 18 rates passed with the same values as on the
 owner's computer, where 21 passed. The three Kapital rates stayed link-only because GitHub's
-server could not get permission from that site's `robots.txt`. It is not worked around. GitHub
-pauses schedules of public repositories after 60 days without repository activity.
+server could not get permission from that site's `robots.txt`. It is not worked around. Later
+runs record the HTTP status or error class of that `robots.txt` check. GitHub pauses schedules
+of public repositories after 60 days without repository activity.
 
 ## Limits
 
