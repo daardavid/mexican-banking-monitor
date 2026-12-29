@@ -218,8 +218,16 @@ Do not edit these files by hand.
 EOF
 fi
 
-git -C "$work" config user.name "github-actions[bot]"
-git -C "$work" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+commit_message="Publish $target"
+if [[ "${PUBLIC_DATA_PUBLISHER:-}" == "laptop" ]]; then
+  # The workflow's backup gate looks for this mark.
+  commit_message="$commit_message (laptop)"
+  git -C "$work" config user.name "mbm-laptop"
+  git -C "$work" config user.email "mbm-laptop@localhost"
+else
+  git -C "$work" config user.name "github-actions[bot]"
+  git -C "$work" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+fi
 git -C "$work" add -- "$target"
 if [[ -n "$changes_target" && -f "$work/$changes_target" ]]; then
   git -C "$work" add -- "$changes_target"
@@ -231,7 +239,7 @@ if git -C "$work" diff --cached --quiet; then
   echo "no change for $target in branch $branch"
   exit 0
 fi
-git -C "$work" commit --quiet -m "Publish $target"
+git -C "$work" commit --quiet -m "$commit_message"
 
 refspec="HEAD:refs/heads/$branch"
 if git -C "$work" push --quiet "$remote" "$refspec"; then

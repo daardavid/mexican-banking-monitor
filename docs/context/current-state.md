@@ -427,6 +427,10 @@ not a changelog and does not make the roadmap executable.
   again, and `robots_disallowed` now records the HTTP status or error class of `robots.txt`.
   Rate rules, `rates.json`/`tasas.json`, and the other workflows are unchanged. No database
   migration.
+- `feat/laptop-savings-rates` makes the owner's computer the main savings-rate reader
+  (`scripts/local_savings_rates.sh`, Windows task `MBM tasas diarias`). The daily workflow is
+  now a backup that runs only after five days without a laptop publication and then opens one
+  `laptop-stale` issue. No rule, public format, or database change.
 - Production has real facts, calculated metrics, and the public v1 dataset. See "Production data".
 
 ## Architecture status

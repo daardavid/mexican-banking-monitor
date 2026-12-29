@@ -267,6 +267,26 @@ server could not get permission from that site's `robots.txt`. It is not worked 
 runs record the HTTP status or error class of that `robots.txt` check. GitHub pauses schedules
 of public repositories after 60 days without repository activity.
 
+## Laptop runner and GitHub backup
+
+The owner's computer is the main reader, because some sources (Kapital) do not open from
+GitHub runners. `scripts/register_savings_rates_task.ps1` creates a dedicated clone in
+`C:\Code\mbm-tasas-runner\repo` and the Windows task `MBM tasas diarias`: daily at 09:00,
+run as soon as possible after a missed start, only with network. The script itself tries up to
+three times, ten minutes apart. It runs
+`scripts/local_savings_rates.sh`, which resets that clone to `main`, reads, publishes
+`tasas.json`, and keeps the drop issue. State is in `state\` and logs (30 days) in `logs\`.
+The script refuses to run outside a folder marked `.mbm-runner`. It uses the `gh` login of
+`daardavid`; no key is stored. The task runs only while that Windows user is signed in.
+
+The workflow's `gate` job skips the reading while the laptop's last publication (a `datos`
+commit ending in `(laptop)`) is at most five days old. Older than that, GitHub reads and
+publishes as a backup and opens one `laptop-stale` issue, which it closes when the laptop
+publishes again. A manual workflow run always reads and can replace the laptop's file until
+the next laptop run. The backup starts from the last GitHub state, not the laptop's.
+
+Stop the runner with `Unregister-ScheduledTask -TaskName "MBM tasas diarias"`.
+
 ## Limits
 
 The context guard fails closed: a harmless rewording near a rate hides it with

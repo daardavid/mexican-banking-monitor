@@ -30,6 +30,7 @@ from mx_bank_monitor.config import (
     load_savings_rates_document,
 )
 from mx_bank_monitor.config.models import ConfigBundle, DefinitionLifecycle
+from mx_bank_monitor.domain.savings_backup import decide_backup, parse_commits
 from mx_bank_monitor.domain.savings_rate_drops import (
     compare_savings_rate_drops,
     drops_to_dict,
@@ -1657,6 +1658,26 @@ def read_savings_rates_command(
     if reading is not None:
         written += f" reading={reading}"
     typer.echo(written)
+
+
+@app.command("savings-backup-gate")
+def savings_backup_gate_command(
+    commits: Annotated[
+        Path, typer.Option("--commits", help="GitHub commits of tasas.json, newest first.")
+    ],
+    manual: Annotated[
+        bool, typer.Option("--manual", help="A person started the workflow.")
+    ] = False,
+) -> None:
+    """Print whether GitHub must read savings rates because the laptop stopped publishing."""
+    try:
+        decision = decide_backup(
+            parse_commits(load_json_file(commits)), now=datetime.now(UTC), manual=manual
+        )
+    except (OSError, json.JSONDecodeError, ValueError) as error:
+        _fail("savings backup gate failed", error)
+    typer.echo(f"run={'true' if decision.run else 'false'}")
+    typer.echo(f"notice={decision.notice}")
 
 
 @app.command("report-savings-rate-drops")
