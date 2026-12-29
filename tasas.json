@@ -258,6 +258,54 @@
       "vence_el": "2027-01-08"
     },
     {
+      "id": "kapital_inversion_pagare_28_dias_1_000_49_999_99",
+      "institucion": "Kapital Bank",
+      "tipo": "banco",
+      "producto": "Inversión Pagaré 28 días ($1,000-$49,999.99)",
+      "tasa_anual_pct": "6.20",
+      "tipo_tasa": "fija",
+      "plazo_dias": 28,
+      "condiciones": "Pagaré; tasa fija bruta anual antes de impuestos; rango de inversión $1,000-$49,999.99; sujeta al cumplimiento del perfil de cliente y condiciones de elegibilidad.",
+      "monto_minimo_mxn": "1000",
+      "monto_maximo_mxn": "49999.99",
+      "gat_nominal_pct": "6.38",
+      "url": "https://kapital.com/recursos/nuestras-tasas",
+      "leida_el": "2026-12-29",
+      "vence_el": "2027-01-08"
+    },
+    {
+      "id": "kapital_inversion_pagare_90_dias_1_000_49_999_99",
+      "institucion": "Kapital Bank",
+      "tipo": "banco",
+      "producto": "Inversión Pagaré 90 días ($1,000-$49,999.99)",
+      "tasa_anual_pct": "6.40",
+      "tipo_tasa": "fija",
+      "plazo_dias": 90,
+      "condiciones": "Pagaré; tasa fija bruta anual antes de impuestos; rango de inversión $1,000-$49,999.99; sujeta al cumplimiento del perfil de cliente y condiciones de elegibilidad.",
+      "monto_minimo_mxn": "1000",
+      "monto_maximo_mxn": "49999.99",
+      "gat_nominal_pct": "6.56",
+      "url": "https://kapital.com/recursos/nuestras-tasas",
+      "leida_el": "2026-12-29",
+      "vence_el": "2027-01-08"
+    },
+    {
+      "id": "kapital_inversion_pagare_360_dias_desde_1_000",
+      "institucion": "Kapital Bank",
+      "tipo": "banco",
+      "producto": "Inversión Pagaré 360 días ($1,000-$49,999.99)",
+      "tasa_anual_pct": "8.50",
+      "tipo_tasa": "fija",
+      "plazo_dias": 360,
+      "condiciones": "Pagaré; tasa fija bruta anual antes de impuestos; rango de inversión $1,000-$49,999.99; sujeta a perfil de cliente y condiciones de elegibilidad.",
+      "monto_minimo_mxn": "1000",
+      "monto_maximo_mxn": "49999.99",
+      "gat_nominal_pct": "8.50",
+      "url": "https://kapital.com/recursos/nuestras-tasas",
+      "leida_el": "2026-12-29",
+      "vence_el": "2027-01-08"
+    },
+    {
       "id": "didi_didi_cuenta_primeros_10_000",
       "institucion": "DiDi Cuenta",
       "tipo": "sofipo",
@@ -438,24 +486,6 @@
       "producto": "Rendimientos Diarios – Plan Estándar base",
       "url": "https://help.revolut.com/es-MX/help/app-features/savings-vaults/question-how-do-savings-conditions-work/",
       "motivo": "link_only"
-    },
-    {
-      "institucion": "Kapital Bank",
-      "producto": "Inversión Pagaré 28 días ($1,000-$49,999.99)",
-      "url": "https://kapital.com/recursos/nuestras-tasas",
-      "motivo": "robots_disallowed"
-    },
-    {
-      "institucion": "Kapital Bank",
-      "producto": "Inversión Pagaré 90 días ($1,000-$49,999.99)",
-      "url": "https://kapital.com/recursos/nuestras-tasas",
-      "motivo": "robots_disallowed"
-    },
-    {
-      "institucion": "Kapital Bank",
-      "producto": "Inversión Pagaré 360 días ($1,000-$49,999.99)",
-      "url": "https://kapital.com/recursos/nuestras-tasas",
-      "motivo": "robots_disallowed"
     },
     {
       "institucion": "Finsus",
