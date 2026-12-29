@@ -1091,6 +1091,248 @@ def test_mutation_split_evidence_rate_digit_gat_row_and_second_reading_hidden() 
     assert SavingsReasonCode.TWO_READINGS.value in hidden.reason_codes
 
 
+def _asset_institution() -> SavingsInstitution:
+    return SavingsInstitution(
+        id="bank_uno",
+        name="Banco Uno",
+        kind=SavingsInstitutionKind.BANCO,
+        official_domains=("bank.test",),
+        official_asset_domains=("assets.bank-cdn.test",),
+        public_url="https://bank.test/",
+    )
+
+
+def test_discover_link_accepts_declared_asset_document_and_rejects_html_or_unknown() -> None:
+    product = _product(
+        source_url="https://bank.test/producto",
+        discover_link=SavingsDiscoverLink(pattern=r"/files/folleto\.pdf$"),
+    )
+    discovered_url = "https://assets.bank-cdn.test/files/folleto.pdf"
+    doc = _page(_page_text(), url=discovered_url)
+    landing = _page(
+        "Producto",
+        url="https://bank.test/producto",
+        links=(discovered_url,),
+    )
+    published = evaluate_product(
+        _asset_institution(),
+        product,
+        (doc, doc),
+        None,
+        None,
+        READING_DATE,
+        discovery_pages=(landing, landing),
+    )
+    assert published.status is SavingsRateStatus.PUBLISHED
+
+    undeclared = _page(
+        "Producto",
+        url="https://bank.test/producto",
+        links=("https://cdn.undeclared.test/files/folleto.pdf",),
+    )
+    hidden_unknown = evaluate_product(
+        _asset_institution(),
+        product,
+        (doc, doc),
+        None,
+        None,
+        READING_DATE,
+        discovery_pages=(undeclared, undeclared),
+    )
+    assert hidden_unknown.status is SavingsRateStatus.HIDDEN
+    assert hidden_unknown.reason_codes == (SavingsReasonCode.QUOTE_FOUND.value,)
+
+    html_product = _product(
+        source_url="https://bank.test/producto",
+        discover_link=SavingsDiscoverLink(pattern=r"/files/folleto$"),
+    )
+    html_url = "https://assets.bank-cdn.test/files/folleto"
+    html_doc = _page(_page_text(), url=html_url)
+    html_landing = _page(
+        "Producto",
+        url="https://bank.test/producto",
+        links=(html_url,),
+    )
+    hidden_html = evaluate_product(
+        _asset_institution(),
+        html_product,
+        (html_doc, html_doc),
+        None,
+        None,
+        READING_DATE,
+        discovery_pages=(html_landing, html_landing),
+    )
+    assert hidden_html.status is SavingsRateStatus.HIDDEN
+    assert SavingsReasonCode.QUOTE_FOUND.value in hidden_html.reason_codes or (
+        SavingsReasonCode.OFFICIAL_DOMAIN.value in hidden_html.reason_codes
+    )
+
+    resolved_html = resolve_discover_link(
+        html_landing,
+        r"/files/folleto$",
+        ("bank.test",),
+        asset_domains=("assets.bank-cdn.test",),
+    )
+    assert resolved_html.status != "ok"
+
+
+def test_promotional_cross_check_hides_when_purchase_condition_is_missing() -> None:
+    leaflet = (
+        "TASAS PROMOCIONALES Tasa anual 7.50% GAT nominal 7.76% GAT real 3.84% "
+        "primeros $30,000 con vigencia."
+    )
+    pattern = (
+        r"TASAS PROMOCIONALES Tasa anual (?P<rate>[0-9]{1,2}(?:\.[0-9]{1,2})?)% "
+        r"GAT nominal (?P<gat_nominal>[0-9]{1,2}(?:\.[0-9]{1,2})?)% "
+        r"GAT real (?P<gat_real>[0-9]{1,2}(?:\.[0-9]{1,2})?)% "
+        r"primeros \$30,000 con vigencia\."
+    )
+    cross_pattern = (
+        r"Saldo con compra Primeros \$30,000 (?P<rate>[0-9]{1,2}(?:\.[0-9]{1,2})?)% "
+        r"Aplica con una compra al mes\."
+    )
+    table = "Saldo con compra Primeros $30,000 7.50% Aplica con una compra al mes."
+    table_without_condition = "Saldo con compra Primeros $30,000 7.50%."
+    product = _product(
+        source_url="https://bank.test/producto",
+        pattern=pattern,
+        valid_until_pattern=None,
+        context_page=leaflet,
+        cross_context_page=table,
+        discover_link=SavingsDiscoverLink(pattern=r"/files/folleto\.pdf$"),
+        cross_check=SavingsCrossCheck(
+            url="https://bank.test/producto",
+            format=SavingsSourceFormat.HTML,
+            pattern=cross_pattern,
+        ),
+        conditions="Una compra al mes; primeros $30,000.",
+        min_amount=None,
+        max_amount="30000",
+        rate_kind=SavingsRateKind.PROMOCIONAL,
+        compounding=SavingsCompounding.MONTHLY,
+    )
+    discovered = "https://assets.bank-cdn.test/files/folleto.pdf"
+    doc = _page(leaflet, url=discovered)
+    landing = _page(table, url="https://bank.test/producto", links=(discovered,))
+    published = evaluate_product(
+        _asset_institution(),
+        product,
+        (doc, doc),
+        (landing, landing),
+        None,
+        READING_DATE,
+        discovery_pages=(landing, landing),
+    )
+    assert published.status is SavingsRateStatus.PUBLISHED
+
+    landing_missing = _page(
+        table_without_condition,
+        url="https://bank.test/producto",
+        links=(discovered,),
+    )
+    hidden = evaluate_product(
+        _asset_institution(),
+        product,
+        (doc, doc),
+        (landing_missing, landing_missing),
+        None,
+        READING_DATE,
+        discovery_pages=(landing_missing, landing_missing),
+    )
+    assert hidden.status is SavingsRateStatus.HIDDEN
+    assert SavingsReasonCode.CONTEXT_CHANGED.value in hidden.reason_codes
+
+
+def test_asset_domain_document_final_url_outside_declared_hosts_is_rejected() -> None:
+    product = _product(
+        source_url="https://bank.test/producto",
+        discover_link=SavingsDiscoverLink(pattern=r"/files/folleto\.pdf$"),
+    )
+    discovered_url = "https://assets.bank-cdn.test/files/folleto.pdf"
+    landing = _page(
+        "Producto",
+        url="https://bank.test/producto",
+        links=(discovered_url,),
+    )
+    redirected = _page(
+        _page_text(),
+        url=discovered_url,
+        final_url="https://evil.test/files/folleto.pdf",
+    )
+    result = evaluate_product(
+        _asset_institution(),
+        product,
+        (redirected, redirected),
+        None,
+        None,
+        READING_DATE,
+        discovery_pages=(landing, landing),
+    )
+    assert result.status is SavingsRateStatus.HIDDEN
+    assert SavingsReasonCode.OFFICIAL_DOMAIN.value in result.reason_codes
+
+
+def test_config_rejects_asset_domain_as_source_url_or_public_url(tmp_path: Path) -> None:
+    payload: dict[str, object] = {
+        "schema_version": 2,
+        "institutions": [
+            {
+                "id": "bank_uno",
+                "name": "Banco Uno",
+                "kind": "banco",
+                "official_domains": ["bank.test"],
+                "official_asset_domains": ["assets.bank-cdn.test"],
+                "public_url": "https://bank.test/",
+            }
+        ],
+        "products": [
+            {
+                "id": "cuenta_digital",
+                "institution_id": "bank_uno",
+                "name": "Cuenta Digital",
+                "term_days": None,
+                "conditions": "A la vista.",
+                "min_amount": None,
+                "max_amount": None,
+                "rate_kind": "fija",
+                "compounding": "daily",
+                "source_url": "https://bank.test/page",
+                "format": "html",
+                "pattern": r"Cuenta Digital Tasa (?P<rate>[0-9]{1,2})%",
+                "context_fingerprints": {"pattern": "0" * 64},
+            }
+        ],
+    }
+
+    def load(data: dict[str, object]):
+        path = tmp_path / "savings_rates.yml"
+        path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+        return load_savings_rates_document(path)
+
+    loaded = load(payload)
+    assert loaded.institutions[0].official_asset_domains == ("assets.bank-cdn.test",)
+
+    source_on_asset = yaml.safe_load(yaml.safe_dump(payload))
+    source_on_asset["products"][0]["source_url"] = "https://assets.bank-cdn.test/page"
+    with pytest.raises(ConfigValidationError, match="outside official domains"):
+        load(source_on_asset)
+
+    public_on_asset = yaml.safe_load(yaml.safe_dump(payload))
+    public_on_asset["institutions"][0]["public_url"] = "https://assets.bank-cdn.test/"
+    with pytest.raises(ConfigValidationError, match="public_url"):
+        load(public_on_asset)
+
+    cross_on_asset = yaml.safe_load(yaml.safe_dump(payload))
+    cross_on_asset["products"][0]["cross_check"] = {
+        "url": "https://assets.bank-cdn.test/tabla",
+        "format": "html",
+        "pattern": r"Tabla (?P<rate>[0-9]{1,2})%",
+    }
+    cross_on_asset["products"][0]["context_fingerprints"]["cross_check"] = "0" * 64
+    with pytest.raises(ConfigValidationError, match="outside official domains"):
+        load(cross_on_asset)
+
+
 def test_discover_link_requires_exactly_one_official_link() -> None:
     product = _product(
         source_url="https://bank.test/producto",
@@ -1942,9 +2184,27 @@ def test_repo_config_has_literal_gaps_expected_warnings_and_requirements() -> No
     assert any("cancelarla ni retirar antes" in item for item in reserva.requires)
 
     didi_ids = ("didi_didi_cuenta_primeros_10_000", "didi_didi_cuenta_resto_del_saldo")
-    assert {item.id for item in document.products if item.discover_link is not None} == set(
-        didi_ids
+    bbva_ids = (
+        "bbva_pagare_digital_28_dias_2_000_49_999_99",
+        "bbva_pagare_digital_91_dias_2_000_49_999_99",
+        "bbva_pagare_tradicional_360_dias_2_000_49_999_99",
     )
+    openbank_ids = (
+        "openbank_apartados_open_primeros_30_000_con_compra",
+        "openbank_apartados_open_tasa_ordinaria_hasta_1_000_000",
+        "openbank_apartados_open_saldo_mayor_a_1_000_000",
+    )
+    assert {item.id for item in document.products if item.discover_link is not None} == set(
+        didi_ids + openbank_ids + bbva_ids
+    )
+    openbank = document.institution_by_id("openbank")
+    assert openbank.official_asset_domains == ("assets.santandermedia.com",)
+    promo = products["openbank_apartados_open_primeros_30_000_con_compra"]
+    assert promo.cross_check is not None
+    assert "Aplica con una compra, pago de servicios o recarga al mes" in (
+        promo.cross_check.pattern
+    )
+    assert "compra" in promo.conditions
     for didi_id in didi_ids:
         didi = products[didi_id]
         assert didi.discover_link is not None

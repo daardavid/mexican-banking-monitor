@@ -190,6 +190,82 @@ def test_redirect_inside_official_domains_is_followed() -> None:
     assert _path_calls(calls) == ["/robots.txt", "/old", "/new"]
 
 
+def test_discovered_asset_document_redirect_stays_on_declared_asset_host() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        host = request.url.host
+        if request.url.path == "/robots.txt":
+            return httpx.Response(404)
+        if host == "bank.test" and request.url.path == "/producto":
+            return _html(
+                '<html><body>Producto <a href="https://assets.bank-cdn.test/folleto.pdf">'
+                "Folleto</a></body></html>"
+            )
+        if host == "assets.bank-cdn.test" and request.url.path == "/folleto.pdf":
+            return httpx.Response(
+                302, headers={"location": "https://assets.bank-cdn.test/files/folleto.pdf"}
+            )
+        if host == "assets.bank-cdn.test" and request.url.path == "/files/folleto.pdf":
+            return httpx.Response(
+                200,
+                content=_minimal_pdf(
+                    "Producto Demo Tasa anual 7.50% GAT nominal 7.76% GAT real 3.84%"
+                ),
+                headers={"content-type": "application/pdf"},
+            )
+        raise AssertionError(f"unexpected {request.url}")
+
+    reader, calls, _ = _reader(handler, request_pause_seconds=0.0)
+    try:
+        landing = reader.fetch_pass(
+            {
+                "https://bank.test/producto": PageRequest(
+                    url="https://bank.test/producto",
+                    format=SavingsSourceFormat.HTML,
+                    official_domains=("bank.test",),
+                )
+            },
+            1,
+        )["https://bank.test/producto"]
+        assert isinstance(landing, FetchedPage)
+        document = reader.fetch_pass(
+            {
+                "https://assets.bank-cdn.test/folleto.pdf": PageRequest(
+                    url="https://assets.bank-cdn.test/folleto.pdf",
+                    format=SavingsSourceFormat.PDF,
+                    official_domains=("bank.test", "assets.bank-cdn.test"),
+                )
+            },
+            1,
+        )["https://assets.bank-cdn.test/folleto.pdf"]
+    finally:
+        reader.close()
+    assert isinstance(document, FetchedPage)
+    assert document.final_url == "https://assets.bank-cdn.test/files/folleto.pdf"
+    assert "Tasa anual 7.50%" in document.text
+    assert any(call[1].startswith("https://assets.bank-cdn.test/robots.txt") for call in calls)
+
+
+def test_source_page_redirect_to_asset_domain_is_blocked_before_request() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/robots.txt":
+            return httpx.Response(404)
+        if request.url.host == "bank.test" and request.url.path == "/old":
+            return httpx.Response(
+                302, headers={"location": "https://assets.bank-cdn.test/page"}
+            )
+        raise AssertionError(f"asset redirect must not be requested: {request.url}")
+
+    reader, calls, _ = _reader(handler, request_pause_seconds=0.0)
+    try:
+        result = reader.fetch_pass(_request("https://bank.test/old"), 1)
+    finally:
+        reader.close()
+    page = result["https://bank.test/old"]
+    assert isinstance(page, PageFailure)
+    assert page.code == SavingsReasonCode.REDIRECT_OUTSIDE.value
+    assert _path_calls(calls) == ["/robots.txt", "/old"]
+
+
 @pytest.mark.parametrize("location", ["https://evil.test/steal", "http://bank.test/new"])
 def test_redirect_outside_official_domains_is_blocked_before_request(
     location: str,
@@ -803,6 +879,97 @@ def test_discover_link_follows_one_official_document_per_pass(tmp_path: Path) ->
     )
     assert outside.payload["tasas"] == []
     assert outside.payload["solo_enlace"][0]["motivo"] == "quote_found"
+
+
+def test_run_reads_discovered_pdf_on_declared_asset_domain() -> None:
+    leaflet_text = "Producto Demo Tasa anual 7.50% GAT nominal 7.76% GAT real 3.84%"
+    pattern = (
+        r"Producto Demo Tasa anual (?P<rate>[0-9]{1,2}(?:\.[0-9]{1,2})?)% "
+        r"GAT nominal (?P<gat_nominal>[0-9]{1,2}(?:\.[0-9]{1,2})?)% "
+        r"GAT real (?P<gat_real>[0-9]{1,2}(?:\.[0-9]{1,2})?)%"
+    )
+    fingerprint = context_fingerprint_for_passage(leaflet_text, pattern)
+    assert fingerprint is not None
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/robots.txt":
+            return httpx.Response(404)
+        if request.url.host == "bank.test" and request.url.path == "/producto":
+            return _html(
+                "<html><body>Producto Demo "
+                '<a href="https://assets.bank-cdn.test/files/folleto.pdf">Folleto</a>'
+                "</body></html>"
+            )
+        if (
+            request.url.host == "assets.bank-cdn.test"
+            and request.url.path == "/files/folleto.pdf"
+        ):
+            return httpx.Response(
+                200,
+                content=_minimal_pdf(leaflet_text),
+                headers={"content-type": "application/pdf"},
+            )
+        raise AssertionError(f"unexpected {request.url}")
+
+    institution = SavingsInstitution(
+        id="bank_uno",
+        name="Banco Uno",
+        kind=SavingsInstitutionKind.BANCO,
+        official_domains=("bank.test",),
+        official_asset_domains=("assets.bank-cdn.test",),
+        public_url="https://bank.test/",
+    )
+    product = SavingsProduct(
+        id="producto_demo",
+        institution_id="bank_uno",
+        name="Producto Demo",
+        term_days=None,
+        conditions="A la vista.",
+        min_amount=None,
+        max_amount=None,
+        rate_kind=SavingsRateKind.FIJA,
+        compounding=SavingsCompounding.MONTHLY,
+        source_url="https://bank.test/producto",
+        format=SavingsSourceFormat.HTML,
+        pattern=pattern,
+        context_fingerprints={"pattern": fingerprint},
+        discover_link={"pattern": r"/files/folleto\.pdf$"},  # type: ignore[arg-type]
+    )
+    document = SavingsRatesDocument(
+        schema_version=2, institutions=(institution,), products=(product,)
+    )
+    reader, _, _ = _reader(handler, request_pause_seconds=0.0)
+    try:
+        run = run_savings_rates(
+            document, reader, SavingsState(), False, date(2026, 12, 27)
+        )
+    finally:
+        reader.close()
+    assert len(run.payload["tasas"]) == 1
+    assert run.payload["tasas"][0]["tasa_anual_pct"] == "7.50"
+    assert run.payload["tasas"][0]["url"] == "https://bank.test/producto"
+
+    def undeclared_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/robots.txt":
+            return httpx.Response(404)
+        if request.url.host == "bank.test" and request.url.path == "/producto":
+            return _html(
+                "<html><body>Producto Demo "
+                '<a href="https://cdn.undeclared.test/files/folleto.pdf">Folleto</a>'
+                "</body></html>"
+            )
+        raise AssertionError(f"undeclared document must not be requested: {request.url}")
+
+    reader, calls, _ = _reader(undeclared_handler, request_pause_seconds=0.0)
+    try:
+        hidden = run_savings_rates(
+            document, reader, SavingsState(), False, date(2026, 12, 27)
+        )
+    finally:
+        reader.close()
+    assert hidden.payload["tasas"] == []
+    assert hidden.payload["solo_enlace"][0]["motivo"] == "quote_found"
+    assert all("cdn.undeclared.test" not in call[1] for call in calls)
 
 
 def test_normal_pages_loading_recaptcha_and_cloudflare_scripts_are_not_blocked() -> None:

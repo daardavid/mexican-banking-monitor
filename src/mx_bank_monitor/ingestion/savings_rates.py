@@ -40,9 +40,11 @@ from mx_bank_monitor.domain.savings_rates import (
     html_title_and_visible_text,
     is_official_url,
     normalize_text,
-    page_text_and_links_from_html,
+    page_text_links_and_scripts_from_html,
     parse_previous_state,
     resolve_discover_link,
+    resolve_script_src,
+    script_names_document,
     state_to_dict,
 )
 
@@ -79,7 +81,8 @@ class SavingsRatesError(ValueError):
 @dataclass(frozen=True)
 class PageRequest:
     url: str
-    format: SavingsSourceFormat
+    # None reads a script: raw text, only to check which document it names.
+    format: SavingsSourceFormat | None
     official_domains: tuple[str, ...]
 
 
@@ -93,13 +96,18 @@ class PageReader(Protocol):
 class DecodedContent:
     text: str
     links: tuple[str, ...] = ()
+    scripts: tuple[str, ...] = ()
 
 
-def decode_content(content: bytes, page_format: SavingsSourceFormat) -> DecodedContent:
+def decode_content(
+    content: bytes, page_format: SavingsSourceFormat | None
+) -> DecodedContent:
+    if page_format is None:
+        return DecodedContent(text=content.decode("utf-8", errors="replace"))
     if page_format is SavingsSourceFormat.HTML:
         raw = content.decode("utf-8", errors="replace")
-        text, links = page_text_and_links_from_html(raw)
-        return DecodedContent(text=text, links=links)
+        text, links, scripts = page_text_links_and_scripts_from_html(raw)
+        return DecodedContent(text=text, links=links, scripts=scripts)
     if page_format is SavingsSourceFormat.JSON:
         raw = content.decode("utf-8")
         parsed = json.loads(raw)
@@ -120,6 +128,10 @@ def decode_page(content: bytes, page_format: SavingsSourceFormat) -> str:
     return decode_content(content, page_format).text
 
 
+def _format_name(page_format: SavingsSourceFormat | None) -> str:
+    return "script" if page_format is None else page_format.value
+
+
 def format_from_url(url: str) -> SavingsSourceFormat:
     path = urlsplit(url).path.lower()
     if path.endswith(".pdf"):
@@ -127,6 +139,16 @@ def format_from_url(url: str) -> SavingsSourceFormat:
     if path.endswith(".json"):
         return SavingsSourceFormat.JSON
     return SavingsSourceFormat.HTML
+
+
+def _discovered_document_domains(
+    institution_official: tuple[str, ...],
+    institution_assets: tuple[str, ...],
+    url: str,
+) -> tuple[str, ...]:
+    if format_from_url(url) is SavingsSourceFormat.HTML:
+        return institution_official
+    return institution_official + institution_assets
 
 
 def looks_like_challenge(headers: httpx.Headers, content: bytes) -> bool:
@@ -385,7 +407,7 @@ class PoliteHttpReader:
             except Exception as error:
                 return PageFailure(
                     SavingsReasonCode.INVALID_CONTENT.value,
-                    f"could not decode {request.format.value}: {type(error).__name__}",
+                    f"could not decode {_format_name(request.format)}: {type(error).__name__}",
                 )
             return FetchedPage(
                 requested_url=request.url,
@@ -393,6 +415,7 @@ class PoliteHttpReader:
                 text=decoded.text,
                 sha256=sha256(content).hexdigest(),
                 links=decoded.links,
+                scripts=decoded.scripts,
             )
 
 
@@ -439,7 +462,7 @@ class SavedPagesReader:
             except Exception as error:
                 results[url] = PageFailure(
                     SavingsReasonCode.INVALID_CONTENT.value,
-                    f"could not decode {request.format.value}: {type(error).__name__}",
+                    f"could not decode {_format_name(request.format)}: {type(error).__name__}",
                 )
                 continue
             results[url] = FetchedPage(
@@ -448,6 +471,7 @@ class SavedPagesReader:
                 text=decoded.text,
                 sha256=sha256(content).hexdigest(),
                 links=decoded.links,
+                scripts=decoded.scripts,
             )
         return results
 
@@ -509,12 +533,63 @@ def decimal_text(value: Decimal | None) -> str | None:
     return format(value, "f")
 
 
+def _check_scripts(
+    reader: PageReader,
+    document: SavingsRatesDocument,
+    results: Mapping[str, PageResult],
+    pass_number: int,
+) -> dict[str, PageFailure | None]:
+    """For each script_document product, whether this reading's script names it.
+
+    Script bodies live only inside this function: they can hold third-party keys,
+    so they are never returned, stored, or printed.
+    """
+    institutions = {item.id: item for item in document.institutions}
+    checks: dict[str, PageFailure | None] = {}
+    requests: dict[str, PageRequest] = {}
+    wanted: list[tuple[str, str, str, tuple[str, ...]]] = []
+    for product in document.products:
+        institution = institutions[product.institution_id]
+        if institution.link_only or product.link_only or product.script_document is None:
+            continue
+        source = results.get(product.source_url)
+        if not isinstance(source, FetchedPage):
+            continue
+        domains = institution.official_domains + institution.official_asset_domains
+        found = resolve_script_src(source, product.script_document.script_pattern, domains)
+        if isinstance(found, PageFailure):
+            checks[product.id] = found
+            continue
+        wanted.append((product.id, found, product.script_document.url, domains))
+        requests[found] = PageRequest(url=found, format=None, official_domains=domains)
+    scripts = reader.fetch_pass(requests, pass_number) if requests else {}
+    for product_id, script_url, document_url, domains in wanted:
+        script = scripts.get(script_url)
+        failure: PageFailure | None = None
+        if script is None:
+            failure = PageFailure(SavingsReasonCode.UNREACHABLE.value, "script was not read")
+        elif isinstance(script, PageFailure):
+            failure = script
+        elif not is_official_url(script.final_url, domains):
+            failure = PageFailure(
+                SavingsReasonCode.OFFICIAL_DOMAIN.value,
+                "script ended outside official or declared asset domains",
+            )
+        elif not script_names_document(script.text, document_url):
+            failure = PageFailure(
+                SavingsReasonCode.SCRIPT_DOCUMENT.value,
+                "script does not name the configured document",
+            )
+        checks[product_id] = failure
+    return checks
+
+
 def _fetch_pass_with_discovery(
     reader: PageReader,
     document: SavingsRatesDocument,
     requests: Mapping[str, PageRequest],
     pass_number: int,
-) -> dict[str, PageResult]:
+) -> tuple[dict[str, PageResult], dict[str, PageFailure | None]]:
     results = dict(reader.fetch_pass(requests, pass_number))
     institutions = {item.id: item for item in document.institutions}
     discovered: dict[str, PageRequest] = {}
@@ -526,7 +601,10 @@ def _fetch_pass_with_discovery(
         if not isinstance(result, FetchedPage):
             continue
         found = resolve_discover_link(
-            result, product.discover_link.pattern, institution.official_domains
+            result,
+            product.discover_link.pattern,
+            institution.official_domains,
+            institution.official_asset_domains,
         )
         if found.status != "ok" or found.url is None:
             continue
@@ -535,11 +613,29 @@ def _fetch_pass_with_discovery(
         discovered[found.url] = PageRequest(
             url=found.url,
             format=format_from_url(found.url),
-            official_domains=institution.official_domains,
+            official_domains=_discovered_document_domains(
+                institution.official_domains,
+                institution.official_asset_domains,
+                found.url,
+            ),
+        )
+    script_checks = _check_scripts(reader, document, results, pass_number)
+    for product in document.products:
+        script_document = product.script_document
+        # A missing entry means the source page failed; only a passed check reads on.
+        if script_document is None or script_checks.get(product.id, False) is not None:
+            continue
+        url = script_document.url
+        if url in results:
+            continue
+        discovered[url] = PageRequest(
+            url=url,
+            format=format_from_url(url),
+            official_domains=institutions[product.institution_id].official_asset_domains,
         )
     if discovered:
         results.update(reader.fetch_pass(discovered, pass_number))
-    return results
+    return results, script_checks
 
 
 def fetch_savings_rates_pages(
@@ -547,8 +643,8 @@ def fetch_savings_rates_pages(
     reader: PageReader,
     *,
     pass_number: int = 1,
-) -> dict[str, PageResult]:
-    """Fetch the configured pages and discovered documents once for review."""
+) -> tuple[dict[str, PageResult], dict[str, PageFailure | None]]:
+    """Fetch the configured pages and documents once for review, with script checks."""
     requests = build_page_requests(document)
     return _fetch_pass_with_discovery(reader, document, requests, pass_number)
 
@@ -562,9 +658,11 @@ def run_savings_rates(
 ) -> SavingsRatesRun:
     requests = build_page_requests(document)
     readings: dict[str, tuple[PageResult, PageResult]] = {}
+    script_checks: tuple[dict[str, PageFailure | None], ...] = ({}, {})
     if requests:
-        pass1 = _fetch_pass_with_discovery(reader, document, requests, 1)
-        pass2 = _fetch_pass_with_discovery(reader, document, requests, 2)
+        pass1, checks1 = _fetch_pass_with_discovery(reader, document, requests, 1)
+        pass2, checks2 = _fetch_pass_with_discovery(reader, document, requests, 2)
+        script_checks = (checks1, checks2)
         for url in set(requests) | set(pass1) | set(pass2):
             first = pass1.get(
                 url, PageFailure(SavingsReasonCode.UNREACHABLE.value, "page was not read")
@@ -580,6 +678,7 @@ def run_savings_rates(
         previous_state,
         generated,
         previous_state_unreadable=previous_state_unreadable,
+        script_checks=script_checks,
     )
     payload = build_rates_payload(document, evaluations, generated)
     return SavingsRatesRun(

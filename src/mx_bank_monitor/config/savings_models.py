@@ -114,6 +114,15 @@ def _compile_checked_discover_pattern(value: str) -> re.Pattern[str]:
         raise ValueError(f"invalid regular expression: {error}") from None
 
 
+def _compile_checked_script_pattern(value: str) -> re.Pattern[str]:
+    if _UNBOUNDED_QUANTIFIER.search(value):
+        raise ValueError("script_pattern must not contain unbounded quantifiers")
+    try:
+        return re.compile(value)
+    except re.error as error:
+        raise ValueError(f"invalid regular expression: {error}") from None
+
+
 def _compile_checked_validity_pattern(value: str) -> re.Pattern[str]:
     if _UNBOUNDED_QUANTIFIER.search(value):
         raise ValueError("valid_until_pattern must not contain unbounded quantifiers")
@@ -163,6 +172,11 @@ def _checked_discover_text(value: str) -> str:
     return value
 
 
+def _checked_script_text(value: str) -> str:
+    _compile_checked_script_pattern(value)
+    return value
+
+
 def _checked_validity_text(value: str) -> str:
     _compile_checked_validity_pattern(value)
     return value
@@ -178,9 +192,15 @@ RequiresPattern = Annotated[NonEmptyText, BeforeValidator(_checked_requires_text
 DiscoverPattern = Annotated[NonEmptyText, BeforeValidator(_checked_discover_text)]
 ValidUntilPattern = Annotated[NonEmptyText, BeforeValidator(_checked_validity_text)]
 CrossPattern = Annotated[NonEmptyText, BeforeValidator(_checked_cross_text)]
+ScriptPattern = Annotated[NonEmptyText, BeforeValidator(_checked_script_text)]
 
 
-_NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
+# "N mil" means N x 1000. Only the word "mil" right after the number counts;
+# "mil millones" is another magnitude and is not read as thousands.
+_NUMBER = re.compile(
+    r"(?P<digits>\d(?:[\d,]*\d)?(?:\.\d+)?)"
+    r"(?P<thousands>\s+mil\b(?!\s+mill[oó]n))?"
+)
 _FORBIDDEN_CONDITION_PATTERNS = (
     re.compile(r"\b\d{1,2}/\d{1,2}/\d{2,4}\b"),
     re.compile(
@@ -279,15 +299,13 @@ def _pattern_literal_text(pattern: str) -> str:
     return "".join(pieces)
 
 
+def _number_value(match: re.Match[str]) -> Decimal:
+    value = Decimal(match.group("digits").replace(",", ""))
+    return value * 1000 if match.group("thousands") else value
+
+
 def _numbers_in_text(text: str) -> set[Decimal]:
-    found: set[Decimal] = set()
-    for match in _NUMBER.finditer(text):
-        raw = match.group(0).replace(",", "")
-        try:
-            found.add(Decimal(raw))
-        except InvalidOperation:
-            continue
-    return found
+    return {_number_value(match) for match in _NUMBER.finditer(text)}
 
 
 def _validate_evidence_numbers(product: SavingsProduct) -> None:
@@ -303,11 +321,11 @@ def _validate_evidence_numbers(product: SavingsProduct) -> None:
         literals.update(_numbers_in_text(literal))
     conditions_for_check = product.conditions
     combined_literal = " ".join(literal_texts)
-    for raw in _NUMBER.findall(conditions_for_check):
-        number = Decimal(raw.replace(",", ""))
-        if number not in literals:
+    for match in _NUMBER.finditer(conditions_for_check):
+        if _number_value(match) not in literals:
             raise ValueError(
-                f"condition number {raw} is not a literal in pattern/gat_pattern/requires"
+                f"condition number {match.group(0)} is not a literal in "
+                "pattern/gat_pattern/requires"
             )
     for field_name, amount in (
         ("min_amount", product.min_amount),
@@ -334,6 +352,10 @@ def _validate_evidence_numbers(product: SavingsProduct) -> None:
         if product.term_days in (360, 365) and re.search(
             r"\b(?:un\s+a\u00f1o|12\s+meses)\b", combined_literal, re.IGNORECASE
         ):
+            return
+        # Exact pairs only: a "N meses" or "1 año" label never stands for any other term.
+        wording = {90: r"\b3\s+meses\b", 365: r"\b1\s+a\u00f1o\b"}.get(product.term_days)
+        if wording and re.search(wording, combined_literal, re.IGNORECASE):
             return
         raise ValueError(
             f"term_days {product.term_days} is not a literal in pattern/gat_pattern/requires"
@@ -379,6 +401,7 @@ class SavingsInstitution(SavingsContract):
     name: NonEmptyText
     kind: SavingsInstitutionKind
     official_domains: tuple[NonEmptyText, ...]
+    official_asset_domains: tuple[NonEmptyText, ...] = ()
     public_url: HttpsUrl
     link_only: bool = False
     link_only_reason: NonEmptyText | None = None
@@ -393,6 +416,14 @@ class SavingsInstitution(SavingsContract):
         for domain in normalized:
             if not domain or "/" in domain or ":" in domain or any(c.isspace() for c in domain):
                 raise ValueError(f"official domain must be a lowercase hostname: {domain!r}")
+        asset_normalized = tuple(domain.strip().lower() for domain in self.official_asset_domains)
+        if len(set(asset_normalized)) != len(asset_normalized):
+            raise ValueError("official_asset_domains must not contain duplicates")
+        for domain in asset_normalized:
+            if not domain or "/" in domain or ":" in domain or any(c.isspace() for c in domain):
+                raise ValueError(f"official asset domain must be a lowercase hostname: {domain!r}")
+            if domain in normalized:
+                raise ValueError("official_asset_domains must not repeat an official domain")
         if not _host_matches_domains(url_host(self.public_url), normalized):
             raise ValueError("public_url host must be one of the official domains")
         if self.link_only and self.link_only_reason is None:
@@ -413,6 +444,23 @@ def _host_matches_domains(host: str, domains: tuple[str, ...]) -> bool:
 
 class SavingsDiscoverLink(SavingsContract):
     pattern: DiscoverPattern
+
+
+class SavingsScriptDocument(SavingsContract):
+    """A document the official page names only inside one of its scripts.
+
+    ``url`` is the document's fixed address; ``script_pattern`` must match the whole
+    address of exactly one ``<script src>`` of ``source_url``.
+    """
+
+    url: HttpsUrl
+    script_pattern: ScriptPattern
+
+    @model_validator(mode="after")
+    def validate_document_type(self) -> Self:
+        if not urlsplit(self.url).path.lower().endswith((".json", ".pdf")):
+            raise ValueError("script_document url must be a .json or .pdf document")
+        return self
 
 
 class SavingsContextFingerprints(SavingsContract):
@@ -439,6 +487,7 @@ class SavingsProduct(SavingsContract):
     gat_pattern: GatPattern | None = None
     requires: tuple[RequiresPattern, ...] = ()
     discover_link: SavingsDiscoverLink | None = None
+    script_document: SavingsScriptDocument | None = None
     cross_check: SavingsCrossCheck | None = None
     valid_until_pattern: ValidUntilPattern | None = None
     context_fingerprints: SavingsContextFingerprints | None = None
@@ -473,6 +522,13 @@ class SavingsProduct(SavingsContract):
             raise ValueError("a link_only product must not declare discover_link")
         if self.link_only and self.cross_check is not None:
             raise ValueError("a link_only product must not declare cross_check")
+        if self.script_document is not None:
+            if self.link_only:
+                raise ValueError("a link_only product must not declare script_document")
+            if self.discover_link is not None:
+                raise ValueError("script_document and discover_link are mutually exclusive")
+            if self.format is not SavingsSourceFormat.HTML:
+                raise ValueError("script_document requires an html source_url format")
         if self.pattern is None:
             if self.context_fingerprints is not None:
                 raise ValueError("a link_only product must not declare context_fingerprints")
@@ -558,6 +614,13 @@ class SavingsRatesDocument(SavingsContract):
                     f"product {product.id} source_url host is outside official domains of "
                     f"{institution.id}"
                 )
+            if product.script_document is not None and not _host_matches_domains(
+                url_host(product.script_document.url), institution.official_asset_domains
+            ):
+                raise ValueError(
+                    f"product {product.id} script_document host is outside official asset "
+                    f"domains of {institution.id}"
+                )
             if product.cross_check is not None and not _host_matches_domains(
                 url_host(product.cross_check.url), institution.official_domains
             ):
@@ -598,7 +661,7 @@ _MONTHS = {
     "diciembre": 12,
 }
 _SPANISH_DATE = re.compile(
-    r"^([0-9]{1,2})\s+de\s+([a-záéíóúü]+)\s+(?:de\s+)?([0-9]{4})$",
+    r"^([0-9]{1,2})\s+de\s+([a-záéíóúü]+)\s+(?:del?\s+)?([0-9]{4})$",
     re.IGNORECASE,
 )
 

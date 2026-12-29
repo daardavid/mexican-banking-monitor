@@ -37,6 +37,8 @@ institutions:
   kind: banco
   official_domains:
   - openbank.mx
+  official_asset_domains:
+  - assets.santandermedia.com
   public_url: https://www.openbank.mx/
 - id: revolut
   name: Revolut
@@ -73,6 +75,9 @@ institutions:
   kind: sofipo
   official_domains:
   - kubofinanciero.com
+  official_asset_domains:
+  - strapi.kubofinanciero.cloud
+  - d2jh791n4zbkwu.cloudfront.net
   public_url: https://www.kubofinanciero.com/
 - id: bbva
   name: BBVA
@@ -593,44 +598,121 @@ products:
   name: Apartados Open – primeros $30,000 con compra
   term_days: null
   conditions: |-
-    Tasa promocional: una compra, pago de servicios o recarga al mes con tarjeta Openbank; sin plazo; sin comisiones.
+    Tasa promocional: una compra, pago de servicios o recarga al mes con cualquiera de tus tarjetas Openbank; primeros $30,000; desde $0.01; sin vencimiento ni plazo definido; sin comisiones; se calcula y se paga de forma diaria.
   min_amount: '0.01'
   max_amount: '30000'
   rate_kind: promocional
   compounding: daily
   source_url: https://www.openbank.mx/cuenta-debito-open-plus
-  format: pdf
-  link_only: true
-  link_only_reason: |-
-    The HTML page has the purchase condition but no GAT; the linked leaflet is served from assets.santandermedia.com, outside openbank.mx official domains, and has no purchase condition.
+  format: html
+  discover_link:
+    pattern: ^https://assets\.santandermedia\.com/adobe/assets/urn:aaid:aem:[0-9a-fA-F-]{36}/original/as/MX\.OB\.CUENTA\.N4\.BIS\.pdf$
+  pattern: |-
+    TASAS PROMOCIONALES (?P<rate>[0-9]{1,2}(?:\.[0-9]{1,2})?)% de rendimiento anual fijo, antes de impuestos\. Tasa sujeta a cambios sin previo aviso\. GAT Nominal (?P<gat_nominal>[0-9]{1,2}(?:\.[0-9]{1,2})?)% GAT Real (?P<gat_real>[0-9]{1,2}(?:\.[0-9]{1,2})?)%\. Antes de impuestos\. Valores calculados para un rango de inversión de \$0\.01 y hasta \$30,000\.00 pesos M\.N\., en cuentas sin vencimiento ni plazo definido y sin comisiones, a un plazo de 1 día\.
+  requires:
+  - CONOCE APARTADOS OPEN
+  - sin que estés sujeto a un plazo fijo
+  - DISPONIBLE DESDE \$0\.01
+  - se calcula y se paga de forma diaria
+  - TASAS PROMOCIONALES
+  - \$0\.01 y hasta \$30,000\.00
+  cross_check:
+    url: https://www.openbank.mx/cuenta-debito-open-plus
+    format: html
+    pattern: |-
+      Saldo en tus Apartados Open Tasa anual fija con compra Tasa anual fija sin compra Primeros \$30,000 MXN (?P<rate>[0-9]{1,2}(?:\.[0-9]{1,2})?)%\* [0-9]{1,2}(?:\.[0-9]{1,2})?% Más de \$30,000 a \$1,000,000 MXN [0-9]{1,2}(?:\.[0-9]{1,2})?% [0-9]{1,2}(?:\.[0-9]{1,2})?% Más de \$1,000,000 MXN [0-9]{1,2}(?:\.[0-9]{1,2})?% [0-9]{1,2}(?:\.[0-9]{1,2})?% \* Aplica con una compra, pago de servicios o recarga al mes con cualquiera de tus tarjetas Openbank\.
+  valid_until_pattern: vigente al (?P<valid_until>[0-9]{1,2} de [A-Za-záéíóúü]{3,20} de [0-9]{4})
+  context_fingerprints:
+    pattern: e65e3d31671463e84045764475376830f28f35a26282a6f4102aac9870c40345
+    requires:
+    - 873ba67602dda96110fa0122614750b8b95c27c3b2850c8256cb84ed209fa315
+    - c19c8449380a7497b8053c2148201d7a58fd23e8ad8c96012a8dba552b98c4f0
+    - a99f070158796a6dc098cae09a35e6361b0f4c1270afedb839b7efacd3b4b367
+    - 9f02cc5ce5d6bb30db1a3e6e52717174e92a9b02b832e9ae5185cbc5f9960a0a
+    - 6f26727757d53b75d05746f74638e6bbf06a0d57ffecb580d00d5bd9d962ba40
+    - 6f118720f903e3498fa20044e203b76a6fc17ec4ca3cac30936dd521faae122b
+    cross_check: df3753bdaa0c78ffe35eab4e3b5c2880b6d8cd3524d3d9a2256f392acff0ba17
+    valid_until: 3ac18965766cc893641a07af76432f48e2c13975f1bf809f7c3775ae76951eb0
 - id: openbank_apartados_open_tasa_ordinaria_hasta_1_000_000
   institution_id: openbank
   name: Apartados Open – tasa ordinaria hasta $1,000,000
   term_days: null
-  conditions: Tasa ordinaria sin condición de compra; sin vencimiento ni plazo definido; sin comisiones.
+  conditions: |-
+    Tasa ordinaria sin condición de compra; desde $0.01 hasta $1,000,000; sin vencimiento ni plazo definido; sin comisiones; se calcula y se paga de forma diaria.
   min_amount: '0.01'
   max_amount: '1000000'
   rate_kind: fija
   compounding: daily
   source_url: https://www.openbank.mx/cuenta-debito-open-plus
-  format: pdf
-  link_only: true
-  link_only_reason: |-
-    The HTML page has no GAT and its leaflet link points to assets.santandermedia.com, outside openbank.mx official domains; address of the document not found inside the official domains.
+  format: html
+  discover_link:
+    pattern: ^https://assets\.santandermedia\.com/adobe/assets/urn:aaid:aem:[0-9a-fA-F-]{36}/original/as/MX\.OB\.CUENTA\.N4\.BIS\.pdf$
+  pattern: |-
+    TASAS ORDINARIAS (?P<rate>[0-9]{1,2}(?:\.[0-9]{1,2})?)% de rendimiento anual fijo, antes de impuestos\. Tasa sujeta a cambios sin previo aviso\. GAT Nominal (?P<gat_nominal>[0-9]{1,2}(?:\.[0-9]{1,2})?)% GAT Real (?P<gat_real>[0-9]{1,2}(?:\.[0-9]{1,2})?)%\. Antes de impuestos\. Valores calculados para un rango de inversión de \$0\.01 y hasta \$1,000,000\.00, pesos M\.N\., en cuentas sin vencimiento ni plazo definido y sin comisiones, a un plazo de 1 día\.
+  requires:
+  - CONOCE APARTADOS OPEN
+  - sin que estés sujeto a un plazo fijo
+  - DISPONIBLE DESDE \$0\.01
+  - se calcula y se paga de forma diaria
+  - TASAS ORDINARIAS
+  - \$0\.01 y hasta \$1,000,000\.00
+  cross_check:
+    url: https://www.openbank.mx/cuenta-debito-open-plus
+    format: html
+    pattern: |-
+      Saldo en tus Apartados Open Tasa anual fija con compra Tasa anual fija sin compra Primeros \$30,000 MXN [0-9]{1,2}(?:\.[0-9]{1,2})?%\* (?P<rate>[0-9]{1,2}(?:\.[0-9]{1,2})?)%
+  valid_until_pattern: vigente al (?P<valid_until>[0-9]{1,2} de [A-Za-záéíóúü]{3,20} de [0-9]{4})
+  context_fingerprints:
+    pattern: 3edd899b6a11e0d1f3a019ef932ae0717e36474cde3843d9f0723e08962ea9da
+    requires:
+    - 873ba67602dda96110fa0122614750b8b95c27c3b2850c8256cb84ed209fa315
+    - c19c8449380a7497b8053c2148201d7a58fd23e8ad8c96012a8dba552b98c4f0
+    - a99f070158796a6dc098cae09a35e6361b0f4c1270afedb839b7efacd3b4b367
+    - 9f02cc5ce5d6bb30db1a3e6e52717174e92a9b02b832e9ae5185cbc5f9960a0a
+    - cff9b216af8bbe03153560267cf0223227b764c61721659f9c7830c1253723c3
+    - cdf3c6086e6deee94cebfb4b3e07f77d48f7bfde3520ce7bc1ac0208138c6431
+    cross_check: 8ef1e023d86db751df48f7d0593b7b6886efd783afcc49dcb1d8884cff3fc3f2
+    valid_until: 3ac18965766cc893641a07af76432f48e2c13975f1bf809f7c3775ae76951eb0
 - id: openbank_apartados_open_saldo_mayor_a_1_000_000
   institution_id: openbank
   name: Apartados Open – saldo mayor a $1,000,000
   term_days: null
-  conditions: Tasa ordinaria; sin vencimiento ni plazo definido; sin comisiones.
+  conditions: |-
+    Saldo que excede $1,000,000; tasa ordinaria; sin vencimiento ni plazo definido; sin comisiones; se calcula y se paga de forma diaria.
   min_amount: '1000000.01'
   max_amount: null
   rate_kind: fija
   compounding: daily
   source_url: https://www.openbank.mx/cuenta-debito-open-plus
-  format: pdf
-  link_only: true
-  link_only_reason: |-
-    The HTML page has no GAT and its leaflet link points to assets.santandermedia.com, outside openbank.mx official domains; address of the document not found inside the official domains.
+  format: html
+  discover_link:
+    pattern: ^https://assets\.santandermedia\.com/adobe/assets/urn:aaid:aem:[0-9a-fA-F-]{36}/original/as/MX\.OB\.CUENTA\.N4\.BIS\.pdf$
+  pattern: |-
+    (?P<rate>[0-9]{1,2}(?:\.[0-9]{1,2})?)% de rendimiento anual fijo, antes de impuestos\. Tasa sujeta a cambios sin previo aviso\. GAT Nominal (?P<gat_nominal>[0-9]{1,2}(?:\.[0-9]{1,2})?)% GAT Real (?P<gat_real>[0-9]{1,2}(?:\.[0-9]{1,2})?)%\. Antes de impuestos\. Valores calculados para un rango de inversión de \$1,000,000\.01 pesos M\.N\., en adelante, en cuentas sin vencimiento ni plazo definido y sin comisiones, a un plazo de 1 día\.
+  requires:
+  - CONOCE APARTADOS OPEN
+  - sin que estés sujeto a un plazo fijo
+  - DISPONIBLE DESDE \$0\.01
+  - se calcula y se paga de forma diaria
+  - hasta \$1,000,000\.00
+  - \$1,000,000\.01 pesos M\.N\., en adelante
+  cross_check:
+    url: https://www.openbank.mx/cuenta-debito-open-plus
+    format: html
+    pattern: |-
+      Más de \$1,000,000 MXN (?P<rate>[0-9]{1,2}(?:\.[0-9]{1,2})?)% [0-9]{1,2}(?:\.[0-9]{1,2})?%
+  valid_until_pattern: vigente al (?P<valid_until>[0-9]{1,2} de [A-Za-záéíóúü]{3,20} de [0-9]{4})
+  context_fingerprints:
+    pattern: 75750b053c87344f013b10661e4be8ed9ba332f64b4fc0da36fe31c3388dca99
+    requires:
+    - 873ba67602dda96110fa0122614750b8b95c27c3b2850c8256cb84ed209fa315
+    - c19c8449380a7497b8053c2148201d7a58fd23e8ad8c96012a8dba552b98c4f0
+    - a99f070158796a6dc098cae09a35e6361b0f4c1270afedb839b7efacd3b4b367
+    - 9f02cc5ce5d6bb30db1a3e6e52717174e92a9b02b832e9ae5185cbc5f9960a0a
+    - 88357a95d40dbdb5bb14d6cdc508565151d94653c083a12d78d88dc075c8dea1
+    - 1795047f3d111bd4f132c65fd093b77c2be7e954f8705c06f99af04ec03f61e1
+    cross_check: badc9123f4a2962875d750b5675153b055eefb358218ed379cc37d1211a1cd4f
+    valid_until: 3ac18965766cc893641a07af76432f48e2c13975f1bf809f7c3775ae76951eb0
 - id: revolut_rendimientos_diarios_planes_plus_premium_metal_ultra
   institution_id: revolut
   name: Rendimientos Diarios – planes Plus/Premium/Metal/Ultra
@@ -909,9 +991,17 @@ products:
   rate_kind: fija
   compounding: at_term
   source_url: https://www.kubofinanciero.com/ley-transparencia/kubo-plazofijo-tasas
-  format: json
-  link_only: true
-  link_only_reason: address of the document not found
+  format: html
+  script_document:
+    url: https://strapi.kubofinanciero.cloud/uploads/tasas_inversiones_4ca6b8aa63.json
+    script_pattern: https://d2jh791n4zbkwu\.cloudfront\.net/js/chunk-vendors\.[0-9a-f]{8}\.js
+  pattern: |-
+    "rates": \[ \{ "minAmount": 50\.0, "maxAmount": 1000000000\.0, "rates": \{ "1 dia": \[[0-9]{1,2}(?:\.[0-9]{1,2})?, -?[0-9]{1,2}(?:\.[0-9]{1,2})?, -?[0-9]{1,2}(?:\.[0-9]{1,2})?\], "7 dias": \[[0-9]{1,2}(?:\.[0-9]{1,2})?, -?[0-9]{1,2}(?:\.[0-9]{1,2})?, -?[0-9]{1,2}(?:\.[0-9]{1,2})?\], "30 dias": \[(?P<rate>[0-9]{1,2}(?:\.[0-9]{1,2})?), (?P<gat_nominal>-?[0-9]{1,2}(?:\.[0-9]{1,2})?), (?P<gat_real>-?[0-9]{1,2}(?:\.[0-9]{1,2})?)\], "60 dias": \[[0-9]{1,2}(?:\.[0-9]{1,2})?, -?[0-9]{1,2}(?:\.[0-9]{1,2})?, -?[0-9]{1,2}(?:\.[0-9]{1,2})?\], "3 meses": \[[0-9]{1,2}(?:\.[0-9]{1,2})?, -?[0-9]{1,2}(?:\.[0-9]{1,2})?, -?[0-9]{1,2}(?:\.[0-9]{1,2})?\], "6 meses": \[[0-9]{1,2}(?:\.[0-9]{1,2})?, -?[0-9]{1,2}(?:\.[0-9]{1,2})?, -?[0-9]{1,2}(?:\.[0-9]{1,2})?\], "1 año": \[[0-9]{1,2}(?:\.[0-9]{1,2})?, -?[0-9]{1,2}(?:\.[0-9]{1,2})?, -?[0-9]{1,2}(?:\.[0-9]{1,2})?\], "2 años": \[[0-9]{1,2}(?:\.[0-9]{1,2})?, -?[0-9]{1,2}(?:\.[0-9]{1,2})?, -?[0-9]{1,2}(?:\.[0-9]{1,2})?\], "3 años": \[[0-9]{1,2}(?:\.[0-9]{1,2})?, -?[0-9]{1,2}(?:\.[0-9]{1,2})?, -?[0-9]{1,2}(?:\.[0-9]{1,2})?\], "4 años": \[[0-9]{1,2}(?:\.[0-9]{1,2})?, -?[0-9]{1,2}(?:\.[0-9]{1,2})?, -?[0-9]{1,2}(?:\.[0-9]{1,2})?\] \} \} \] \}
+  valid_until_pattern: |-
+    "validityDate": "(?P<valid_until>[0-9]{1,2} de [a-z]{4,10} de [0-9]{4})"
+  context_fingerprints:
+    pattern: 2f9b6cd3c42a57bc0f4b41c9ffaa4ad140fe64aa6aa7c22f8aed92ba32efc6d5
+    valid_until: 0fbb90207eca77d041995e4ae4c7ba97864edf33ad07c7b238fa2bd2c0456279
 - id: kubo_kubo_plazofijo_3_meses_90_dias
   institution_id: kubo
   name: kubo.plazofijo 3 meses (90 días)
@@ -922,9 +1012,17 @@ products:
   rate_kind: fija
   compounding: at_term
   source_url: https://www.kubofinanciero.com/ley-transparencia/kubo-plazofijo-tasas
-  format: json
-  link_only: true
-  link_only_reason: address of the document not found
+  format: html
+  script_document:
+    url: https://strapi.kubofinanciero.cloud/uploads/tasas_inversiones_4ca6b8aa63.json
+    script_pattern: https://d2jh791n4zbkwu\.cloudfront\.net/js/chunk-vendors\.[0-9a-f]{8}\.js
+  pattern: |-
+    "rates": \[ \{ "minAmount": 50\.0, "maxAmount": 1000000000\.0, "rates": \{ "1 dia": \[[0-9]{1,2}(?:\.[0-9]{1,2})?, -?[0-9]{1,2}(?:\.[0-9]{1,2})?, -?[0-9]{1,2}(?:\.[0-9]{1,2})?\], "7 dias": \[[0-9]{1,2}(?:\.[0-9]{1,2})?, -?[0-9]{1,2}(?:\.[0-9]{1,2})?, -?[0-9]{1,2}(?:\.[0-9]{1,2})?\], "30 dias": \[[0-9]{1,2}(?:\.[0-9]{1,2})?, -?[0-9]{1,2}(?:\.[0-9]{1,2})?, -?[0-9]{1,2}(?:\.[0-9]{1,2})?\], "60 dias": \[[0-9]{1,2}(?:\.[0-9]{1,2})?, -?[0-9]{1,2}(?:\.[0-9]{1,2})?, -?[0-9]{1,2}(?:\.[0-9]{1,2})?\], "3 meses": \[(?P<rate>[0-9]{1,2}(?:\.[0-9]{1,2})?), (?P<gat_nominal>-?[0-9]{1,2}(?:\.[0-9]{1,2})?), (?P<gat_real>-?[0-9]{1,2}(?:\.[0-9]{1,2})?)\], "6 meses": \[[0-9]{1,2}(?:\.[0-9]{1,2})?, -?[0-9]{1,2}(?:\.[0-9]{1,2})?, -?[0-9]{1,2}(?:\.[0-9]{1,2})?\], "1 año": \[[0-9]{1,2}(?:\.[0-9]{1,2})?, -?[0-9]{1,2}(?:\.[0-9]{1,2})?, -?[0-9]{1,2}(?:\.[0-9]{1,2})?\], "2 años": \[[0-9]{1,2}(?:\.[0-9]{1,2})?, -?[0-9]{1,2}(?:\.[0-9]{1,2})?, -?[0-9]{1,2}(?:\.[0-9]{1,2})?\], "3 años": \[[0-9]{1,2}(?:\.[0-9]{1,2})?, -?[0-9]{1,2}(?:\.[0-9]{1,2})?, -?[0-9]{1,2}(?:\.[0-9]{1,2})?\], "4 años": \[[0-9]{1,2}(?:\.[0-9]{1,2})?, -?[0-9]{1,2}(?:\.[0-9]{1,2})?, -?[0-9]{1,2}(?:\.[0-9]{1,2})?\] \} \} \] \}
+  valid_until_pattern: |-
+    "validityDate": "(?P<valid_until>[0-9]{1,2} de [a-z]{4,10} de [0-9]{4})"
+  context_fingerprints:
+    pattern: 2f9b6cd3c42a57bc0f4b41c9ffaa4ad140fe64aa6aa7c22f8aed92ba32efc6d5
+    valid_until: 0fbb90207eca77d041995e4ae4c7ba97864edf33ad07c7b238fa2bd2c0456279
 - id: kubo_kubo_plazofijo_1_ano_365_dias
   institution_id: kubo
   name: kubo.plazofijo 1 año (365 días)
@@ -935,51 +1033,95 @@ products:
   rate_kind: fija
   compounding: at_term
   source_url: https://www.kubofinanciero.com/ley-transparencia/kubo-plazofijo-tasas
-  format: json
-  link_only: true
-  link_only_reason: address of the document not found
+  format: html
+  script_document:
+    url: https://strapi.kubofinanciero.cloud/uploads/tasas_inversiones_4ca6b8aa63.json
+    script_pattern: https://d2jh791n4zbkwu\.cloudfront\.net/js/chunk-vendors\.[0-9a-f]{8}\.js
+  pattern: |-
+    "rates": \[ \{ "minAmount": 50\.0, "maxAmount": 1000000000\.0, "rates": \{ "1 dia": \[[0-9]{1,2}(?:\.[0-9]{1,2})?, -?[0-9]{1,2}(?:\.[0-9]{1,2})?, -?[0-9]{1,2}(?:\.[0-9]{1,2})?\], "7 dias": \[[0-9]{1,2}(?:\.[0-9]{1,2})?, -?[0-9]{1,2}(?:\.[0-9]{1,2})?, -?[0-9]{1,2}(?:\.[0-9]{1,2})?\], "30 dias": \[[0-9]{1,2}(?:\.[0-9]{1,2})?, -?[0-9]{1,2}(?:\.[0-9]{1,2})?, -?[0-9]{1,2}(?:\.[0-9]{1,2})?\], "60 dias": \[[0-9]{1,2}(?:\.[0-9]{1,2})?, -?[0-9]{1,2}(?:\.[0-9]{1,2})?, -?[0-9]{1,2}(?:\.[0-9]{1,2})?\], "3 meses": \[[0-9]{1,2}(?:\.[0-9]{1,2})?, -?[0-9]{1,2}(?:\.[0-9]{1,2})?, -?[0-9]{1,2}(?:\.[0-9]{1,2})?\], "6 meses": \[[0-9]{1,2}(?:\.[0-9]{1,2})?, -?[0-9]{1,2}(?:\.[0-9]{1,2})?, -?[0-9]{1,2}(?:\.[0-9]{1,2})?\], "1 año": \[(?P<rate>[0-9]{1,2}(?:\.[0-9]{1,2})?), (?P<gat_nominal>-?[0-9]{1,2}(?:\.[0-9]{1,2})?), (?P<gat_real>-?[0-9]{1,2}(?:\.[0-9]{1,2})?)\], "2 años": \[[0-9]{1,2}(?:\.[0-9]{1,2})?, -?[0-9]{1,2}(?:\.[0-9]{1,2})?, -?[0-9]{1,2}(?:\.[0-9]{1,2})?\], "3 años": \[[0-9]{1,2}(?:\.[0-9]{1,2})?, -?[0-9]{1,2}(?:\.[0-9]{1,2})?, -?[0-9]{1,2}(?:\.[0-9]{1,2})?\], "4 años": \[[0-9]{1,2}(?:\.[0-9]{1,2})?, -?[0-9]{1,2}(?:\.[0-9]{1,2})?, -?[0-9]{1,2}(?:\.[0-9]{1,2})?\] \} \} \] \}
+  valid_until_pattern: |-
+    "validityDate": "(?P<valid_until>[0-9]{1,2} de [a-z]{4,10} de [0-9]{4})"
+  context_fingerprints:
+    pattern: 2f9b6cd3c42a57bc0f4b41c9ffaa4ad140fe64aa6aa7c22f8aed92ba32efc6d5
+    valid_until: 0fbb90207eca77d041995e4ae4c7ba97864edf33ad07c7b238fa2bd2c0456279
 - id: bbva_pagare_digital_28_dias_2_000_49_999_99
   institution_id: bbva
-  name: Pagaré Digital 28 días ($2,000-$49,999.99)
+  name: Pagaré Digital 28 días ($2 mil a $49 mil)
   term_days: 28
-  conditions: Tramo mínimo de monto; tasa fija anual; tasas revisables diariamente.
+  conditions: Monto de $2 mil a $49 mil; tasa fija anual; tasas revisables diariamente.
   min_amount: '2000'
-  max_amount: '49999.99'
+  max_amount: '49000'
   rate_kind: fija
+  # compounding inferred from the published GAT
   compounding: at_term
   source_url: https://www.bbva.mx/personas/productos/inversion/inversion-a-plazo.html
-  format: pdf
-  link_only: true
-  link_only_reason: |-
-    The linked Tasas y GAT PDF is the real document, but its extracted table headers are in scrambled order and its tier is labeled '$2 mil a $49 mil', so minimum, maximum, rate and GAT cannot be linked in one bounded passage.
+  format: html
+  discover_link:
+    pattern: ^https://portal\.bbva\.mx/siabinternet/Repositorio/import/doctos/analisis/00018907\.pdf$
+  pattern: |-
+    Pagaré Digital 28 Días 91 Días 182 Días Monto1 Tas F a i j A a n 2 ual No G m A in T a l3 R G e A a T l4 Tas F a i j A a n 2 ual No G m A in T a l3 R G e A a T l4 Tas F a i j A a n 2 ual GAT Nominal3 R G e A a T l4 De \$2 mil a \$49 mil (?P<rate>[0-9]{1,2}\.[0-9]{2})% (?P<gat_nominal>[0-9]{1,2}\.[0-9]{2})% (?P<gat_real>-?[0-9]{1,2}\.[0-9]{2})% [0-9]{1,2}\.[0-9]{2}% [0-9]{1,2}\.[0-9]{2}% -?[0-9]{1,2}\.[0-9]{2}% [0-9]{1,2}\.[0-9]{2}% [0-9]{1,2}\.[0-9]{2}% -?[0-9]{1,2}\.[0-9]{2}% De \$50 mil a \$99 mil
+  requires:
+  - |-
+    Las tasas son revisables diariamente y sujetas a cambios dependiendo de las variaciones de Mercado\.
+  valid_until_pattern: |-
+    GAT calculada antes de impuestos, fecha de cálculo [0-9]{1,2} de (?:Enero|Febrero|Marzo|Abril|Mayo|Junio|Julio|Agosto|Septiembre|Octubre|Noviembre|Diciembre) del 20[0-9]{2}\. Vigente hasta el (?P<valid_until>[0-9]{1,2} de (?:Enero|Febrero|Marzo|Abril|Mayo|Junio|Julio|Agosto|Septiembre|Octubre|Noviembre|Diciembre) del 20[0-9]{2})\.
+  context_fingerprints:
+    pattern: d4e1dc59eb7cc7fc866e0e024b29eae90fdd01cdfeca753e59c253e597aa32d7
+    requires:
+    - 3ea2a7b0624192ae969d4bd75ad82455790e8075e451af7a874796217452ae28
+    valid_until: c559d0298a557e2d786f5c00f892d32eb6902c9489afcf9e3fc843b617cdf2cf
 - id: bbva_pagare_digital_91_dias_2_000_49_999_99
   institution_id: bbva
-  name: Pagaré Digital 91 días ($2,000-$49,999.99)
+  name: Pagaré Digital 91 días ($2 mil a $49 mil)
   term_days: 91
-  conditions: Tramo mínimo de monto; tasa fija anual; tasas revisables diariamente.
+  conditions: Monto de $2 mil a $49 mil; tasa fija anual; tasas revisables diariamente.
   min_amount: '2000'
-  max_amount: '49999.99'
+  max_amount: '49000'
   rate_kind: fija
+  # compounding inferred from the published GAT
   compounding: at_term
   source_url: https://www.bbva.mx/personas/productos/inversion/inversion-a-plazo.html
-  format: pdf
-  link_only: true
-  link_only_reason: |-
-    The linked Tasas y GAT PDF is the real document, but its extracted table headers are in scrambled order and its tier is labeled '$2 mil a $49 mil', so minimum, maximum, rate and GAT cannot be linked in one bounded passage.
+  format: html
+  discover_link:
+    pattern: ^https://portal\.bbva\.mx/siabinternet/Repositorio/import/doctos/analisis/00018907\.pdf$
+  pattern: |-
+    Pagaré Digital 28 Días 91 Días 182 Días Monto1 Tas F a i j A a n 2 ual No G m A in T a l3 R G e A a T l4 Tas F a i j A a n 2 ual No G m A in T a l3 R G e A a T l4 Tas F a i j A a n 2 ual GAT Nominal3 R G e A a T l4 De \$2 mil a \$49 mil [0-9]{1,2}\.[0-9]{2}% [0-9]{1,2}\.[0-9]{2}% -?[0-9]{1,2}\.[0-9]{2}% (?P<rate>[0-9]{1,2}\.[0-9]{2})% (?P<gat_nominal>[0-9]{1,2}\.[0-9]{2})% (?P<gat_real>-?[0-9]{1,2}\.[0-9]{2})% [0-9]{1,2}\.[0-9]{2}% [0-9]{1,2}\.[0-9]{2}% -?[0-9]{1,2}\.[0-9]{2}% De \$50 mil a \$99 mil
+  requires:
+  - |-
+    Las tasas son revisables diariamente y sujetas a cambios dependiendo de las variaciones de Mercado\.
+  valid_until_pattern: |-
+    GAT calculada antes de impuestos, fecha de cálculo [0-9]{1,2} de (?:Enero|Febrero|Marzo|Abril|Mayo|Junio|Julio|Agosto|Septiembre|Octubre|Noviembre|Diciembre) del 20[0-9]{2}\. Vigente hasta el (?P<valid_until>[0-9]{1,2} de (?:Enero|Febrero|Marzo|Abril|Mayo|Junio|Julio|Agosto|Septiembre|Octubre|Noviembre|Diciembre) del 20[0-9]{2})\.
+  context_fingerprints:
+    pattern: d4e1dc59eb7cc7fc866e0e024b29eae90fdd01cdfeca753e59c253e597aa32d7
+    requires:
+    - 3ea2a7b0624192ae969d4bd75ad82455790e8075e451af7a874796217452ae28
+    valid_until: c559d0298a557e2d786f5c00f892d32eb6902c9489afcf9e3fc843b617cdf2cf
 - id: bbva_pagare_tradicional_360_dias_2_000_49_999_99
   institution_id: bbva
-  name: Pagaré Tradicional 360 días ($2,000-$49,999.99)
+  name: Pagaré Tradicional 360 días ($2 mil a $49 mil)
   term_days: 360
-  conditions: Tramo mínimo de monto; tasa fija anual; tasas revisables diariamente.
+  conditions: Monto de $2 mil a $49 mil; tasa fija anual; tasas revisables diariamente.
   min_amount: '2000'
-  max_amount: '49999.99'
+  max_amount: '49000'
   rate_kind: fija
+  # compounding inferred from the published GAT
   compounding: at_term
   source_url: https://www.bbva.mx/personas/productos/inversion/inversion-a-plazo.html
-  format: pdf
-  link_only: true
-  link_only_reason: |-
-    The linked Tasas y GAT PDF is the real document, but its extracted table headers are in scrambled order and its tier is labeled '$2 mil a $49 mil', so minimum, maximum, rate and GAT cannot be linked in one bounded passage.
+  format: html
+  discover_link:
+    pattern: ^https://portal\.bbva\.mx/siabinternet/Repositorio/import/doctos/analisis/00018907\.pdf$
+  pattern: |-
+    Pagaré Tradicional 28 Días 90 Días 180 Días 360 Días Tasa GAT GAT Tasa Anual GAT GAT Tasa Anual GAT GAT Tasa Anual GAT GAT Monto1 Anual Fija2 Nominal3 Real4 Fija2 Nominal3 Real4 Fija2 Nominal3 Real4 Fija2 Nominal3 Real4 De \$2 mil a \$49 mil [0-9]{1,2}\.[0-9]{2}% [0-9]{1,2}\.[0-9]{2}% -?[0-9]{1,2}\.[0-9]{2}% [0-9]{1,2}\.[0-9]{2}% [0-9]{1,2}\.[0-9]{2}% -?[0-9]{1,2}\.[0-9]{2}% [0-9]{1,2}\.[0-9]{2}% [0-9]{1,2}\.[0-9]{2}% -?[0-9]{1,2}\.[0-9]{2}% (?P<rate>[0-9]{1,2}\.[0-9]{2})% (?P<gat_nominal>[0-9]{1,2}\.[0-9]{2})% (?P<gat_real>-?[0-9]{1,2}\.[0-9]{2})% De \$50 mil a \$99 mil
+  requires:
+  - |-
+    Las tasas son revisables diariamente y sujetas a cambios dependiendo de las variaciones de Mercado\.
+  valid_until_pattern: |-
+    GAT calculada antes de impuestos, fecha de cálculo [0-9]{1,2} de (?:Enero|Febrero|Marzo|Abril|Mayo|Junio|Julio|Agosto|Septiembre|Octubre|Noviembre|Diciembre) del 20[0-9]{2}\. Vigente hasta el (?P<valid_until>[0-9]{1,2} de (?:Enero|Febrero|Marzo|Abril|Mayo|Junio|Julio|Agosto|Septiembre|Octubre|Noviembre|Diciembre) del 20[0-9]{2})\.
+  context_fingerprints:
+    pattern: 6b5bc1face862e8bfe338090f5c38075922e67adae7ed1c2926edd77a6a9931a
+    requires:
+    - 3ea2a7b0624192ae969d4bd75ad82455790e8075e451af7a874796217452ae28
+    valid_until: c559d0298a557e2d786f5c00f892d32eb6902c9489afcf9e3fc843b617cdf2cf
 - id: inbursa_pagare_inbursa_28_dias
   institution_id: inbursa
   name: Pagaré Inbursa 28 días
