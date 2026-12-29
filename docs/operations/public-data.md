@@ -2,7 +2,7 @@
 
 Three small public files are refreshed by GitHub Actions and read by the static site:
 
-- `tasas.json` is refreshed every Monday by `Read savings rates`.
+- `tasas.json` is refreshed every day by `Read savings rates`.
 - `banxico.json` is refreshed every day by `Read Banxico indicators`.
 - `tarjetas.json` is refreshed weekly by `Read Banxico credit cards`; see
   `docs/operations/banxico-cards-public.md`.
@@ -51,11 +51,13 @@ clear message. The workflow script runs this gate before touching the `datos` br
 
 ## Workflows
 
-- `read-savings-rates.yml` runs Mondays at 14:17 UTC and by `workflow_dispatch`. Its `read`
+- `read-savings-rates.yml` runs every day at 14:17 UTC and by `workflow_dispatch`. Its `read`
   job downloads the state of the newest reading on `main`, reads the configured public pages, writes
-  `rates.json` and `state.json`, exports `tasas.json`, and uploads the `savings-rates`
-  artifact. Its `publish` job runs only from `main` in the non-fork repository, has
-  `contents: write` only at job level, and uses no secrets.
+  `rates.json`, `state.json`, `reading.json`, and the drop report, exports `tasas.json`, and
+  uploads the `savings-rates` artifact. Its `publish` job runs only from `main` in the
+  non-fork repository, has `contents: write` only at job level, and uses no secrets. Its
+  `report-drops` job also needs only the read job, has `issues: write` and `contents: read`,
+  and keeps one GitHub issue for products that stopped publishing.
 - `read-banxico.yml` runs daily at 13:41 UTC and by `workflow_dispatch`. Its `read` job runs
   only from `main` in the GitHub environment `production`, names no other secret of that
   environment, and uses `BANXICO_API_KEY` only in the step that checks whether it is present

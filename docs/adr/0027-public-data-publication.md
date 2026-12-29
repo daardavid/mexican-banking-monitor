@@ -27,7 +27,7 @@ sources. The repository is public, so files on a public branch are already publi
   not regressing; UDI covering today in Mexico City; overlapping UDI and CETES values equal
   to the current file; day-to-day UDI changes below 1%; and files under 1 MB.
 - Publish the files on an orphan branch `datos` holding only `tasas.json`, `banxico.json`,
-  and a `README.md`. GitHub Actions refreshes `tasas.json` weekly on Mondays and
+  and a `README.md`. GitHub Actions refreshes `tasas.json` daily at 14:17 UTC and
   `banxico.json` daily at 13:41 UTC. `read-savings-rates.yml` exports `tasas.json` after
   reading; `read-banxico.yml` reads `BANXICO_API_KEY` from the `production` environment, only in the
   presence-check step and the single `mbm read-banxico --save-response` step, requests from

@@ -127,6 +127,7 @@ def test_robots_unavailable_or_forbidden_blocks_reading(robots_status: int) -> N
     page = result["https://bank.test/page"]
     assert isinstance(page, PageFailure)
     assert page.code == SavingsReasonCode.ROBOTS_DISALLOWED.value
+    assert f"HTTP {robots_status}" in page.detail
     assert _path_calls(calls) == ["/robots.txt"]
 
 
@@ -142,6 +143,7 @@ def test_robots_unreachable_blocks_reading() -> None:
     page = result["https://bank.test/page"]
     assert isinstance(page, PageFailure)
     assert page.code == SavingsReasonCode.ROBOTS_DISALLOWED.value
+    assert "ConnectError" in page.detail
     assert _path_calls(calls) == ["/robots.txt"]
 
 
@@ -537,12 +539,12 @@ def test_cli_saved_mode_writes_rates_and_state_and_reports_reasons(tmp_path: Pat
     assert "hidden: 0" in result.output
 
 
-def test_workflow_is_weekly_secret_free_and_pins_actions() -> None:
+def test_workflow_is_daily_secret_free_and_pins_actions() -> None:
     root = Path(__file__).resolve().parents[1]
     text = (root / ".github" / "workflows" / "read-savings-rates.yml").read_text(encoding="utf-8")
     workflow = yaml.safe_load(text)
     trigger = workflow.get("on", workflow.get(True))
-    assert trigger == {"workflow_dispatch": None, "schedule": [{"cron": "17 14 * * 1"}]}
+    assert trigger == {"workflow_dispatch": None, "schedule": [{"cron": "17 14 * * *"}]}
     assert workflow["permissions"] == {"contents": "read", "actions": "read"}
     assert workflow["concurrency"] == {
         "group": "public-data",

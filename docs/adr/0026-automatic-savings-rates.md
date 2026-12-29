@@ -208,17 +208,22 @@ rule that every value and condition must come from the official document.
   product stores `needs_confirmation`, so the first value read later is held as a pending change
   until another Mexico City day confirms it. An absent `--previous-state` option is a true first
   run and may publish.
-- `.github/workflows/read-savings-rates.yml` runs weekly and by `workflow_dispatch`, with
+- `.github/workflows/read-savings-rates.yml` runs daily and by `workflow_dispatch`, with
   top-level `contents: read` and `actions: read`. Its `read` job uses no secrets, pinned
   actions, the newest `savings-rates` artifact of `main` fetched
   and the built-in token, exports public `tasas.json` without `cita` with
-  `mbm export-public-rates`, and uploads `rates.json`, `state.json`, and `tasas.json` with
+  `mbm export-public-rates`, writes `reading.json` plus a drop report, and uploads
+  `rates.json`, `state.json`, `tasas.json`, `reading.json`, `drops.json`, and `drops.md` with
   90-day retention. No successful run is a true first run; when a previous run exists but its
   artifact cannot be downloaded or has no `state.json`, the job fails instead of treating it
   as a first run. It reads public pages only. A separate `publish` job runs only from `main`
   in a non-fork repository with job-level `contents: write` and no secrets, runs
   `mbm check-public-data` through `scripts/publish_public_data.sh`, and publishes `tasas.json`
   to the orphan `datos` branch without force (ADR 0027, `docs/operations/public-data.md`).
+  A separate `report-drops` job also needs only `read`, runs only from `main` in a non-fork
+  repository, and has job-level `issues: write` plus `contents: read`. It keeps one open
+  issue for products that were published and are not published now, editing that issue in
+  place until they publish again.
 
 ## Limits
 

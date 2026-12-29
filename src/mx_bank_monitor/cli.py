@@ -30,6 +30,17 @@ from mx_bank_monitor.config import (
     load_savings_rates_document,
 )
 from mx_bank_monitor.config.models import ConfigBundle, DefinitionLifecycle
+from mx_bank_monitor.domain.savings_rate_drops import (
+    compare_savings_rate_drops,
+    drops_to_dict,
+    load_json_file,
+    load_previous_state_for_drops,
+    parse_drops_snapshot,
+    parse_reading_snapshot,
+    readings_from_previous_state,
+    readings_from_rates_payload,
+    render_drop_report_markdown,
+)
 from mx_bank_monitor.domain.savings_rates import (
     FetchedPage,
     PageFailure,
@@ -115,6 +126,7 @@ from mx_bank_monitor.ingestion.savings_rates import (
     fetch_savings_rates_pages,
     format_report,
     load_state_file,
+    reading_json,
     run_savings_rates,
     state_json,
 )
@@ -1585,6 +1597,10 @@ def read_savings_rates_command(
         Path | None,
         typer.Option("--saved-pages", help="JSON map of URL to saved local page."),
     ] = None,
+    reading: Annotated[
+        Path | None,
+        typer.Option("--reading", help="JSON snapshot of this reading for drop reports."),
+    ] = None,
     config_dir: Annotated[
         Path, typer.Option("--config-dir", help="Editorial configuration directory.")
     ] = Path("config"),
@@ -1626,12 +1642,92 @@ def read_savings_rates_command(
             encoding="utf-8",
         )
         state.write_text(state_json(run.state), encoding="utf-8")
+        if reading is not None:
+            reading.parent.mkdir(parents=True, exist_ok=True)
+            reading.write_text(
+                reading_json(document, run.evaluations, generated),
+                encoding="utf-8",
+            )
     except OSError as error:
         _fail("savings rates write failed", error)
 
     report = format_report(document, run.evaluations)
     typer.echo(report)
-    typer.echo(f"written: output={output} state={state}")
+    written = f"written: output={output} state={state}"
+    if reading is not None:
+        written += f" reading={reading}"
+    typer.echo(written)
+
+
+@app.command("report-savings-rate-drops")
+def report_savings_rate_drops_command(
+    current_reading: Annotated[
+        Path, typer.Option("--current-reading", help="reading.json from this run.")
+    ],
+    output: Annotated[Path, typer.Option("--output", help="Markdown drop report to write.")],
+    drops: Annotated[
+        Path, typer.Option("--drops", help="JSON file of currently dropped products.")
+    ],
+    previous_reading: Annotated[
+        Path | None,
+        typer.Option("--previous-reading", help="reading.json from the previous run."),
+    ] = None,
+    previous_drops: Annotated[
+        Path | None,
+        typer.Option("--previous-drops", help="drops.json from the previous run."),
+    ] = None,
+    previous_rates: Annotated[
+        Path | None,
+        typer.Option("--previous-rates", help="rates.json from the previous run."),
+    ] = None,
+    previous_state: Annotated[
+        Path | None,
+        typer.Option("--previous-state", help="state.json from the previous run."),
+    ] = None,
+) -> None:
+    """Compare the previous savings-rate reading with the current one and write a drop report."""
+    try:
+        current = parse_reading_snapshot(load_json_file(current_reading))
+        persisted_drops = (
+            parse_drops_snapshot(load_json_file(previous_drops))
+            if previous_drops is not None
+            else ()
+        )
+        first_run = (
+            previous_reading is None
+            and previous_rates is None
+            and previous_state is None
+            and previous_drops is None
+        )
+        if previous_reading is not None:
+            previous = parse_reading_snapshot(load_json_file(previous_reading))
+        elif previous_rates is not None:
+            previous = readings_from_rates_payload(load_json_file(previous_rates))
+        elif previous_state is not None:
+            previous = readings_from_previous_state(
+                load_previous_state_for_drops(previous_state),
+                current,
+            )
+        else:
+            previous = {}
+        open_drops = compare_savings_rate_drops(
+            previous_readings=previous,
+            previous_drops=persisted_drops,
+            current_readings=current,
+            first_run=first_run,
+        )
+        output.parent.mkdir(parents=True, exist_ok=True)
+        drops.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(render_drop_report_markdown(open_drops), encoding="utf-8")
+        drops.write_text(
+            json.dumps(drops_to_dict(open_drops), ensure_ascii=False, indent=2, allow_nan=False)
+            + "\n",
+            encoding="utf-8",
+        )
+    except (OSError, json.JSONDecodeError, ValueError) as error:
+        _fail("savings rate drop report failed", error)
+    typer.echo(f"drops: {len(open_drops)}")
+    typer.echo(f"written: output={output} drops={drops}")
 
 
 def _public_read_on(raw: str) -> date:
