@@ -1941,14 +1941,24 @@ def test_repo_config_has_literal_gaps_expected_warnings_and_requirements() -> No
     assert "cancelarse antes del vencimiento" in reserva.conditions
     assert any("cancelarla ni retirar antes" in item for item in reserva.requires)
 
-    assert all(item.discover_link is None for item in document.products)
+    didi_ids = ("didi_didi_cuenta_primeros_10_000", "didi_didi_cuenta_resto_del_saldo")
+    assert {item.id for item in document.products if item.discover_link is not None} == set(
+        didi_ids
+    )
+    for didi_id in didi_ids:
+        didi = products[didi_id]
+        assert didi.discover_link is not None
+        # The leaflet states a rate that does not match its own GAT, so it is never the source.
+        assert "costos-y-comisiones" in didi.discover_link.pattern
+        assert "tope mensual de depósitos" in didi.conditions
+    ahorro_hey = products["hey_ahorro_hey_a_la_vista"]
+    assert ahorro_hey.gat_pattern is None
+    assert "gat_nominal" not in (ahorro_hey.pattern or "")
     for hidden_id in (
         "stori_stori_apartados_a_la_vista",
         "stori_stori_inversion_30_dias",
         "stori_stori_inversion_90_dias",
         "stori_stori_inversion_360_dias",
-        "didi_didi_cuenta_primeros_10_000",
-        "didi_didi_cuenta_resto_del_saldo",
     ):
         hidden_product = products[hidden_id]
         assert hidden_product.link_only is True

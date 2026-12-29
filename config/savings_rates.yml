@@ -150,16 +150,36 @@ products:
   name: Inversión Max (flexible)
   term_days: null
   conditions: |-
-    Exclusivo usuarios Klar Plus o Platino; inversión flexible; hasta $25,000; posibilidad de agregar o retirar dinero en cualquier momento; rendimiento se acumula diariamente y se abona cada 7 días.
+    Exclusivo usuarios Klar Plus o Platino; Klar Plus requiere gastar $3,000 al mes con tarjeta Klar; Klar Platino es por invitación y tiene una anualidad que puede exonerarse; inversión flexible; hasta $25,000; posibilidad de agregar o retirar dinero en cualquier momento; rendimiento se acumula diariamente y se abona cada 7 días.
   min_amount: null
   max_amount: '25000'
   rate_kind: promocional
-  compounding: daily
+  # the page credits interest every 7 days; the published GAT agrees with weekly
+  compounding: weekly
   source_url: https://www.klar.mx/press/klar-lanza-inversion-max
   format: html
-  link_only: true
-  link_only_reason: |-
-    The press release states the rate and the Klar Plus/Platino condition in passages more than 600 characters apart and does not put the withdrawal wording in the same bounded passage.
+  pattern: |-
+    Inversión Max ofrece un rendimiento del (?P<rate>[0-9]{1,2}(?:\.[0-9]{1,2})?)% anual y permite a los usuarios invertir hasta \$25,000 pesos, con la posibilidad de agregar o retirar dinero en cualquier momento\.
+  requires:
+  - Inversión Max está disponible para los usuarios de Klar Plus y Klar Platino, quienes ya cuentan con acceso a beneficios exclusivos dentro de la plataforma\.
+  - 'Ser parte de Klar Plus es simple: solo necesitas gastar \$3,000 pesos al mes con tu tarjeta de crédito o débito Klar\.'
+  - Tiene una anualidad que puede exonerarse
+  - El rendimiento se acumula diariamente
+  - Los intereses se abonan cada 7 días
+  cross_check:
+    url: https://www.klar.mx/gat
+    format: html
+    pattern: |-
+      Modalidad Inversión Max Segmento Tasa de Interés Anual Fija \(Antes de impuestos\) GAT Nominal \(Antes de impuestos\) GAT Real \(Descontando la inflación estimada\) Plus y Platino (?P<rate>[0-9]{1,2}(?:\.[0-9]{1,2})?)%
+  context_fingerprints:
+    pattern: aa75afc838f9b29ac1382d661979ec74ee2b84e077937c5671bb5da45ff2d1ec
+    requires:
+    - b316bced1349dbf9b8d123b814b4cfd5e6b30a61b38f41211ea1e11d3ee283b7
+    - 6d97494ee691da330fad8845baf6204acb9e502d86c0197a5cd56b4f1ce58969
+    - e7d95d17d689e19fe5653a70bc9a3ec3afa9e732a4873545f7832b8dfc261f15
+    - 37f21aa9b887a9191fd404f68e2520810da7d105813c27413e5f400d6aa697ae
+    - cfeaaae43b0fee64bddae14afda07eb389a228a85c851cb998b83e4b7f39e33b
+    cross_check: 8410f97f79986a15e757979654d52b8f06ca7b83cd40a135abbd5bff713c34c2
 - id: klar_inversion_fija_30_dias_klar_plus_platino
   institution_id: klar
   name: Inversión Fija 30 días (Klar Plus/Platino)
@@ -495,16 +515,35 @@ products:
   name: Ahorro Hey (a la vista)
   term_days: null
   conditions: |-
-    Rendimiento anual garantizado; sin plazos forzosos; retirar, pausar, cancelar o editar cuando se quiera; hasta 5 metas.
+    Rendimiento anual garantizado; ahorrando desde $1; hasta $3,000,000; sin plazos forzosos; retirar, pausar, cancelar o editar cuando se quiera; hasta 5 metas.
   min_amount: '1'
   max_amount: '3000000'
   rate_kind: fija
   compounding: daily
   source_url: https://banco.hey.inc/universo-hey/ahorra-e-invierte/ahorro-hey
   format: html
-  link_only: true
-  link_only_reason: |-
-    The page's GAT footnote names Cuenta Hey Plus, not Ahorro Hey, so it is not certain they are the same product.
+  pattern: |-
+    Recibe (?P<rate>[0-9]{1,2}(?:\.[0-9]{1,2})?)% de rendimiento anual garantizado ahorrando desde \$1
+  requires:
+  - Ahorro Hey
+  - hasta \$3,000,000
+  - Retira, pausa, cancela o edita cualquiera de tus ahorros cuando tu quieras
+  - hasta 5 metas
+  - sin plazos forzosos
+  cross_check:
+    url: https://banco.hey.inc/universo-hey/ahorra-e-invierte/ahorro-hey
+    format: html
+    pattern: |-
+      metas de ahorro y recibe (?P<rate>[0-9]{1,2}(?:\.[0-9]{1,2})?)% de rendimiento
+  context_fingerprints:
+    pattern: 7f15989d73d8063ebd2e53486f9a4f727b64cf45fb0b5f532b74c8056b95fccf
+    requires:
+    - 3438ad6f13242092586b26ad2b44a784e00a5a39345cab5f5075c9169f48cb44
+    - 69bdf0c8a82b940f876e65766249acc7c9e5eaefb7b5fd7d1e5c29b4f8098bd4
+    - 12f04f0e2a9f125dd99fd4b59c6b5262a92bb0dc7245c5b4300337ab43d0eac3
+    - b2efd7c2614cb51525bcff4fa72e197cfed3a05351730d7a1566c3392877d27c
+    - ee741b4395aec8fa6ce9a50122a0ca054ebb9e2e1495f8a7973312d46b1049a8
+    cross_check: fee57ceb6f7aa25552cfc476efb2c0a8c526bf6668a1287cef5c8d2f17000227
 - id: hey_inversion_hey_28_dias_fan_hey_hey_pro
   institution_id: hey_banco
   name: Inversión Hey 28 días – Fan Hey / Hey Pro
@@ -652,13 +691,13 @@ products:
   format: html
   pattern: |-
     Tasa Anual Fija: (?P<rate>[0-9]{1,2}(?:\.[0-9]{1,2})?)%\. GAT Nominal (?P<gat_nominal>-?[0-9]{1,2}(?:\.[0-9]{1,2})?)% y GAT Real (?P<gat_real>-?[0-9]{1,2}(?:\.[0-9]{1,2})?)%\. Antes de impuestos\. GAT: Ganancia Anual Total\. La GAT Real es el rendimiento que obtendría después de descontar la inflación estimada\. Calculada el [0-9]{1,2} de [a-záéíóúü]{3,20} de [0-9]{4}\. La tasa mencionada estará vigente a partir del día [0-9]{1,2} de [a-záéíóúü]{3,20} de [0-9]{4}, y se mantendrá vigente hasta en tanto Banco Plata, S\.A\., notifique un cambio a la misma\. Tasa de Plata Cuenta para clientes inscritos en el Programa Plata\+\.
-  guard_until: 'Tasa Anual Fija promocional:'
+  guard_until: Aplican T&C.
   requires:
   - sobre los primeros \$20,000 con Plata\+
   context_fingerprints:
-    pattern: 2a6ba135ca67191758deadf1921cc5a709cef9f97fa767426982c249a2d24583
+    pattern: a8ef26cf175ef19627b4f869b71dbc4c37b4220e7d54828bafa0b9b238a1e710
     requires:
-    - 39021e03e10b0b9c037ac2e2e9ed80bcbc0152a28ebb2aac83180fa759d30a3d
+    - ce1fb7fdd8815febc3b31173e606374859101eedfd7476383d1e436a84ad89bb
 - id: plata_ahorro_flexible_con_plata
   institution_id: plata
   name: Ahorro Flexible con Plata+
@@ -672,14 +711,14 @@ products:
   source_url: https://bancoplata.mx/es/cuenta
   format: html
   pattern: |-
-    Tasa Anual Fija: (?P<rate>[0-9]{1,2}(?:\.[0-9]{1,2})?)%\. GAT Nominal (?P<gat_nominal>-?[0-9]{1,2}(?:\.[0-9]{1,2})?)% y GAT Real (?P<gat_real>-?[0-9]{1,2}(?:\.[0-9]{1,2})?)%\. Antes de impuestos\. GAT: Ganancia Anual Total\. La GAT Real es el rendimiento que obtendría después de descontar la inflación estimada\. Calculada al [0-9]{1,2} de [a-záéíóúü]{3,20} de [0-9]{4}\. La tasa mencionada estará vigente a partir del día [0-9]{1,2} de [a-záéíóúü]{3,20} de [0-9]{4}, y se mantendrá vigente hasta en tanto Banco Plata, S\.A\., notifique un cambio a la misma\. Tasa de Ahorro Flexible para clientes inscritos en el Programa Plata\+\.
-  guard_until: '“Ahorro Ultra”.'
+    Tasa Anual Fija: (?P<rate>[0-9]{1,2}(?:\.[0-9]{1,2})?)%\. GAT Nominal (?P<gat_nominal>-?[0-9]{1,2}(?:\.[0-9]{1,2})?)% y GAT Real (?P<gat_real>-?[0-9]{1,2}(?:\.[0-9]{1,2})?)%\. Antes de impuestos\. GAT: Ganancia Anual Total\. La GAT Real es el rendimiento que obtendría después de descontar la inflación estimada\. Calculada el [0-9]{1,2} de [a-záéíóúü]{3,20} de [0-9]{4}\. La tasa mencionada estará vigente a partir del día [0-9]{1,2} de [a-záéíóúü]{3,20} de [0-9]{4}, y se mantendrá vigente hasta en tanto Banco Plata, S\.A\., notifique un cambio a la misma\. Tasa de Ahorro Flexible para clientes inscritos en el Programa Plata\+\. Tasa Anual Fija:
+  guard_until: 'con Ahorro Ultra.'
   requires:
-  - Ahorro Flexible
+  - sin monto máximo con Plata\+
   context_fingerprints:
-    pattern: 6e6bfd75c803fc32ada00a3209cddc6904e0e84a68d6b859f3be42214e0a362a
+    pattern: 7b0d2906633e8e6247658c792a7496758f117b54080d96217ed9eb784fde518e
     requires:
-    - 8f1c325a6a657436c1640a9b07215559de4b6d8c534aff388b5025e7d6bc40aa
+    - 9304e87d9c6f98a7b52eb8fdbed2c2ffdcbc2c32505e0c2b402f4eb7d7cd259f
 - id: kapital_inversion_pagare_28_dias_1_000_49_999_99
   institution_id: kapital_bank
   name: Inversión Pagaré 28 días ($1,000-$49,999.99)
@@ -771,29 +810,64 @@ products:
   name: DiDi Cuenta – primeros $10,000
   term_days: null
   conditions: |-
-    Cuenta de depósitos de J.P. Sofiexpress S.A. de C.V. S.F.P.; primeros $10,000 del saldo; sin comisiones, saldo mínimo ni plazos forzosos; tope de depósitos 3,000 UDIS al mes (~$25,000).
+    Cuenta de depósitos de J.P. Sofiexpress S.A. de C.V. S.F.P.; primeros $10,000 del saldo; sin comisiones, saldo mínimo ni plazos forzosos; hay un tope mensual de depósitos que se consulta en su sitio.
   min_amount: null
   max_amount: '10000'
   rate_kind: fija
+  # compounding inferred from the published GAT
   compounding: daily
   source_url: https://web.didiglobal.com/mx/jpsofiexpress/didi-cuenta/
   format: html
-  link_only: true
-  link_only_reason: The saved page keeps the needed legal text inside a hidden block; no visible evidence passage can be fingerprinted.
+  discover_link:
+    pattern: ^https://web\.didiglobal\.com/mx/didi-cuenta/costos-y-comisiones\.pdf$
+  pattern: |-
+    Hasta un saldo de \$10,000 m\.n: Tasa de rendimiento anual fija: (?P<rate>[0-9]{1,2}(?:\.[0-9]{1,2})?)% Ganancia Anual Total \(GAT\) (?P<gat_nominal>[0-9]{1,2}(?:\.[0-9]{1,2})?)% GAT Nominal \(es el porcentaje de rendimientos antes de impuestos\): (?P<gat_real>[0-9]{1,2}(?:\.[0-9]{1,2})?)% GAT Real \(es el porcentaje de rendimientos descontando la inflación estimada\):
+  requires:
+  - |-
+    Producto: DiDi Cuenta Cuenta de depósito de dinero a la vista con rendimientos
+  - |-
+    Comisión por apertura \$0\.00 No aplica Comisión por anualidad \$0\.00 No aplica Comisión por reclamación no \$0\.00 No aplica procedente Balance mínimo \$0\.00 No aplica
+  - |-
+    El producto es ofrecido y operado por J\.P\. Sofiexpress, S\.A\. de C\.V\., S\.F\.P\.
+  context_fingerprints:
+    pattern: 10be8bc7a2938a6c6bba7c9cc222b2a14d6ad67294d00b91e5e51571a02edaab
+    requires:
+    - 854f7c16c80d8938e75805ac3a9c48a1a5cafcb3055ddda647df54a123554428
+    - d388a71838631b75abc14ebdbe45eb11e7153e07af3ad5308b37887628d8829c
+    - bbcb0986d9c6790fdab4a5535e8dbbaaeaa804dfac1032b9f79dfba036a50bd1
 - id: didi_didi_cuenta_resto_del_saldo
   institution_id: didi_cuenta
   name: DiDi Cuenta – resto del saldo
   term_days: null
   conditions: |-
-    Cuenta de depósitos de J.P. Sofiexpress S.A. de C.V. S.F.P.; saldo que excede $10,000; sin compras mínimas, depósitos obligatorios ni membresías; tope de depósitos 3,000 UDIS al mes (~$25,000).
+    Cuenta de depósitos de J.P. Sofiexpress S.A. de C.V. S.F.P.; saldo que excede $10,000; sin comisiones, saldo mínimo ni plazos forzosos; hay un tope mensual de depósitos que se consulta en su sitio.
   min_amount: '10000.01'
   max_amount: null
   rate_kind: fija
+  # compounding inferred from the published GAT
   compounding: daily
   source_url: https://web.didiglobal.com/mx/jpsofiexpress/didi-cuenta/
   format: html
-  link_only: true
-  link_only_reason: The saved page keeps the needed legal text inside a hidden block; no visible evidence passage can be fingerprinted.
+  discover_link:
+    pattern: ^https://web\.didiglobal\.com/mx/didi-cuenta/costos-y-comisiones\.pdf$
+  pattern: |-
+    Para el saldo restante: Tasa de rendimiento anual fija: (?P<rate>[0-9]{1,2}(?:\.[0-9]{1,2})?)% Ganancia Anual Total \(GAT\) (?P<gat_nominal>[0-9]{1,2}(?:\.[0-9]{1,2})?)% GAT Nominal \(es el porcentaje de rendimientos antes de impuestos\): (?P<gat_real>[0-9]{1,2}(?:\.[0-9]{1,2})?)% GAT Real \(es el porcentaje de rendimientos descontando la inflación estimada\):
+  requires:
+  - |-
+    Producto: DiDi Cuenta Cuenta de depósito de dinero a la vista con rendimientos
+  - |-
+    Comisión por apertura \$0\.00 No aplica Comisión por anualidad \$0\.00 No aplica Comisión por reclamación no \$0\.00 No aplica procedente Balance mínimo \$0\.00 No aplica
+  - |-
+    El producto es ofrecido y operado por J\.P\. Sofiexpress, S\.A\. de C\.V\., S\.F\.P\.
+  - |-
+    Hasta un saldo de \$10,000 m\.n:
+  context_fingerprints:
+    pattern: fe81ffcf3e6174891691dda2e9ec49adc6a6f45ad7a0d6670595c810237293f9
+    requires:
+    - 854f7c16c80d8938e75805ac3a9c48a1a5cafcb3055ddda647df54a123554428
+    - d388a71838631b75abc14ebdbe45eb11e7153e07af3ad5308b37887628d8829c
+    - bbcb0986d9c6790fdab4a5535e8dbbaaeaa804dfac1032b9f79dfba036a50bd1
+    - 8385b6ee6e3ed925a92bb5172464165a8953361f05a7d82b50876a7d35d03c1f
 - id: finsus_inversion_plazo_fijo_360_dias
   institution_id: finsus
   name: Inversión Plazo Fijo 360 días
