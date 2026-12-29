@@ -226,6 +226,54 @@
       "vence_el": "2027-01-08"
     },
     {
+      "id": "openbank_apartados_open_primeros_30_000_con_compra",
+      "institucion": "Openbank",
+      "tipo": "banco",
+      "producto": "Apartados Open – primeros $30,000 con compra",
+      "tasa_anual_pct": "13",
+      "tipo_tasa": "promocional",
+      "plazo_dias": null,
+      "condiciones": "Tasa promocional: una compra, pago de servicios o recarga al mes con cualquiera de tus tarjetas Openbank; primeros $30,000; desde $0.01; sin vencimiento ni plazo definido; sin comisiones; se calcula y se paga de forma diaria.",
+      "monto_minimo_mxn": "0.01",
+      "monto_maximo_mxn": "30000",
+      "gat_nominal_pct": "13.88",
+      "url": "https://www.openbank.mx/cuenta-debito-open-plus",
+      "leida_el": "2026-12-29",
+      "vence_el": "2027-01-08"
+    },
+    {
+      "id": "openbank_apartados_open_tasa_ordinaria_hasta_1_000_000",
+      "institucion": "Openbank",
+      "tipo": "banco",
+      "producto": "Apartados Open – tasa ordinaria hasta $1,000,000",
+      "tasa_anual_pct": "6.4",
+      "tipo_tasa": "fija",
+      "plazo_dias": null,
+      "condiciones": "Tasa ordinaria sin condición de compra; desde $0.01 hasta $1,000,000; sin vencimiento ni plazo definido; sin comisiones; se calcula y se paga de forma diaria.",
+      "monto_minimo_mxn": "0.01",
+      "monto_maximo_mxn": "1000000",
+      "gat_nominal_pct": "6.61",
+      "url": "https://www.openbank.mx/cuenta-debito-open-plus",
+      "leida_el": "2026-12-29",
+      "vence_el": "2027-01-08"
+    },
+    {
+      "id": "openbank_apartados_open_saldo_mayor_a_1_000_000",
+      "institucion": "Openbank",
+      "tipo": "banco",
+      "producto": "Apartados Open – saldo mayor a $1,000,000",
+      "tasa_anual_pct": "6.25",
+      "tipo_tasa": "fija",
+      "plazo_dias": null,
+      "condiciones": "Saldo que excede $1,000,000; tasa ordinaria; sin vencimiento ni plazo definido; sin comisiones; se calcula y se paga de forma diaria.",
+      "monto_minimo_mxn": "1000000.01",
+      "monto_maximo_mxn": null,
+      "gat_nominal_pct": "6.45",
+      "url": "https://www.openbank.mx/cuenta-debito-open-plus",
+      "leida_el": "2026-12-29",
+      "vence_el": "2027-01-08"
+    },
+    {
       "id": "plata_plata_cuenta_primeros_20_000_con_plata",
       "institucion": "Plata",
       "tipo": "banco",
@@ -306,34 +354,98 @@
       "vence_el": "2027-01-08"
     },
     {
-      "id": "didi_didi_cuenta_primeros_10_000",
-      "institucion": "DiDi Cuenta",
+      "id": "kubo_kubo_plazofijo_30_dias",
+      "institucion": "Kubo",
       "tipo": "sofipo",
-      "producto": "DiDi Cuenta – primeros $10,000",
-      "tasa_anual_pct": "15",
+      "producto": "kubo.plazofijo 30 días",
+      "tasa_anual_pct": "7.50",
       "tipo_tasa": "fija",
-      "plazo_dias": null,
-      "condiciones": "Cuenta de depósitos de J.P. Sofiexpress S.A. de C.V. S.F.P.; primeros $10,000 del saldo; sin comisiones, saldo mínimo ni plazos forzosos; hay un tope mensual de depósitos que se consulta en su sitio.",
-      "monto_minimo_mxn": null,
-      "monto_maximo_mxn": "10000",
-      "gat_nominal_pct": "16.18",
-      "url": "https://web.didiglobal.com/mx/jpsofiexpress/didi-cuenta/",
+      "plazo_dias": 30,
+      "condiciones": "kubo.plazofijo; tasa anual fija antes de impuestos; monto mínimo $50.",
+      "monto_minimo_mxn": "50",
+      "monto_maximo_mxn": "1000000000",
+      "gat_nominal_pct": "7.76",
+      "url": "https://www.kubofinanciero.com/ley-transparencia/kubo-plazofijo-tasas",
       "leida_el": "2026-12-29",
       "vence_el": "2027-01-08"
     },
     {
-      "id": "didi_didi_cuenta_resto_del_saldo",
-      "institucion": "DiDi Cuenta",
+      "id": "kubo_kubo_plazofijo_3_meses_90_dias",
+      "institucion": "Kubo",
       "tipo": "sofipo",
-      "producto": "DiDi Cuenta – resto del saldo",
-      "tasa_anual_pct": "7",
+      "producto": "kubo.plazofijo 3 meses (90 días)",
+      "tasa_anual_pct": "11.00",
       "tipo_tasa": "fija",
-      "plazo_dias": null,
-      "condiciones": "Cuenta de depósitos de J.P. Sofiexpress S.A. de C.V. S.F.P.; saldo que excede $10,000; sin comisiones, saldo mínimo ni plazos forzosos; hay un tope mensual de depósitos que se consulta en su sitio.",
-      "monto_minimo_mxn": "10000.01",
-      "monto_maximo_mxn": null,
-      "gat_nominal_pct": "7.25",
-      "url": "https://web.didiglobal.com/mx/jpsofiexpress/didi-cuenta/",
+      "plazo_dias": 90,
+      "condiciones": "kubo.plazofijo; tasa anual fija antes de impuestos; monto mínimo $50.",
+      "monto_minimo_mxn": "50",
+      "monto_maximo_mxn": "1000000000",
+      "gat_nominal_pct": "11.46",
+      "url": "https://www.kubofinanciero.com/ley-transparencia/kubo-plazofijo-tasas",
+      "leida_el": "2026-12-29",
+      "vence_el": "2027-01-08"
+    },
+    {
+      "id": "kubo_kubo_plazofijo_1_ano_365_dias",
+      "institucion": "Kubo",
+      "tipo": "sofipo",
+      "producto": "kubo.plazofijo 1 año (365 días)",
+      "tasa_anual_pct": "12.00",
+      "tipo_tasa": "fija",
+      "plazo_dias": 365,
+      "condiciones": "kubo.plazofijo; tasa anual fija antes de impuestos; monto mínimo $50.",
+      "monto_minimo_mxn": "50",
+      "monto_maximo_mxn": "1000000000",
+      "gat_nominal_pct": "11.99",
+      "url": "https://www.kubofinanciero.com/ley-transparencia/kubo-plazofijo-tasas",
+      "leida_el": "2026-12-29",
+      "vence_el": "2027-01-08"
+    },
+    {
+      "id": "bbva_pagare_digital_28_dias_2_000_49_999_99",
+      "institucion": "BBVA",
+      "tipo": "banco",
+      "producto": "Pagaré Digital 28 días ($2 mil a $49 mil)",
+      "tasa_anual_pct": "2.65",
+      "tipo_tasa": "fija",
+      "plazo_dias": 28,
+      "condiciones": "Monto de $2 mil a $49 mil; tasa fija anual; tasas revisables diariamente.",
+      "monto_minimo_mxn": "2000",
+      "monto_maximo_mxn": "49000",
+      "gat_nominal_pct": "2.68",
+      "url": "https://www.bbva.mx/personas/productos/inversion/inversion-a-plazo.html",
+      "leida_el": "2026-12-29",
+      "vence_el": "2027-01-08"
+    },
+    {
+      "id": "bbva_pagare_digital_91_dias_2_000_49_999_99",
+      "institucion": "BBVA",
+      "tipo": "banco",
+      "producto": "Pagaré Digital 91 días ($2 mil a $49 mil)",
+      "tasa_anual_pct": "2.70",
+      "tipo_tasa": "fija",
+      "plazo_dias": 91,
+      "condiciones": "Monto de $2 mil a $49 mil; tasa fija anual; tasas revisables diariamente.",
+      "monto_minimo_mxn": "2000",
+      "monto_maximo_mxn": "49000",
+      "gat_nominal_pct": "2.73",
+      "url": "https://www.bbva.mx/personas/productos/inversion/inversion-a-plazo.html",
+      "leida_el": "2026-12-29",
+      "vence_el": "2027-01-08"
+    },
+    {
+      "id": "bbva_pagare_tradicional_360_dias_2_000_49_999_99",
+      "institucion": "BBVA",
+      "tipo": "banco",
+      "producto": "Pagaré Tradicional 360 días ($2 mil a $49 mil)",
+      "tasa_anual_pct": "2.20",
+      "tipo_tasa": "fija",
+      "plazo_dias": 360,
+      "condiciones": "Monto de $2 mil a $49 mil; tasa fija anual; tasas revisables diariamente.",
+      "monto_minimo_mxn": "2000",
+      "monto_maximo_mxn": "49000",
+      "gat_nominal_pct": "2.20",
+      "url": "https://www.bbva.mx/personas/productos/inversion/inversion-a-plazo.html",
       "leida_el": "2026-12-29",
       "vence_el": "2027-01-08"
     },
@@ -452,24 +564,6 @@
       "motivo": "link_only"
     },
     {
-      "institucion": "Openbank",
-      "producto": "Apartados Open – primeros $30,000 con compra",
-      "url": "https://www.openbank.mx/cuenta-debito-open-plus",
-      "motivo": "link_only"
-    },
-    {
-      "institucion": "Openbank",
-      "producto": "Apartados Open – tasa ordinaria hasta $1,000,000",
-      "url": "https://www.openbank.mx/cuenta-debito-open-plus",
-      "motivo": "link_only"
-    },
-    {
-      "institucion": "Openbank",
-      "producto": "Apartados Open – saldo mayor a $1,000,000",
-      "url": "https://www.openbank.mx/cuenta-debito-open-plus",
-      "motivo": "link_only"
-    },
-    {
       "institucion": "Revolut",
       "producto": "Rendimientos Diarios – planes Plus/Premium/Metal/Ultra",
       "url": "https://www.revolut.com/es-MX/legal/instantaccesssavingspromotion/",
@@ -488,6 +582,18 @@
       "motivo": "link_only"
     },
     {
+      "institucion": "DiDi Cuenta",
+      "producto": "DiDi Cuenta – primeros $10,000",
+      "url": "https://web.didiglobal.com/mx/jpsofiexpress/didi-cuenta/",
+      "motivo": "unreachable,two_readings"
+    },
+    {
+      "institucion": "DiDi Cuenta",
+      "producto": "DiDi Cuenta – resto del saldo",
+      "url": "https://web.didiglobal.com/mx/jpsofiexpress/didi-cuenta/",
+      "motivo": "unreachable,two_readings"
+    },
+    {
       "institucion": "Finsus",
       "producto": "Inversión Plazo Fijo 360 días",
       "url": "https://finsus.mx/personas/inversiones",
@@ -497,42 +603,6 @@
       "institucion": "Finsus",
       "producto": "Mis Metas (apartado a la vista)",
       "url": "https://finsus.mx/personas/metas",
-      "motivo": "link_only"
-    },
-    {
-      "institucion": "Kubo",
-      "producto": "kubo.plazofijo 30 días",
-      "url": "https://www.kubofinanciero.com/ley-transparencia/kubo-plazofijo-tasas",
-      "motivo": "link_only"
-    },
-    {
-      "institucion": "Kubo",
-      "producto": "kubo.plazofijo 3 meses (90 días)",
-      "url": "https://www.kubofinanciero.com/ley-transparencia/kubo-plazofijo-tasas",
-      "motivo": "link_only"
-    },
-    {
-      "institucion": "Kubo",
-      "producto": "kubo.plazofijo 1 año (365 días)",
-      "url": "https://www.kubofinanciero.com/ley-transparencia/kubo-plazofijo-tasas",
-      "motivo": "link_only"
-    },
-    {
-      "institucion": "BBVA",
-      "producto": "Pagaré Digital 28 días ($2,000-$49,999.99)",
-      "url": "https://www.bbva.mx/personas/productos/inversion/inversion-a-plazo.html",
-      "motivo": "link_only"
-    },
-    {
-      "institucion": "BBVA",
-      "producto": "Pagaré Digital 91 días ($2,000-$49,999.99)",
-      "url": "https://www.bbva.mx/personas/productos/inversion/inversion-a-plazo.html",
-      "motivo": "link_only"
-    },
-    {
-      "institucion": "BBVA",
-      "producto": "Pagaré Tradicional 360 días ($2,000-$49,999.99)",
-      "url": "https://www.bbva.mx/personas/productos/inversion/inversion-a-plazo.html",
       "motivo": "link_only"
     }
   ]
