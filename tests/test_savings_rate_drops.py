@@ -421,7 +421,7 @@ def test_workflow_is_daily_and_reports_drops_without_blocking_publish() -> None:
     assert trigger == {"workflow_dispatch": None, "schedule": [{"cron": "17 14 * * *"}]}
     assert workflow["permissions"] == {"contents": "read", "actions": "read"}
     jobs = workflow["jobs"]
-    assert set(jobs) == {"read", "publish", "report-drops"}
+    assert set(jobs) == {"gate", "read", "publish", "report-drops"}
     publish = jobs["publish"]
     report = jobs["report-drops"]
     assert publish["needs"] == "read"
@@ -431,12 +431,14 @@ def test_workflow_is_daily_and_reports_drops_without_blocking_publish() -> None:
     assert "github.ref == 'refs/heads/main'" in report["if"]
     assert "github.event.repository.fork == false" in report["if"]
     assert "continue-on-error" not in text
-    assert "--body-file" in text
-    assert DROP_ISSUE_LABEL in text
-    assert "gh issue comment" not in text
-    assert "gh issue create" in text
-    assert "gh issue edit" in text
-    assert "gh issue close" in text
+    assert "bash scripts/drop_issue.sh artifact" in text
+    script = (REPO_ROOT / "scripts" / "drop_issue.sh").read_text(encoding="utf-8")
+    assert "--body-file" in script
+    assert DROP_ISSUE_LABEL in script
+    assert "gh issue comment" not in script
+    assert "gh issue create" in script
+    assert "gh issue edit" in script
+    assert "gh issue close" in script
     assert "reading.json" in text
     assert "drops.md" in text
     assert "drops.json" in text

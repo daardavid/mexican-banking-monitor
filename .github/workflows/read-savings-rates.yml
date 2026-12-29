@@ -16,8 +16,69 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # The owner's computer is the main reader. GitHub only reads when it has not
+  # published for more than five days, or when a person starts the workflow.
+  gate:
+    name: Check the laptop's last publication
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    outputs:
+      run: ${{ steps.gate.outputs.run }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      NO_COLOR: "1"
+
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          version: "0.12.6"
+          python-version: "3.12.14"
+          enable-cache: false
+
+      - name: Install locked dependencies
+        run: uv sync --locked --no-dev
+
+      - name: Decide whether the backup must run
+        id: gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/${GITHUB_REPOSITORY}/commits?sha=datos&path=tasas.json&per_page=100" > commits.json
+          args=(--commits commits.json)
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            args+=(--manual)
+          fi
+          uv run --no-sync mbm savings-backup-gate "${args[@]}" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Keep the stale laptop notice
+        if: ${{ github.ref == 'refs/heads/main' && github.event.repository.fork == false }}
+        shell: bash
+        env:
+          NOTICE: ${{ steps.gate.outputs.notice }}
+        run: |
+          set -euo pipefail
+          label="laptop-stale"
+          gh label create "$label" --color "FBCA04" --description "The laptop stopped publishing rates" >/dev/null 2>&1 || true
+          open="$(gh issue list --label "$label" --state open --limit 1 --json number --jq '.[0].number // empty')"
+          if [[ "$NOTICE" == "open" && -z "$open" ]]; then
+            printf '%s\n' "La laptop lleva más de 5 días sin publicar las tasas. GitHub las está leyendo como respaldo; desde GitHub pueden faltar productos como los de Kapital. Revisa la tarea de Windows «MBM tasas diarias» y sus registros." > notice.md
+            gh issue create --title "Tasas: la laptop dejó de publicar" --body-file notice.md --label "$label"
+          elif [[ "$NOTICE" == "close" && -n "$open" ]]; then
+            gh issue close "$open"
+          fi
+
   read:
     name: Read advertised savings rates
+    needs: gate
+    if: ${{ needs.gate.outputs.run == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -187,61 +248,4 @@ jobs:
 
       - name: Keep one drop issue
         shell: bash
-        run: |
-          set -euo pipefail
-          label="savings-rate-drop"
-          gh label create "$label" --color "B60205" --description "Advertised savings rates that stopped publishing" >/dev/null 2>&1 || true
-          gh issue list --label "$label" --state open --limit 20 --json number > artifact/open-issues.json
-          uv run --no-sync python - <<'PY'
-          import json
-          from pathlib import Path
-
-          from mx_bank_monitor.domain.savings_rate_drops import (
-              DROP_ISSUE_TITLE,
-              decide_drop_issue_action,
-              parse_drops_snapshot,
-          )
-
-          drops = parse_drops_snapshot(json.loads(Path("artifact/drops.json").read_text(encoding="utf-8")))
-          raw_issues = json.loads(Path("artifact/open-issues.json").read_text(encoding="utf-8"))
-          numbers = tuple(int(item["number"]) for item in raw_issues)
-          action = decide_drop_issue_action(open_issue_numbers=numbers, drop_count=len(drops))
-          Path("artifact/issue-action.json").write_text(
-              json.dumps(
-                  {
-                      "action": action,
-                      "number": numbers[0] if numbers else None,
-                      "title": DROP_ISSUE_TITLE,
-                  },
-                  ensure_ascii=False,
-              )
-              + "\n",
-              encoding="utf-8",
-          )
-          PY
-          action="$(uv run --no-sync python -c "import json; print(json.load(open('artifact/issue-action.json', encoding='utf-8'))['action'])")"
-          number="$(uv run --no-sync python -c "import json; value=json.load(open('artifact/issue-action.json', encoding='utf-8'))['number']; print('' if value is None else value)")"
-          title="$(uv run --no-sync python -c "import json; print(json.load(open('artifact/issue-action.json', encoding='utf-8'))['title'])")"
-          case "$action" in
-            create)
-              gh issue create --title "$title" --body-file artifact/drops.md --label "$label"
-              ;;
-            edit)
-              gh issue view "$number" --json body > artifact/existing-issue.json
-              if uv run --no-sync python -c "import json, pathlib; existing=json.load(open('artifact/existing-issue.json', encoding='utf-8'))['body']; current=pathlib.Path('artifact/drops.md').read_text(encoding='utf-8'); raise SystemExit(0 if existing.strip()==current.strip() else 1)"; then
-                echo "drop issue body unchanged"
-              else
-                gh issue edit "$number" --body-file artifact/drops.md
-              fi
-              ;;
-            close)
-              gh issue close "$number"
-              ;;
-            none)
-              echo "no drop issue change"
-              ;;
-            *)
-              echo "::error::unexpected drop issue action" >&2
-              exit 1
-              ;;
-          esac
+        run: bash scripts/drop_issue.sh artifact
