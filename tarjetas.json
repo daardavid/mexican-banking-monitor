@@ -1,0 +1,1028 @@
+{
+  "source": "Banco de México",
+  "url": "https://www.banxico.org.mx/tarjetascat/",
+  "data_month": "2026-06-30",
+  "generado": "2026-12-30",
+  "groups": [
+    {
+      "id": "classic_up_to_4500",
+      "label": "Clásica, límite hasta $4,500"
+    },
+    {
+      "id": "classic_4501_to_8000",
+      "label": "Clásica, de $4,501 a $8,000"
+    },
+    {
+      "id": "classic_8001_to_15000",
+      "label": "Clásica, de $8,001 a $15,000"
+    },
+    {
+      "id": "classic_over_15000",
+      "label": "Clásica, más de $15,000"
+    },
+    {
+      "id": "gold",
+      "label": "Oro"
+    },
+    {
+      "id": "platinum",
+      "label": "Platino"
+    }
+  ],
+  "cards": [
+    {
+      "group": "classic_up_to_4500",
+      "name": "Hey (Banregio)",
+      "fee": "600",
+      "cat": "30.9",
+      "url": "https://banco.hey.inc"
+    },
+    {
+      "group": "classic_up_to_4500",
+      "name": "Volaris INVEX 0",
+      "fee": "0",
+      "cat": "41.9",
+      "url": "https://www.invextarjetas.com.mx"
+    },
+    {
+      "group": "classic_up_to_4500",
+      "name": "Joy Banamex",
+      "fee": "0",
+      "cat": "81.6",
+      "url": "https://www.banamex.com/joy"
+    },
+    {
+      "group": "classic_up_to_4500",
+      "name": "Tarjeta de Crédito BanCoppel",
+      "fee": "0",
+      "cat": "89.4",
+      "url": "https://www.bancoppel.com/tdc"
+    },
+    {
+      "group": "classic_up_to_4500",
+      "name": "Costco Banamex",
+      "fee": "650",
+      "cat": "107",
+      "url": "https://www.banamex.com/costco"
+    },
+    {
+      "group": "classic_up_to_4500",
+      "name": "Crea BBVA",
+      "fee": "343",
+      "cat": "120.6",
+      "url": "https://www.bbva.mx/crea.html"
+    },
+    {
+      "group": "classic_up_to_4500",
+      "name": "Clásica (Banorte)",
+      "fee": "720",
+      "cat": "131.8",
+      "url": "https://www.banorte.com/clasica"
+    },
+    {
+      "group": "classic_up_to_4500",
+      "name": "Clásica Banamex",
+      "fee": "815",
+      "cat": "140.2",
+      "url": "https://www.banamex.com/clasica"
+    },
+    {
+      "group": "classic_up_to_4500",
+      "name": "Azul BBVA",
+      "fee": "748",
+      "cat": "148.7",
+      "url": "https://www.bbva.mx/azul.html"
+    },
+    {
+      "group": "classic_up_to_4500",
+      "name": "Plata (Banco Plata)",
+      "fee": "0",
+      "cat": "217.1",
+      "url": "https://bancoplata.mx/es"
+    },
+    {
+      "group": "classic_up_to_4500",
+      "name": "Tarjeta de Crédito Ualá",
+      "fee": "0",
+      "cat": "224.9",
+      "url": "https://www.uala.mx/tarjeta-credito"
+    },
+    {
+      "group": "classic_up_to_4500",
+      "name": "Plata Garantizada (Banco Plata)",
+      "fee": "0",
+      "cat": "1540.8",
+      "url": "https://bancoplata.mx/es"
+    },
+    {
+      "group": "classic_4501_to_8000",
+      "name": "Walmart INVEX",
+      "fee": "0",
+      "cat": "31.2",
+      "url": "https://www.invextarjetas.com.mx"
+    },
+    {
+      "group": "classic_4501_to_8000",
+      "name": "Volaris INVEX 0",
+      "fee": "0",
+      "cat": "50.9",
+      "url": "https://www.invextarjetas.com.mx"
+    },
+    {
+      "group": "classic_4501_to_8000",
+      "name": "HSBC Air",
+      "fee": "915",
+      "cat": "52.1",
+      "url": "https://www.hsbc.com.mx/air"
+    },
+    {
+      "group": "classic_4501_to_8000",
+      "name": "Now (INVEX)",
+      "fee": "0",
+      "cat": "74.7",
+      "url": "https://www.now.bank"
+    },
+    {
+      "group": "classic_4501_to_8000",
+      "name": "Joy Banamex",
+      "fee": "0",
+      "cat": "82.1",
+      "url": "https://www.banamex.com/joy"
+    },
+    {
+      "group": "classic_4501_to_8000",
+      "name": "Visa Clásica Garantizada Internacional (Bajío)",
+      "fee": "700",
+      "cat": "83.8",
+      "url": "https://www.bb.com.mx"
+    },
+    {
+      "group": "classic_4501_to_8000",
+      "name": "Tarjeta de Crédito BanCoppel",
+      "fee": "0",
+      "cat": "88.4",
+      "url": "https://www.bancoppel.com/tdc"
+    },
+    {
+      "group": "classic_4501_to_8000",
+      "name": "HSBC Zero",
+      "fee": "0",
+      "cat": "93.3",
+      "url": "https://www.hsbc.com.mx/zero"
+    },
+    {
+      "group": "classic_4501_to_8000",
+      "name": "Costco Banamex",
+      "fee": "650",
+      "cat": "93.7",
+      "url": "https://www.banamex.com/costco"
+    },
+    {
+      "group": "classic_4501_to_8000",
+      "name": "Vive BBVA",
+      "fee": "748",
+      "cat": "110.3",
+      "url": "https://www.bbva.mx/vive.html"
+    },
+    {
+      "group": "classic_4501_to_8000",
+      "name": "Clásica Banamex",
+      "fee": "815",
+      "cat": "110.6",
+      "url": "https://www.banamex.com/clasica"
+    },
+    {
+      "group": "classic_4501_to_8000",
+      "name": "The Home Depot Banamex",
+      "fee": "774",
+      "cat": "111.2",
+      "url": "https://www.banamex.com/homedepot"
+    },
+    {
+      "group": "classic_4501_to_8000",
+      "name": "Rayados BBVA",
+      "fee": "748",
+      "cat": "111.7",
+      "url": "https://www.bbva.mx/rayados.html"
+    },
+    {
+      "group": "classic_4501_to_8000",
+      "name": "Clásica (Banorte)",
+      "fee": "720",
+      "cat": "120.4",
+      "url": "https://www.banorte.com/clasica"
+    },
+    {
+      "group": "classic_4501_to_8000",
+      "name": "Azul BBVA",
+      "fee": "748",
+      "cat": "126.3",
+      "url": "https://www.bbva.mx/azul.html"
+    },
+    {
+      "group": "classic_4501_to_8000",
+      "name": "Tarjeta de Crédito Ualá",
+      "fee": "0",
+      "cat": "215.2",
+      "url": "https://www.uala.mx/tarjeta-credito"
+    },
+    {
+      "group": "classic_4501_to_8000",
+      "name": "Plata (Banco Plata)",
+      "fee": "0",
+      "cat": "217.1",
+      "url": "https://bancoplata.mx/es"
+    },
+    {
+      "group": "classic_8001_to_15000",
+      "name": "Walmart INVEX",
+      "fee": "0",
+      "cat": "31.2",
+      "url": "https://www.invextarjetas.com.mx"
+    },
+    {
+      "group": "classic_8001_to_15000",
+      "name": "HSBC Air",
+      "fee": "915",
+      "cat": "49.2",
+      "url": "https://www.hsbc.com.mx/air"
+    },
+    {
+      "group": "classic_8001_to_15000",
+      "name": "Volaris INVEX 0",
+      "fee": "0",
+      "cat": "49.6",
+      "url": "https://www.invextarjetas.com.mx"
+    },
+    {
+      "group": "classic_8001_to_15000",
+      "name": "Now (INVEX)",
+      "fee": "0",
+      "cat": "59.5",
+      "url": "https://www.now.bank"
+    },
+    {
+      "group": "classic_8001_to_15000",
+      "name": "Joy Banamex",
+      "fee": "0",
+      "cat": "82.2",
+      "url": "https://www.banamex.com/joy"
+    },
+    {
+      "group": "classic_8001_to_15000",
+      "name": "Visa Clásica Internacional (Bajío)",
+      "fee": "700",
+      "cat": "83.1",
+      "url": "https://www.bb.com.mx"
+    },
+    {
+      "group": "classic_8001_to_15000",
+      "name": "Inbursa Clásica",
+      "fee": "390",
+      "cat": "83.5",
+      "url": "https://bit.ly/TDCinbursa"
+    },
+    {
+      "group": "classic_8001_to_15000",
+      "name": "Costco Banamex",
+      "fee": "650",
+      "cat": "86.1",
+      "url": "https://www.banamex.com/costco"
+    },
+    {
+      "group": "classic_8001_to_15000",
+      "name": "Tarjeta de Crédito BanCoppel",
+      "fee": "0",
+      "cat": "88.4",
+      "url": "https://www.bancoppel.com/tdc"
+    },
+    {
+      "group": "classic_8001_to_15000",
+      "name": "Vive BBVA",
+      "fee": "748",
+      "cat": "92.9",
+      "url": "https://www.bbva.mx/vive.html"
+    },
+    {
+      "group": "classic_8001_to_15000",
+      "name": "Teletón Banamex",
+      "fee": "540",
+      "cat": "93",
+      "url": "https://www.banamex.com/teleton"
+    },
+    {
+      "group": "classic_8001_to_15000",
+      "name": "HSBC Zero",
+      "fee": "0",
+      "cat": "93.2",
+      "url": "https://www.hsbc.com.mx/zero"
+    },
+    {
+      "group": "classic_8001_to_15000",
+      "name": "The Home Depot Banamex",
+      "fee": "774",
+      "cat": "97.7",
+      "url": "https://www.banamex.com/homedepot"
+    },
+    {
+      "group": "classic_8001_to_15000",
+      "name": "Clásica Banamex",
+      "fee": "815",
+      "cat": "98.6",
+      "url": "https://www.banamex.com/clasica"
+    },
+    {
+      "group": "classic_8001_to_15000",
+      "name": "Azul BBVA",
+      "fee": "748",
+      "cat": "98.6",
+      "url": "https://www.bbva.mx/azul.html"
+    },
+    {
+      "group": "classic_8001_to_15000",
+      "name": "Affinity Card Banamex",
+      "fee": "815",
+      "cat": "98.9",
+      "url": "https://www.banamex.com/affinitycard"
+    },
+    {
+      "group": "classic_8001_to_15000",
+      "name": "Rayados BBVA",
+      "fee": "748",
+      "cat": "100.2",
+      "url": "https://www.bbva.mx/rayados.html"
+    },
+    {
+      "group": "classic_8001_to_15000",
+      "name": "Inbursa Sam's Club",
+      "fee": "750",
+      "cat": "103.5",
+      "url": "https://bit.ly/TDCinbursa"
+    },
+    {
+      "group": "classic_8001_to_15000",
+      "name": "IDEAL Scotiabank",
+      "fee": "0",
+      "cat": "105.4",
+      "url": "https://www.scotiabank.com.mx/ideal"
+    },
+    {
+      "group": "classic_8001_to_15000",
+      "name": "Selección Nacional (Banorte)",
+      "fee": "1150",
+      "cat": "107.5",
+      "url": "https://www.banorte.com/seleccionnacional"
+    },
+    {
+      "group": "classic_8001_to_15000",
+      "name": "Inbursa Walmart",
+      "fee": "750",
+      "cat": "107.6",
+      "url": "https://bit.ly/TDCinbursa"
+    },
+    {
+      "group": "classic_8001_to_15000",
+      "name": "Clásica (Banorte)",
+      "fee": "720",
+      "cat": "108",
+      "url": "https://www.banorte.com/clasica"
+    },
+    {
+      "group": "classic_8001_to_15000",
+      "name": "Clásica (Afirme)",
+      "fee": "750",
+      "cat": "110.5",
+      "url": "https://www.afirme.com/Personas/TDC.html"
+    },
+    {
+      "group": "classic_8001_to_15000",
+      "name": "Tarjeta de Crédito Ualá",
+      "fee": "0",
+      "cat": "179",
+      "url": "https://www.uala.mx/tarjeta-credito"
+    },
+    {
+      "group": "classic_8001_to_15000",
+      "name": "Plata (Banco Plata)",
+      "fee": "0",
+      "cat": "217.1",
+      "url": "https://bancoplata.mx/es"
+    },
+    {
+      "group": "classic_over_15000",
+      "name": "Volaris INVEX 0",
+      "fee": "0",
+      "cat": "28.7",
+      "url": "https://www.invextarjetas.com.mx"
+    },
+    {
+      "group": "classic_over_15000",
+      "name": "Sam's Club INVEX",
+      "fee": "0",
+      "cat": "31.2",
+      "url": "https://www.invextarjetas.com.mx"
+    },
+    {
+      "group": "classic_over_15000",
+      "name": "Walmart INVEX",
+      "fee": "0",
+      "cat": "31.2",
+      "url": "https://www.invextarjetas.com.mx"
+    },
+    {
+      "group": "classic_over_15000",
+      "name": "Más (Banregio)",
+      "fee": "0",
+      "cat": "32.6",
+      "url": "https://www.banregio.com/tdcmas.php"
+    },
+    {
+      "group": "classic_over_15000",
+      "name": "HSBC Air",
+      "fee": "915",
+      "cat": "48",
+      "url": "https://www.hsbc.com.mx/air"
+    },
+    {
+      "group": "classic_over_15000",
+      "name": "Hey (Banregio)",
+      "fee": "600",
+      "cat": "64.7",
+      "url": "https://banco.hey.inc"
+    },
+    {
+      "group": "classic_over_15000",
+      "name": "IDEAL Scotiabank",
+      "fee": "0",
+      "cat": "70.7",
+      "url": "https://www.scotiabank.com.mx/ideal"
+    },
+    {
+      "group": "classic_over_15000",
+      "name": "Costco Banamex",
+      "fee": "650",
+      "cat": "78",
+      "url": "https://www.banamex.com/costco"
+    },
+    {
+      "group": "classic_over_15000",
+      "name": "Joy Banamex",
+      "fee": "0",
+      "cat": "79.9",
+      "url": "https://www.banamex.com/joy"
+    },
+    {
+      "group": "classic_over_15000",
+      "name": "Visa Clásica Internacional (Bajío)",
+      "fee": "700",
+      "cat": "83.4",
+      "url": "https://www.bb.com.mx"
+    },
+    {
+      "group": "classic_over_15000",
+      "name": "Teletón Banamex",
+      "fee": "540",
+      "cat": "84.2",
+      "url": "https://www.banamex.com/teleton"
+    },
+    {
+      "group": "classic_over_15000",
+      "name": "Vive BBVA",
+      "fee": "748",
+      "cat": "85.2",
+      "url": "https://www.bbva.mx/vive.html"
+    },
+    {
+      "group": "classic_over_15000",
+      "name": "Clásica Banamex",
+      "fee": "815",
+      "cat": "85.5",
+      "url": "https://www.banamex.com/clasica"
+    },
+    {
+      "group": "classic_over_15000",
+      "name": "The Home Depot Banamex",
+      "fee": "774",
+      "cat": "85.7",
+      "url": "https://www.banamex.com/homedepot"
+    },
+    {
+      "group": "classic_over_15000",
+      "name": "Affinity Card Banamex",
+      "fee": "815",
+      "cat": "85.9",
+      "url": "https://www.banamex.com/affinitycard"
+    },
+    {
+      "group": "classic_over_15000",
+      "name": "Rayados BBVA",
+      "fee": "748",
+      "cat": "89.1",
+      "url": "https://www.bbva.mx/rayados.html"
+    },
+    {
+      "group": "classic_over_15000",
+      "name": "Inbursa Sam's Club",
+      "fee": "750",
+      "cat": "89.5",
+      "url": "https://bit.ly/TDCinbursa"
+    },
+    {
+      "group": "classic_over_15000",
+      "name": "Tarjeta de Crédito BanCoppel",
+      "fee": "0",
+      "cat": "89.9",
+      "url": "https://www.bancoppel.com/tdc"
+    },
+    {
+      "group": "classic_over_15000",
+      "name": "Azul BBVA",
+      "fee": "748",
+      "cat": "90.1",
+      "url": "https://www.bbva.mx/azul.html"
+    },
+    {
+      "group": "classic_over_15000",
+      "name": "Selección Nacional (Banorte)",
+      "fee": "1150",
+      "cat": "91.5",
+      "url": "https://www.banorte.com/seleccionnacional"
+    },
+    {
+      "group": "classic_over_15000",
+      "name": "Clásica (Banorte)",
+      "fee": "720",
+      "cat": "92.7",
+      "url": "https://www.banorte.com/clasica"
+    },
+    {
+      "group": "classic_over_15000",
+      "name": "HSBC Zero",
+      "fee": "0",
+      "cat": "93.6",
+      "url": "https://www.hsbc.com.mx/zero"
+    },
+    {
+      "group": "classic_over_15000",
+      "name": "HSBC Viva",
+      "fee": "0",
+      "cat": "98.4",
+      "url": "https://www.hsbc.com.mx/viva"
+    },
+    {
+      "group": "classic_over_15000",
+      "name": "Tigres Afirme",
+      "fee": "850",
+      "cat": "100.7",
+      "url": "https://www.afirme.com/Personas/TDC.html"
+    },
+    {
+      "group": "classic_over_15000",
+      "name": "Tarjeta de Crédito Ualá",
+      "fee": "0",
+      "cat": "143.4",
+      "url": "https://www.uala.mx/tarjeta-credito"
+    },
+    {
+      "group": "classic_over_15000",
+      "name": "Plata (Banco Plata)",
+      "fee": "0",
+      "cat": "217.1",
+      "url": "https://bancoplata.mx/es"
+    },
+    {
+      "group": "gold",
+      "name": "IKEA INVEX",
+      "fee": "0",
+      "cat": "26.9",
+      "url": "https://www.invextarjetas.com.mx"
+    },
+    {
+      "group": "gold",
+      "name": "Despegar INVEX Gold",
+      "fee": "1696",
+      "cat": "32.8",
+      "url": "https://www.invextarjetas.com.mx"
+    },
+    {
+      "group": "gold",
+      "name": "INVEX Voyage",
+      "fee": "2903",
+      "cat": "37.1",
+      "url": "https://www.invextarjetas.com.mx"
+    },
+    {
+      "group": "gold",
+      "name": "Tarjeta Win Banregio",
+      "fee": "0",
+      "cat": "40.2",
+      "url": "https://www.banregio.com/tdcbanregio.php"
+    },
+    {
+      "group": "gold",
+      "name": "Inbursa Óptima",
+      "fee": "650",
+      "cat": "48.4",
+      "url": "https://bit.ly/TDCinbursa"
+    },
+    {
+      "group": "gold",
+      "name": "Visa Oro Internacional (Bajío)",
+      "fee": "1000",
+      "cat": "65.8",
+      "url": "https://www.bb.com.mx"
+    },
+    {
+      "group": "gold",
+      "name": "Oro BBVA",
+      "fee": "1151",
+      "cat": "66.8",
+      "url": "https://www.bbva.mx/oro.html"
+    },
+    {
+      "group": "gold",
+      "name": "Santander Unique Rewards Gold",
+      "fee": "630",
+      "cat": "70.4",
+      "url": "https://www.santander.com.mx/personas"
+    },
+    {
+      "group": "gold",
+      "name": "Afinidad UNAM BBVA",
+      "fee": "1151",
+      "cat": "71.4",
+      "url": "https://www.bbva.mx/unam.html"
+    },
+    {
+      "group": "gold",
+      "name": "Inbursa Oro",
+      "fee": "540",
+      "cat": "75.5",
+      "url": "https://bit.ly/TDCinbursa"
+    },
+    {
+      "group": "gold",
+      "name": "Mifel Leones",
+      "fee": "739",
+      "cat": "75.8",
+      "url": "https://www.mifel.com.mx/personas"
+    },
+    {
+      "group": "gold",
+      "name": "Mifel Oro",
+      "fee": "899",
+      "cat": "75.9",
+      "url": "https://www.mifel.com.mx/personas"
+    },
+    {
+      "group": "gold",
+      "name": "BanCoppel Oro",
+      "fee": "450",
+      "cat": "77.3",
+      "url": "https://www.bancoppel.com/tdco"
+    },
+    {
+      "group": "gold",
+      "name": "Explora Banamex",
+      "fee": "2725",
+      "cat": "77.3",
+      "url": "https://www.banamex.com/premier"
+    },
+    {
+      "group": "gold",
+      "name": "One Up (Banorte)",
+      "fee": "0",
+      "cat": "80.1",
+      "url": "https://www.banorte.com/oneup"
+    },
+    {
+      "group": "gold",
+      "name": "HSBC 2Now",
+      "fee": "0",
+      "cat": "82",
+      "url": "https://www.hsbc.com.mx/2now"
+    },
+    {
+      "group": "gold",
+      "name": "Descubre Banamex",
+      "fee": "1230",
+      "cat": "82.6",
+      "url": "https://www.banamex.com/rewards"
+    },
+    {
+      "group": "gold",
+      "name": "Oro Citibanamex",
+      "fee": "1230",
+      "cat": "83.6",
+      "url": "https://www.banamex.com/oro"
+    },
+    {
+      "group": "gold",
+      "name": "Santander American Express",
+      "fee": "0",
+      "cat": "84.8",
+      "url": "https://www.santander.com.mx/personas"
+    },
+    {
+      "group": "gold",
+      "name": "LineUp Banamex",
+      "fee": "1230",
+      "cat": "87.6",
+      "url": "https://www.banamex.com/lineup"
+    },
+    {
+      "group": "gold",
+      "name": "La Comer card Banamex",
+      "fee": "1230",
+      "cat": "87.7",
+      "url": "https://www.banamex.com/lacomer"
+    },
+    {
+      "group": "gold",
+      "name": "LikeU (Santander)",
+      "fee": "0",
+      "cat": "88.9",
+      "url": "https://www.santander.com.mx/personas"
+    },
+    {
+      "group": "gold",
+      "name": "Fiesta Rewards Oro (Santander)",
+      "fee": "1099",
+      "cat": "92",
+      "url": "https://www.santander.com.mx/personas"
+    },
+    {
+      "group": "gold",
+      "name": "Mujer Banorte",
+      "fee": "1150",
+      "cat": "95.5",
+      "url": "https://www.banorte.com/mujer"
+    },
+    {
+      "group": "gold",
+      "name": "Banorte Por Ti",
+      "fee": "1150",
+      "cat": "95.5",
+      "url": "https://www.banorte.com/Personal/TDC/POR-Ti"
+    },
+    {
+      "group": "gold",
+      "name": "Oro (Banorte)",
+      "fee": "1150",
+      "cat": "95.7",
+      "url": "https://www.banorte.com/oro"
+    },
+    {
+      "group": "gold",
+      "name": "Scotia Travel Oro",
+      "fee": "1209",
+      "cat": "96.7",
+      "url": "https://www.scotiabank.com.mx/oro"
+    },
+    {
+      "group": "gold",
+      "name": "Marriott Bonvoy (Banorte)",
+      "fee": "1600",
+      "cat": "99.7",
+      "url": "https://www.banorte.com/marriott"
+    },
+    {
+      "group": "gold",
+      "name": "HEB (Afirme)",
+      "fee": "0",
+      "cat": "134.1",
+      "url": "https://www.afirme.com/Personas/TDC.html"
+    },
+    {
+      "group": "gold",
+      "name": "Tarjeta de Crédito Garantizada (Ualá)",
+      "fee": "0",
+      "cat": "232.5",
+      "url": "https://www.uala.mx/tarjeta-credito"
+    },
+    {
+      "group": "platinum",
+      "name": "Infinite BBVA",
+      "fee": "6247",
+      "cat": "31.6",
+      "url": "https://www.bbva.mx/infinite.html"
+    },
+    {
+      "group": "platinum",
+      "name": "Inbursa Black American Express",
+      "fee": "2500",
+      "cat": "31.9",
+      "url": "https://bit.ly/TDCinbursa"
+    },
+    {
+      "group": "platinum",
+      "name": "Santander Unique Rewards Black",
+      "fee": "6000",
+      "cat": "33.2",
+      "url": "https://www.santander.com.mx/personas"
+    },
+    {
+      "group": "platinum",
+      "name": "Platinum (Banregio)",
+      "fee": "0",
+      "cat": "34.2",
+      "url": "https://www.banregio.com/tdcplatinum.php"
+    },
+    {
+      "group": "platinum",
+      "name": "Conquista Banamex",
+      "fee": "6800",
+      "cat": "34.7",
+      "url": "https://www.banamex.com/prestige"
+    },
+    {
+      "group": "platinum",
+      "name": "Despegar INVEX Platinum",
+      "fee": "3957",
+      "cat": "36.2",
+      "url": "https://www.invextarjetas.com.mx"
+    },
+    {
+      "group": "platinum",
+      "name": "INVEX Voyage Platinum",
+      "fee": "4043",
+      "cat": "37.3",
+      "url": "https://www.invextarjetas.com.mx"
+    },
+    {
+      "group": "platinum",
+      "name": "Exclusive+Banbajío Infinite",
+      "fee": "7000",
+      "cat": "37.4",
+      "url": "https://www.bb.com.mx"
+    },
+    {
+      "group": "platinum",
+      "name": "Volaris INVEX",
+      "fee": "3221",
+      "cat": "39",
+      "url": "https://www.invextarjetas.com.mx"
+    },
+    {
+      "group": "platinum",
+      "name": "Platinum Banamex",
+      "fee": "2725",
+      "cat": "39",
+      "url": "https://www.banamex.com/platinum"
+    },
+    {
+      "group": "platinum",
+      "name": "Volaris INVEX 2.0",
+      "fee": "4791",
+      "cat": "40.9",
+      "url": "https://www.invextarjetas.com.mx"
+    },
+    {
+      "group": "platinum",
+      "name": "Inbursa Platinum",
+      "fee": "1320",
+      "cat": "40.9",
+      "url": "https://bit.ly/TDCinbursa"
+    },
+    {
+      "group": "platinum",
+      "name": "HSBC Premier World Elite",
+      "fee": "6770",
+      "cat": "40.9",
+      "url": "https://www.hsbc.com.mx/worldelite"
+    },
+    {
+      "group": "platinum",
+      "name": "Scotiabank Singular Signature",
+      "fee": "5100",
+      "cat": "42.2",
+      "url": "https://bit.ly/SignatureTDC"
+    },
+    {
+      "group": "platinum",
+      "name": "Visa Platinum Internacional (Bajío)",
+      "fee": "2250",
+      "cat": "42.7",
+      "url": "https://www.bb.com.mx"
+    },
+    {
+      "group": "platinum",
+      "name": "Platinum BBVA",
+      "fee": "2579",
+      "cat": "48.3",
+      "url": "https://www.bbva.mx/platinum.html"
+    },
+    {
+      "group": "platinum",
+      "name": "Infinite (Banorte)",
+      "fee": "6200",
+      "cat": "51",
+      "url": "https://www.banorte.com/infinite"
+    },
+    {
+      "group": "platinum",
+      "name": "Scotiabank Singular World Elite",
+      "fee": "6308",
+      "cat": "52.9",
+      "url": "https://www.scotiabank.com.mx/worldelite"
+    },
+    {
+      "group": "platinum",
+      "name": "Mifel Platino",
+      "fee": "2499",
+      "cat": "53.2",
+      "url": "https://www.mifel.com.mx/personas"
+    },
+    {
+      "group": "platinum",
+      "name": "Platinum (Banorte)",
+      "fee": "2650",
+      "cat": "56",
+      "url": "https://www.banorte.com/platinum"
+    },
+    {
+      "group": "platinum",
+      "name": "United Universe (Banorte)",
+      "fee": "5800",
+      "cat": "57.6",
+      "url": "https://www.banorte.com/Preferente/Tarjetas-de-Credito-Preferente"
+    },
+    {
+      "group": "platinum",
+      "name": "HSBC Advance Platinum",
+      "fee": "2968",
+      "cat": "57.7",
+      "url": "https://www.hsbc.com.mx/tdcadvance"
+    },
+    {
+      "group": "platinum",
+      "name": "Afirme Platinum",
+      "fee": "2500",
+      "cat": "59.2",
+      "url": "https://www.afirme.com/Personas/TDC.html"
+    },
+    {
+      "group": "platinum",
+      "name": "Scotia Travel Platinum",
+      "fee": "2776",
+      "cat": "61",
+      "url": "https://www.scotiabank.com.mx/platinum"
+    },
+    {
+      "group": "platinum",
+      "name": "Santander Aeroméxico Infinite",
+      "fee": "6000",
+      "cat": "62.7",
+      "url": "https://www.santander.com.mx/personas"
+    },
+    {
+      "group": "platinum",
+      "name": "Marriott Bonvoy Inspire (Banorte)",
+      "fee": "3200",
+      "cat": "75.7",
+      "url": "https://www.banorte.com/Preferente/Tarjetas-de-Credito-Preferente"
+    },
+    {
+      "group": "platinum",
+      "name": "United (Banorte)",
+      "fee": "3200",
+      "cat": "76.6",
+      "url": "https://www.banorte.com/united"
+    },
+    {
+      "group": "platinum",
+      "name": "Santander Aeroméxico Platinum",
+      "fee": "4000",
+      "cat": "78.9",
+      "url": "https://www.santander.com.mx/personas"
+    },
+    {
+      "group": "platinum",
+      "name": "HSBC Viva Plus",
+      "fee": "3124",
+      "cat": "79.6",
+      "url": "https://www.hsbc.com.mx/viva"
+    },
+    {
+      "group": "platinum",
+      "name": "Fiesta Rewards Platino (Santander)",
+      "fee": "2199",
+      "cat": "79.7",
+      "url": "https://www.santander.com.mx/personas"
+    },
+    {
+      "group": "platinum",
+      "name": "Santader Unique Rewards Platinum",
+      "fee": "2500",
+      "cat": "81.2",
+      "url": "https://www.santander.com.mx/personas"
+    },
+    {
+      "group": "platinum",
+      "name": "Tarjeta de crédito Revolut",
+      "fee": "0",
+      "cat": "99.3",
+      "url": "https://www.revolut.com/es-MX/credit-cards/"
+    }
+  ]
+}
