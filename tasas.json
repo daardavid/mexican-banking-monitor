@@ -1,5 +1,5 @@
 {
-  "generado": "2026-12-29",
+  "generado": "2026-12-30",
   "tasas": [
     {
       "id": "klar_inversion_max_flexible",
@@ -14,8 +14,8 @@
       "monto_maximo_mxn": "25000",
       "gat_nominal_pct": null,
       "url": "https://www.klar.mx/press/klar-lanza-inversion-max",
-      "leida_el": "2026-12-29",
-      "vence_el": "2027-01-08"
+      "leida_el": "2026-12-30",
+      "vence_el": "2027-01-09"
     },
     {
       "id": "klar_inversion_fija_30_dias_klar_plus_platino",
@@ -30,8 +30,8 @@
       "monto_maximo_mxn": null,
       "gat_nominal_pct": null,
       "url": "https://www.klar.mx/inversion",
-      "leida_el": "2026-12-29",
-      "vence_el": "2027-01-08"
+      "leida_el": "2026-12-30",
+      "vence_el": "2027-01-09"
     },
     {
       "id": "klar_inversion_fija_30_dias_sin_membresia",
@@ -46,8 +46,8 @@
       "monto_maximo_mxn": null,
       "gat_nominal_pct": null,
       "url": "https://www.klar.mx/inversion",
-      "leida_el": "2026-12-29",
-      "vence_el": "2027-01-08"
+      "leida_el": "2026-12-30",
+      "vence_el": "2027-01-09"
     },
     {
       "id": "klar_inversion_fija_90_dias_klar_plus_platino",
@@ -62,8 +62,8 @@
       "monto_maximo_mxn": null,
       "gat_nominal_pct": null,
       "url": "https://www.klar.mx/inversion",
-      "leida_el": "2026-12-29",
-      "vence_el": "2027-01-08"
+      "leida_el": "2026-12-30",
+      "vence_el": "2027-01-09"
     },
     {
       "id": "klar_inversion_fija_90_dias_sin_membresia",
@@ -78,8 +78,8 @@
       "monto_maximo_mxn": null,
       "gat_nominal_pct": null,
       "url": "https://www.klar.mx/inversion",
-      "leida_el": "2026-12-29",
-      "vence_el": "2027-01-08"
+      "leida_el": "2026-12-30",
+      "vence_el": "2027-01-09"
     },
     {
       "id": "klar_inversion_fija_365_dias_klar_plus_platino",
@@ -94,8 +94,8 @@
       "monto_maximo_mxn": null,
       "gat_nominal_pct": null,
       "url": "https://www.klar.mx/inversion",
-      "leida_el": "2026-12-29",
-      "vence_el": "2027-01-08"
+      "leida_el": "2026-12-30",
+      "vence_el": "2027-01-09"
     },
     {
       "id": "klar_inversion_fija_365_dias_sin_membresia",
@@ -110,8 +110,8 @@
       "monto_maximo_mxn": null,
       "gat_nominal_pct": null,
       "url": "https://www.klar.mx/inversion",
-      "leida_el": "2026-12-29",
-      "vence_el": "2027-01-08"
+      "leida_el": "2026-12-30",
+      "vence_el": "2027-01-09"
     },
     {
       "id": "uala_cuenta_con_rendimiento_tasa_plus_mas_alta",
@@ -126,7 +126,7 @@
       "monto_maximo_mxn": "30000",
       "gat_nominal_pct": "16.18",
       "url": "https://www.uala.mx/cuenta-con-rendimiento",
-      "leida_el": "2026-12-29",
+      "leida_el": "2026-12-30",
       "vence_el": "2027-01-06"
     },
     {
@@ -142,7 +142,7 @@
       "monto_maximo_mxn": "30000",
       "gat_nominal_pct": "12.75",
       "url": "https://www.uala.mx/cuenta-con-rendimiento",
-      "leida_el": "2026-12-29",
+      "leida_el": "2026-12-30",
       "vence_el": "2027-01-06"
     },
     {
@@ -158,7 +158,7 @@
       "monto_maximo_mxn": "30000",
       "gat_nominal_pct": "6.98",
       "url": "https://www.uala.mx/cuenta-con-rendimiento",
-      "leida_el": "2026-12-29",
+      "leida_el": "2026-12-30",
       "vence_el": "2027-01-06"
     },
     {
@@ -174,7 +174,7 @@
       "monto_maximo_mxn": "3000000",
       "gat_nominal_pct": "8.50",
       "url": "https://www.uala.mx/reserva-a-plazo",
-      "leida_el": "2026-12-29",
+      "leida_el": "2026-12-30",
       "vence_el": "2027-01-06"
     },
     {
@@ -190,8 +190,8 @@
       "monto_maximo_mxn": "3000000",
       "gat_nominal_pct": null,
       "url": "https://banco.hey.inc/universo-hey/ahorra-e-invierte/ahorro-hey",
-      "leida_el": "2026-12-29",
-      "vence_el": "2027-01-08"
+      "leida_el": "2026-12-30",
+      "vence_el": "2027-01-09"
     },
     {
       "id": "hey_inversion_hey_28_dias_fan_hey_hey_pro",
@@ -206,8 +206,8 @@
       "monto_maximo_mxn": "50000000",
       "gat_nominal_pct": "7.76",
       "url": "https://banco.hey.inc/universo-hey/ahorra-e-invierte/inversion-hey",
-      "leida_el": "2026-12-29",
-      "vence_el": "2027-01-08"
+      "leida_el": "2026-12-30",
+      "vence_el": "2027-01-09"
     },
     {
       "id": "hey_inversion_hey_28_dias_cliente_hey",
@@ -222,8 +222,8 @@
       "monto_maximo_mxn": "50000000",
       "gat_nominal_pct": "4.07",
       "url": "https://banco.hey.inc/universo-hey/ahorra-e-invierte/inversion-hey",
-      "leida_el": "2026-12-29",
-      "vence_el": "2027-01-08"
+      "leida_el": "2026-12-30",
+      "vence_el": "2027-01-09"
     },
     {
       "id": "openbank_apartados_open_primeros_30_000_con_compra",
@@ -238,8 +238,8 @@
       "monto_maximo_mxn": "30000",
       "gat_nominal_pct": "13.88",
       "url": "https://www.openbank.mx/cuenta-debito-open-plus",
-      "leida_el": "2026-12-29",
-      "vence_el": "2027-01-08"
+      "leida_el": "2026-12-30",
+      "vence_el": "2027-01-09"
     },
     {
       "id": "openbank_apartados_open_tasa_ordinaria_hasta_1_000_000",
@@ -254,8 +254,8 @@
       "monto_maximo_mxn": "1000000",
       "gat_nominal_pct": "6.61",
       "url": "https://www.openbank.mx/cuenta-debito-open-plus",
-      "leida_el": "2026-12-29",
-      "vence_el": "2027-01-08"
+      "leida_el": "2026-12-30",
+      "vence_el": "2027-01-09"
     },
     {
       "id": "openbank_apartados_open_saldo_mayor_a_1_000_000",
@@ -270,8 +270,8 @@
       "monto_maximo_mxn": null,
       "gat_nominal_pct": "6.45",
       "url": "https://www.openbank.mx/cuenta-debito-open-plus",
-      "leida_el": "2026-12-29",
-      "vence_el": "2027-01-08"
+      "leida_el": "2026-12-30",
+      "vence_el": "2027-01-09"
     },
     {
       "id": "plata_plata_cuenta_primeros_20_000_con_plata",
@@ -286,8 +286,8 @@
       "monto_maximo_mxn": "20000",
       "gat_nominal_pct": "6.17",
       "url": "https://bancoplata.mx/es/cuenta",
-      "leida_el": "2026-12-29",
-      "vence_el": "2027-01-08"
+      "leida_el": "2026-12-30",
+      "vence_el": "2027-01-09"
     },
     {
       "id": "plata_ahorro_flexible_con_plata",
@@ -302,8 +302,8 @@
       "monto_maximo_mxn": null,
       "gat_nominal_pct": "8.30",
       "url": "https://bancoplata.mx/es/cuenta",
-      "leida_el": "2026-12-29",
-      "vence_el": "2027-01-08"
+      "leida_el": "2026-12-30",
+      "vence_el": "2027-01-09"
     },
     {
       "id": "kapital_inversion_pagare_28_dias_1_000_49_999_99",
@@ -318,8 +318,8 @@
       "monto_maximo_mxn": "49999.99",
       "gat_nominal_pct": "6.38",
       "url": "https://kapital.com/recursos/nuestras-tasas",
-      "leida_el": "2026-12-29",
-      "vence_el": "2027-01-08"
+      "leida_el": "2026-12-30",
+      "vence_el": "2027-01-09"
     },
     {
       "id": "kapital_inversion_pagare_90_dias_1_000_49_999_99",
@@ -334,8 +334,8 @@
       "monto_maximo_mxn": "49999.99",
       "gat_nominal_pct": "6.56",
       "url": "https://kapital.com/recursos/nuestras-tasas",
-      "leida_el": "2026-12-29",
-      "vence_el": "2027-01-08"
+      "leida_el": "2026-12-30",
+      "vence_el": "2027-01-09"
     },
     {
       "id": "kapital_inversion_pagare_360_dias_desde_1_000",
@@ -350,8 +350,40 @@
       "monto_maximo_mxn": "49999.99",
       "gat_nominal_pct": "8.50",
       "url": "https://kapital.com/recursos/nuestras-tasas",
-      "leida_el": "2026-12-29",
-      "vence_el": "2027-01-08"
+      "leida_el": "2026-12-30",
+      "vence_el": "2027-01-09"
+    },
+    {
+      "id": "didi_didi_cuenta_primeros_10_000",
+      "institucion": "DiDi Cuenta",
+      "tipo": "sofipo",
+      "producto": "DiDi Cuenta – primeros $10,000",
+      "tasa_anual_pct": "15",
+      "tipo_tasa": "fija",
+      "plazo_dias": null,
+      "condiciones": "Cuenta de depósitos de J.P. Sofiexpress S.A. de C.V. S.F.P.; primeros $10,000 del saldo; sin comisiones, saldo mínimo ni plazos forzosos; hay un tope mensual de depósitos que se consulta en su sitio.",
+      "monto_minimo_mxn": null,
+      "monto_maximo_mxn": "10000",
+      "gat_nominal_pct": "16.18",
+      "url": "https://web.didiglobal.com/mx/jpsofiexpress/didi-cuenta/",
+      "leida_el": "2026-12-30",
+      "vence_el": "2027-01-09"
+    },
+    {
+      "id": "didi_didi_cuenta_resto_del_saldo",
+      "institucion": "DiDi Cuenta",
+      "tipo": "sofipo",
+      "producto": "DiDi Cuenta – resto del saldo",
+      "tasa_anual_pct": "7",
+      "tipo_tasa": "fija",
+      "plazo_dias": null,
+      "condiciones": "Cuenta de depósitos de J.P. Sofiexpress S.A. de C.V. S.F.P.; saldo que excede $10,000; sin comisiones, saldo mínimo ni plazos forzosos; hay un tope mensual de depósitos que se consulta en su sitio.",
+      "monto_minimo_mxn": "10000.01",
+      "monto_maximo_mxn": null,
+      "gat_nominal_pct": "7.25",
+      "url": "https://web.didiglobal.com/mx/jpsofiexpress/didi-cuenta/",
+      "leida_el": "2026-12-30",
+      "vence_el": "2027-01-09"
     },
     {
       "id": "kubo_kubo_plazofijo_30_dias",
@@ -366,8 +398,8 @@
       "monto_maximo_mxn": "1000000000",
       "gat_nominal_pct": "7.76",
       "url": "https://www.kubofinanciero.com/ley-transparencia/kubo-plazofijo-tasas",
-      "leida_el": "2026-12-29",
-      "vence_el": "2027-01-08"
+      "leida_el": "2026-12-30",
+      "vence_el": "2027-01-09"
     },
     {
       "id": "kubo_kubo_plazofijo_3_meses_90_dias",
@@ -382,8 +414,8 @@
       "monto_maximo_mxn": "1000000000",
       "gat_nominal_pct": "11.46",
       "url": "https://www.kubofinanciero.com/ley-transparencia/kubo-plazofijo-tasas",
-      "leida_el": "2026-12-29",
-      "vence_el": "2027-01-08"
+      "leida_el": "2026-12-30",
+      "vence_el": "2027-01-09"
     },
     {
       "id": "kubo_kubo_plazofijo_1_ano_365_dias",
@@ -398,8 +430,8 @@
       "monto_maximo_mxn": "1000000000",
       "gat_nominal_pct": "11.99",
       "url": "https://www.kubofinanciero.com/ley-transparencia/kubo-plazofijo-tasas",
-      "leida_el": "2026-12-29",
-      "vence_el": "2027-01-08"
+      "leida_el": "2026-12-30",
+      "vence_el": "2027-01-09"
     },
     {
       "id": "bbva_pagare_digital_28_dias_2_000_49_999_99",
@@ -414,8 +446,8 @@
       "monto_maximo_mxn": "49000",
       "gat_nominal_pct": "2.68",
       "url": "https://www.bbva.mx/personas/productos/inversion/inversion-a-plazo.html",
-      "leida_el": "2026-12-29",
-      "vence_el": "2027-01-08"
+      "leida_el": "2026-12-30",
+      "vence_el": "2027-01-09"
     },
     {
       "id": "bbva_pagare_digital_91_dias_2_000_49_999_99",
@@ -430,8 +462,8 @@
       "monto_maximo_mxn": "49000",
       "gat_nominal_pct": "2.73",
       "url": "https://www.bbva.mx/personas/productos/inversion/inversion-a-plazo.html",
-      "leida_el": "2026-12-29",
-      "vence_el": "2027-01-08"
+      "leida_el": "2026-12-30",
+      "vence_el": "2027-01-09"
     },
     {
       "id": "bbva_pagare_tradicional_360_dias_2_000_49_999_99",
@@ -446,8 +478,8 @@
       "monto_maximo_mxn": "49000",
       "gat_nominal_pct": "2.20",
       "url": "https://www.bbva.mx/personas/productos/inversion/inversion-a-plazo.html",
-      "leida_el": "2026-12-29",
-      "vence_el": "2027-01-08"
+      "leida_el": "2026-12-30",
+      "vence_el": "2027-01-09"
     },
     {
       "id": "inbursa_pagare_inbursa_28_dias",
@@ -462,7 +494,7 @@
       "monto_maximo_mxn": "199999.99",
       "gat_nominal_pct": "2.06",
       "url": "https://www.inbursa.com/sites/gfi/cuenta-pagareinbursa",
-      "leida_el": "2026-12-29",
+      "leida_el": "2026-12-30",
       "vence_el": "2026-12-30"
     },
     {
@@ -478,7 +510,7 @@
       "monto_maximo_mxn": "199999.99",
       "gat_nominal_pct": "2.12",
       "url": "https://www.inbursa.com/sites/gfi/cuenta-pagareinbursa",
-      "leida_el": "2026-12-29",
+      "leida_el": "2026-12-30",
       "vence_el": "2026-12-30"
     },
     {
@@ -494,7 +526,7 @@
       "monto_maximo_mxn": "199999.99",
       "gat_nominal_pct": "2.46",
       "url": "https://www.inbursa.com/sites/gfi/cuenta-pagareinbursa",
-      "leida_el": "2026-12-29",
+      "leida_el": "2026-12-30",
       "vence_el": "2026-12-30"
     },
     {
@@ -510,8 +542,8 @@
       "monto_maximo_mxn": null,
       "gat_nominal_pct": "4.91",
       "url": "https://www.compartamos.com.mx/cuentas/inversiones-compartamos",
-      "leida_el": "2026-12-29",
-      "vence_el": "2027-01-08"
+      "leida_el": "2026-12-30",
+      "vence_el": "2027-01-09"
     }
   ],
   "solo_enlace": [
@@ -580,18 +612,6 @@
       "producto": "Rendimientos Diarios – Plan Estándar base",
       "url": "https://help.revolut.com/es-MX/help/app-features/savings-vaults/question-how-do-savings-conditions-work/",
       "motivo": "link_only"
-    },
-    {
-      "institucion": "DiDi Cuenta",
-      "producto": "DiDi Cuenta – primeros $10,000",
-      "url": "https://web.didiglobal.com/mx/jpsofiexpress/didi-cuenta/",
-      "motivo": "unreachable,two_readings"
-    },
-    {
-      "institucion": "DiDi Cuenta",
-      "producto": "DiDi Cuenta – resto del saldo",
-      "url": "https://web.didiglobal.com/mx/jpsofiexpress/didi-cuenta/",
-      "motivo": "unreachable,two_readings"
     },
     {
       "institucion": "Finsus",
