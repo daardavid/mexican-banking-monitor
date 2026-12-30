@@ -1,17 +1,13 @@
 {
   "fuente": "Banco de México",
-  "leido_en": "2026-12-29",
-  "sha256": "182da5c75a59576f11b6860aad23b4e33eebde7d5f2c861076c0716e83dacfb4",
+  "leido_en": "2026-12-30",
+  "sha256": "337f22d71fdaf437777a62d93bf799303eb6b82aee0015c16a89514216dbe43f",
   "series": {
     "udi": {
       "id": "SP68257",
       "titulo": "Valor de UDIS",
       "url": "https://www.banxico.org.mx/SieInternet/consultarDirectorioInternetAction.do?sector=8&accion=consultarCuadro&idCuadro=CP150&locale=es",
       "datos": [
-        {
-          "fecha": "2026-10-30",
-          "valor": "8.872684"
-        },
         {
           "fecha": "2026-10-31",
           "valor": "8.874953"
